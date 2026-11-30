@@ -133,6 +133,7 @@ interface KaspaTxOutput {
 interface KaspaTxInput {
   previous_outpoint_hash?: string;
   previous_outpoint_address?: string;
+  previous_outpoint_amount?: number;
 }
 
 export interface KaspaTx {
@@ -184,8 +185,11 @@ export function outputsTo(tx: KaspaTx, address: string): number | null {
  * over the same txids (9 × ~160 KB each on W1), so a read in flight or
  * settled in the last 30 s is shared. Callers read only inputs/outputs,
  * which never change once the tx exists. A failed read is dropped at once so
- * the next caller retries. ponytail: 30 s window, not a cache — the callers
- * keep their own derived caches (moneyByTx, braidByTx, observedByTx).
+ * the next caller retries. A body that parsed but carries no amounts is
+ * dropped too: every caller here derives money from those amounts, so an
+ * incomplete body must stay unread and retryable rather than be shared as a
+ * fact for 30 s. A shared window, not a cache — the callers keep their own
+ * derived caches (moneyByTx, braidByTx, observedByTx).
  */
 const SHARED_TX_MS = 30_000;
 const txReads = new Map<string, Promise<KaspaTx | null>>();
@@ -195,6 +199,22 @@ export function clearSharedTxReads(): void {
   txReads.clear();
 }
 
+/** Amounts are what every caller here computes with; without them the tx is unread. */
+function wholeTx(tx: KaspaTx): boolean {
+  const inputs = tx.inputs ?? [];
+  const outputs = tx.outputs ?? [];
+  return (
+    inputs.length > 0 &&
+    outputs.length > 0 &&
+    inputs.every(
+      (i) =>
+        typeof i.previous_outpoint_hash === "string" &&
+        typeof i.previous_outpoint_amount === "number",
+    ) &&
+    outputs.every((o) => typeof o.amount === "number")
+  );
+}
+
 export function fetchKaspaTx(txId: string): Promise<KaspaTx | null> {
   const held = txReads.get(txId);
   if (held) return held;
@@ -202,7 +222,7 @@ export function fetchKaspaTx(txId: string): Promise<KaspaTx | null> {
   const read = requestJson(
     `${base}/transactions/${encodeURIComponent(txId)}` +
       `?inputs=true&outputs=true&resolve_previous_outpoints=light`,
-  ).then((payload) => (isKaspaTx(payload) ? payload : null));
+  ).then((payload) => (isKaspaTx(payload) && wholeTx(payload) ? payload : null));
   txReads.set(txId, read);
   void read.then(
     (tx) => {
