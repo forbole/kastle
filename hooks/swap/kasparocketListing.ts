@@ -25,6 +25,27 @@ const pools = new Map<string, PoolEntry>();
 // answers. A key change mid-flight waits on it rather than asking again.
 const inFlight = new Map<string, Promise<void>>();
 
+// Pool requests open now, across every caller: the catalogue, the listing
+// and the one-token probe share KASPAROCKET_PROBES_IN_FLIGHT. A caller
+// waiting for a slot holds none; a freed slot passes straight to the
+// longest waiter, so the count never rises above the cap.
+let probesOpen = 0;
+const probeSlotWaiters: (() => void)[] = [];
+
+function takeProbeSlot(): Promise<void> | undefined {
+  if (probesOpen < KASPAROCKET_PROBES_IN_FLIGHT) {
+    probesOpen++;
+    return undefined;
+  }
+  return new Promise<void>((granted) => probeSlotWaiters.push(granted));
+}
+
+function freeProbeSlot() {
+  const next = probeSlotWaiters.shift();
+  if (next) next();
+  else probesOpen--;
+}
+
 type CatalogueEntry = { tokens: readonly TokenRecord[]; at: number };
 
 // The catalogue page, once per session: module scope like `pools`, asked
@@ -42,8 +63,9 @@ export function clearKaspaRocketPools() {
 
 /**
  * Asks for the pool of each token not answered within the TTL and not
- * already being asked for, a few at a time, and waits on those already
- * being asked for. A failed probe leaves its last answer, if any, in place.
+ * already being asked for, each request in one of the shared slots, and
+ * waits on those already being asked for. A failed probe leaves its last
+ * answer, if any, in place.
  */
 async function probePools(client: KaspaRocket, tokenIds: readonly string[]) {
   const now = Date.now();
@@ -62,6 +84,8 @@ async function probePools(client: KaspaRocket, tokenIds: readonly string[]) {
   }
   const worker = async () => {
     for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+      // Waits holding no slot; holds one only for its own request.
+      await takeProbeSlot();
       try {
         // GET <proxy>/api/covenants/by-token/<id>
         const record = await client.catalogue.poolCovenant(id);
@@ -72,6 +96,7 @@ async function probePools(client: KaspaRocket, tokenIds: readonly string[]) {
       } catch {
         // Unknown stays unknown; the last answer, if any, stands.
       } finally {
+        freeProbeSlot();
         inFlight.delete(id);
         answered.get(id)?.();
       }

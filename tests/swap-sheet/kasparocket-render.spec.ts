@@ -178,6 +178,22 @@ test("KaspaRocket's catalogue: a pooled token no other list has, on All and its 
   expect(errors).toEqual([]);
 });
 
+test("a Braid entry with no decimals leaves the catalogue's row for the same token in place", async ({
+  page,
+}) => {
+  const errors = await openOutSheet(page, "rocket-catalogue-braid");
+  // Braid made no row (no decimals), so the catalogue's row is the one shown.
+  await expect(row(page, /\bCAT\b/)).toHaveCount(1);
+  await tab(page, "KaspaRocket").click();
+  await expect(row(page, /\bCAT\b/)).toHaveCount(1);
+  await page.screenshot({ path: `${SHOTS}/catalogue-braid-no-decimals.png` });
+  for (const lineage of ["Braid", "KRON"]) {
+    await tab(page, lineage).click();
+    await expect(row(page, /\bCAT\b/)).toHaveCount(0);
+  }
+  expect(errors).toEqual([]);
+});
+
 test("no catalogue answer: the KaspaRocket tab is what it was, no CAT", async ({
   page,
 }) => {

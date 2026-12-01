@@ -435,19 +435,20 @@ export default function Swap() {
       );
       for (const b of braidListing ?? []) {
         if (listed.has(b.covenantId)) continue;
-        listed.add(b.covenantId);
         const grad =
           b.family === "kron-legacy" ? graduates.get(b.covenantId) : undefined;
         const held = kcc20Tokens?.filter(
           (t) => t.covenantId === b.covenantId && t.family === b.family,
         );
         // Braid's built-in KRON pools carry no decimals: only a held row of
-        // the same family supplies them. With neither, the row is left out.
+        // the same family supplies them. With neither, the row is left out,
+        // and the covenant stays unlisted so a later list may still add it.
         const decimals =
           grad?.decimals ??
           b.decimals ??
           held?.find((t) => t.meta)?.meta?.decimals;
         if (decimals == null) continue;
+        listed.add(b.covenantId);
         const raw =
           held && held.length > 0
             ? Number(

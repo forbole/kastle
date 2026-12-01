@@ -274,6 +274,97 @@ test("probes in batches of KASPAROCKET_PROBES_IN_FLIGHT, one catalogue page only
   );
 });
 
+test("the in-flight cap is shared: two batches with disjoint ids never exceed it together", async () => {
+  const cat = Array.from({ length: 12 }, (_, i) => token(`c${i}`));
+  const held = Array.from({ length: 12 }, (_, i) => `h${i}`);
+  serve(
+    () => json(cat),
+    (id) => json(pooled(id)),
+  );
+  // The catalogue's probe, the holdings listing and a one-token probe (the
+  // path useKaspaRocketPool takes) at once, their ids disjoint.
+  const [listed, routable, one] = await Promise.all([
+    b.probeKaspaRocketCatalogue(kr()),
+    b.probeKaspaRocketListing(kr(), held, held[0]),
+    b.probeKaspaRocketListing(kr(), ["solo"], "solo"),
+  ]);
+  expect(probesPeak).toBeLessThanOrEqual(b.KASPAROCKET_PROBES_IN_FLIGHT);
+  // Bounded, not serialised: the shared slots were all in use at once.
+  expect(probesPeak).toBe(b.KASPAROCKET_PROBES_IN_FLIGHT);
+  expect(listed).toHaveLength(cat.length);
+  expect(routable.size).toBe(held.length);
+  expect(one.get("solo")).toBe("lp-solo");
+  // Every id asked once; none twice.
+  expect(probeCalls()).toBe(cat.length + held.length + 1);
+  // Two disjoint plain batches, as two listing hooks mounted together.
+  b.clearKaspaRocketPools();
+  calls = [];
+  probesPeak = 0;
+  await Promise.all([
+    b.probeKaspaRocketListing(
+      kr(),
+      Array.from({ length: 10 }, (_, i) => `x${i}`),
+      undefined,
+    ),
+    b.probeKaspaRocketListing(
+      kr(),
+      Array.from({ length: 10 }, (_, i) => `y${i}`),
+      undefined,
+    ),
+  ]);
+  expect(probesPeak).toBeLessThanOrEqual(b.KASPAROCKET_PROBES_IN_FLIGHT);
+  expect(probeCalls()).toBe(20);
+});
+
+test("waiting on another caller's id holds no slot: the rest still probe, and it then answers", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  serve(
+    () => json([]),
+    async (id) => {
+      if (id === "slow") await held;
+      return json(pooled(id));
+    },
+  );
+  // A asks for `slow`, whose answer is held back.
+  const a = b.probeKaspaRocketListing(kr(), ["slow"], "slow");
+  await new Promise((r) => setTimeout(r, 20));
+  // B wants `slow` too (A's, in flight: B waits on it, never asks again)
+  // and six ids of its own, more than the slots left.
+  const mine = Array.from({ length: 6 }, (_, i) => `m${i}`);
+  let bDone = false;
+  const bAsk = b
+    .probeKaspaRocketListing(kr(), ["slow", ...mine], undefined)
+    .then((r) => ((bDone = true), r));
+  for (
+    let i = 0;
+    i < 50 && (probeCalls() < 1 + mine.length || probesOpen > 1);
+    i++
+  ) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  // B's own ids all went out while `slow` was still open, and B waits.
+  expect(probedIds()).toEqual(["m0", "m1", "m2", "m3", "m4", "m5", "slow"]);
+  expect(probesOpen).toBe(1);
+  expect(bDone).toBe(false);
+  expect(probesPeak).toBeLessThanOrEqual(b.KASPAROCKET_PROBES_IN_FLIGHT);
+  release();
+  const [fromA, fromB] = await Promise.all([a, bAsk]);
+  expect(fromA.get("slow")).toBe("lp-slow");
+  expect(fromB.get("slow")).toBe("lp-slow");
+  expect(fromB.size).toBe(1 + mine.length);
+  // `slow` was asked once, by A.
+  expect(calls.filter((u) => u.endsWith("/by-token/slow"))).toHaveLength(1);
+  // Every slot came back: a fresh batch still gets all of them.
+  probesPeak = 0;
+  await b.probeKaspaRocketListing(
+    kr(),
+    Array.from({ length: 8 }, (_, i) => `z${i}`),
+    undefined,
+  );
+  expect(probesPeak).toBe(b.KASPAROCKET_PROBES_IN_FLIGHT);
+});
+
 test("fetches the catalogue once and reuses it within the TTL", async () => {
   serve(
     () => json([token("a"), token("b")]),
