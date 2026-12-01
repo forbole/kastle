@@ -15,6 +15,7 @@ import type {
 import type { L1SwapHandlers } from "@/hooks/swap/l1Types";
 import type { KassealWallet } from "@/lib/kasseal/sign";
 import * as diagnostics from "@/lib/diagnostics";
+import * as activity from "@/lib/kasseal/activity";
 import * as market from "@/lib/kasseal/market";
 import * as pending from "@/lib/kasseal/pending";
 import * as popupWallet from "@/lib/kasseal/popupWallet";
@@ -70,8 +71,17 @@ const errorCopy = loadModule("lib/kasseal/errorCopy.ts", {
   "./trade": { KassealTradeError: class {} },
   "./init": { KassealReloadRequired: class {} },
 });
+/** Every toast the hook raised, in order; the real one renders JSX. */
+const toasts: [kind: string, message: string][] = [];
+const toastStub = {
+  success: (m: string) => toasts.push(["success", m]),
+  error: (m: string) => toasts.push(["error", m]),
+  info: (m: string) => toasts.push(["info", m]),
+};
 const hook: HookModule = loadModule("hooks/swap/useKassealSwap.ts", {
   react: React,
+  "@/components/Toast": { __esModule: true, default: toastStub },
+  "@/lib/kasseal/activity": activity,
   swr,
   viem,
   "@/lib/kasseal/api": api,
@@ -93,8 +103,16 @@ const hook: HookModule = loadModule("hooks/swap/useKassealSwap.ts", {
 
 /** browser.storage.local in memory, through JSON like the real store. */
 let store: Record<string, unknown> = {};
+// The worker runs other specs after this one: wxt/storage reads the global
+// `browser`, so a stub left behind breaks them. Put the real one back.
+const realBrowser = Object.getOwnPropertyDescriptor(globalThis, "browser");
+test.afterAll(() => {
+  if (realBrowser) Object.defineProperty(globalThis, "browser", realBrowser);
+  else delete (globalThis as { browser?: unknown }).browser;
+});
 test.beforeEach(() => {
   store = {};
+  toasts.length = 0;
   (globalThis as any).browser = {
     storage: {
       local: {
@@ -482,7 +500,7 @@ test.describe("onConfirm", () => {
     expect(h().report).toMatchObject({ flow: "kasseal-swap", cleared: true });
   });
 
-  test("a signer that throws yields a report and clears nothing: the outcome is unknown", async () => {
+  test("a signer that throws before any POST yields a report and frees the pair: nothing was sent", async () => {
     const { deps, seen } = tradeDeps(never);
     const signer = {
       signInputDigest: async () => "",
@@ -498,11 +516,13 @@ test.describe("onConfirm", () => {
     expect(report).toMatchObject({
       flow: "kasseal-swap",
       error: "Error: background signer gone",
-      cleared: false,
+      cleared: true,
     });
-    expect(stored()).toBeDefined();
-    expect(h().pending).toBe(true);
-    expect(h().extraErrorMessage).toBe(pending.KASSEAL_PENDING_COPY);
+    expect(stored()).toBeUndefined();
+    expect(h().pending).toBe(false);
+    expect(toasts).toEqual([
+      ["error", "Something went wrong. Nothing was sent."],
+    ]);
   });
 
   test("the confirm refuses when the amount changed since the quote", async () => {
@@ -547,5 +567,192 @@ test.describe("onConfirm", () => {
       ),
     ).toBe(false);
     expect(hook.kassealRefusalClearsLock(new Error("no-pool"))).toBe(false);
+  });
+});
+
+test.describe("settle: the pair unlocks on every outcome", () => {
+  /** Lets the watcher (polling every 5 ms here) run until `cond` holds. */
+  const until = async (cond: () => boolean, ms = 3_000) => {
+    const end = Date.now() + ms;
+    while (!cond()) {
+      if (Date.now() > end) throw new Error("condition never held");
+      await settle();
+    }
+  };
+  const accepted = (txid: string) =>
+    ({ kind: "accepted", txid, acceptingBlueScore: 9 }) as KassealTxStatus;
+  const submitted = async (built: BuiltTx) =>
+    ({ kind: "submitted", txid: built.txid, at: 0 }) as SubmitState;
+
+  test("a swap that settles after the confirm gave up: the watcher clears the marker and the Activity row lands", async () => {
+    let onChain = false;
+    const { deps, seen } = tradeDeps(submitted, {
+      status: async (txid) => (onChain ? accepted(txid) : { kind: "unknown" }),
+    });
+    const { h } = await render({ trade: deps, settlePollMs: 5 });
+    await act(() => h().onConfirm());
+    // The submission ran out of budget unseen: held, shown as settling.
+    expect(seen.posts[0]).toBe("tx1");
+    expect(h().pending).toBe(true);
+    expect(h().pendingCopy).toBe(pending.KASSEAL_PENDING_COPY);
+    expect(h().extraErrorMessage).toBe(pending.KASSEAL_PENDING_COPY);
+    expect(stored()?.posted).toEqual(["tx1"]);
+    expect(await activity.getKassealActivity()).toEqual([
+      expect.objectContaining({
+        state: "open",
+        txids: ["tx1"],
+        side: "buy",
+        ticker: "SEAL",
+        amountIn: BUY.amountIn,
+        amountOut: BUY.expectedOut,
+      }),
+    ]);
+
+    onChain = true;
+    await until(() => !h().pending);
+    expect(stored()).toBeUndefined();
+    expect(h().pendingCopy).toBeUndefined();
+    // The same amount is still typed: the confirm is free again.
+    expect(h().extraErrorMessage).toBeUndefined();
+    expect(toasts).toEqual([["success", hook.KASSEAL_SETTLED_COPY]]);
+    expect(await activity.getKassealActivity()).toEqual([
+      expect.objectContaining({ state: "landed", txHash: "tx1" }),
+    ]);
+  });
+
+  test("a swap that lands within the confirm clears at once and its row lands", async () => {
+    const { deps } = tradeDeps(submitted, { status: async (t) => accepted(t) });
+    const { h } = await render({ trade: deps });
+    await act(() => h().onConfirm());
+    expect(stored()).toBeUndefined();
+    expect(h().pending).toBe(false);
+    expect(toasts).toEqual([["success", hook.KASSEAL_SETTLED_COPY]]);
+    expect(await activity.getKassealActivity()).toEqual([
+      expect.objectContaining({ state: "landed", txHash: "tx1" }),
+    ]);
+  });
+
+  test("a quote that moved before any POST (QA's stuck pair): the marker clears, the error shows, the button unblocks", async () => {
+    const { deps, seen } = tradeDeps(never, {
+      build: async () => {
+        throw new Error("KASSEAL_BUILD_FAILED:QUOTE_MOVED");
+      },
+    });
+    const { h, calls } = await render({ trade: deps });
+    await act(() => h().onConfirm());
+    expect(seen.posts).toEqual([]);
+    expect(stored()).toBeUndefined();
+    expect(h().pending).toBe(false);
+    expect(h().pendingCopy).toBeUndefined();
+    expect(toasts).toEqual([["error", hook.KASSEAL_QUOTE_MOVED_COPY]]);
+    expect(h().report).toMatchObject({ flow: "kasseal-swap", cleared: true });
+    // Nothing was posted, so no Activity row claims a trade.
+    expect(await activity.getKassealActivity()).toEqual([]);
+    // A fresh quote is priced; once in, the message lifts and confirm is free.
+    await until(() => calls.length === 2 && !h().extraErrorMessage);
+    expect(h().quote).toBeDefined();
+
+    // And a second confirm really goes out.
+    const next = tradeDeps(submitted, { status: async (t) => accepted(t) });
+    const again = await render({ trade: next.deps });
+    await act(() => again.h().onConfirm());
+    expect(next.seen.posts).toEqual(["tx1"]);
+  });
+
+  test("a POST the node refuses for good (409 script-failed) clears at once with a clear error", async () => {
+    const { deps } = tradeDeps(async (built) => ({
+      kind: "script-failed",
+      txid: built.txid,
+    }));
+    const { h } = await render({ trade: deps });
+    await act(() => h().onConfirm());
+    expect(stored()).toBeUndefined();
+    expect(h().pending).toBe(false);
+    expect(toasts).toEqual([["error", hook.KASSEAL_REFUSED_COPY]]);
+    expect(await activity.getKassealActivity()).toEqual([
+      expect.objectContaining({ state: "not-sent", txids: ["tx1"] }),
+    ]);
+  });
+
+  test("a posted swap /tx later reports failed: the watcher clears the marker and says so", async () => {
+    let dead = false;
+    const { deps } = tradeDeps(submitted, {
+      status: async (txid) =>
+        dead
+          ? ({ kind: "script-failed", txid } as KassealTxStatus)
+          : { kind: "unknown" },
+    });
+    const { h } = await render({ trade: deps, settlePollMs: 5 });
+    await act(() => h().onConfirm());
+    expect(h().pending).toBe(true);
+    expect(h().extraErrorMessage).toBe(pending.KASSEAL_PENDING_COPY);
+    dead = true;
+    await until(() => !h().pending);
+    expect(stored()).toBeUndefined();
+    expect(h().pendingCopy).toBeUndefined();
+    expect(h().extraErrorMessage).toBeUndefined();
+    expect(toasts).toEqual([["error", hook.KASSEAL_NOT_SENT_COPY]]);
+    expect((await activity.getKassealActivity())[0].state).toBe("not-sent");
+  });
+
+  test("a swap held past the 30 minute bound expires: the pending refusal lifts with the lock", async () => {
+    const { deps } = tradeDeps(submitted);
+    const { h } = await render({ trade: deps, settlePollMs: 5 });
+    await act(() => h().onConfirm());
+    expect(h().pending).toBe(true);
+    expect(h().extraErrorMessage).toBe(pending.KASSEAL_PENDING_COPY);
+    // The attempt has now held its pair for longer than the hold bound.
+    (store[PAIR] as trade.StoredKassealAttempt).startedAt =
+      Date.now() - pending.KASSEAL_HOLD_MAX_MS - 1;
+    await until(() => !h().pending);
+    expect(stored()).toBeUndefined();
+    expect(h().extraErrorMessage).toBeUndefined();
+    expect(toasts).toEqual([["error", hook.KASSEAL_EXPIRED_COPY]]);
+    expect((await activity.getKassealActivity())[0].state).toBe("expired");
+  });
+
+  test("a swap genuinely still in the mempool stays pending: no false clear", async () => {
+    let polls = 0;
+    const { deps } = tradeDeps(submitted, {
+      status: async (txid) => {
+        polls += 1;
+        return { kind: "submitted", txid, at: 0 } as KassealTxStatus;
+      },
+    });
+    const { h } = await render({ trade: deps, settlePollMs: 5 });
+    await act(() => h().onConfirm());
+    const afterConfirm = polls;
+    await until(() => polls >= afterConfirm + 5);
+    expect(h().pending).toBe(true);
+    expect(h().pendingCopy).toBe(pending.KASSEAL_PENDING_COPY);
+    expect(stored()?.posted).toEqual(["tx1"]);
+    expect(toasts).toEqual([]);
+    expect((await activity.getKassealActivity())[0].state).toBe("open");
+
+    // A reopened popup follows it too, and still does not clear it.
+    const reopened = await render({ trade: deps, settlePollMs: 5 });
+    const atReopen = polls;
+    await until(() => polls >= atReopen + 3);
+    expect(reopened.h().pending).toBe(true);
+    expect(stored()).toBeDefined();
+  });
+
+  test("a reopened popup whose stored swap landed meanwhile unlocks and says so", async () => {
+    store[PAIR] = {
+      pinned: ["f1:0"],
+      posted: ["tx1"],
+      intent: {
+        side: "buy",
+        venue: "curve",
+        amount: "1000000000",
+        input: "10",
+      },
+      startedAt: Date.now(),
+    };
+    const { deps } = tradeDeps(never, { status: async (t) => accepted(t) });
+    const { h } = await render({ trade: deps });
+    expect(h().pending).toBe(false);
+    expect(stored()).toBeUndefined();
+    expect(toasts).toEqual([["success", hook.KASSEAL_SETTLED_COPY]]);
   });
 });

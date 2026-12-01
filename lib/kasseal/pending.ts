@@ -8,6 +8,7 @@ import {
   encodeKassealAttempt,
   matchesKassealIntent,
   newKassealAttempt,
+  readKassealAttempt,
   settleKassealAttempt,
   submitKassealTrade,
   type KassealAttempt,
@@ -15,6 +16,12 @@ import {
   type KassealSubmissionDeps,
   type StoredKassealAttempt,
 } from "./trade";
+import {
+  getKassealActivity,
+  settleKassealActivity,
+  subscribeKassealActivity,
+} from "./activity";
+import { fetchTxStatus, kassealBaseUrl, kassealNetworkOf } from "./api";
 
 // New prefix: legacy-cleanup.ts deletes "kasseal_attempts" on every boot.
 // One storage key per trade, so no write ever reads another's record.
@@ -47,19 +54,144 @@ export const saveKassealAttempt = (key: string, attempt: KassealAttempt) =>
 export const clearKassealAttempt = (key: string) =>
   browser.storage.local.remove(key);
 
+/** How often an open attempt asks `/tx` again while the screen is up. */
+export const KASSEAL_POLL_MS = 3_000;
+/** How long `/tx` may answer `unknown` for every POST before the pair is let go (mobile's bound). */
+export const KASSEAL_UNSEEN_GIVE_UP_MS = 10 * 60_000;
+/** The longest any attempt holds its pair, whatever `/tx` says (mobile's bound). */
+export const KASSEAL_HOLD_MAX_MS = 30 * 60_000;
+
 /**
- * Asks `/tx` about a stored attempt, as a reopened popup does; clears it once
- * it landed or cannot land. Never builds, signs or posts anything.
+ * landed / not-sent as settleKassealAttempt reads `/tx`; expired: the pair
+ * is let go though the trade may still land (KASSEAL_UNSEEN_GIVE_UP_MS,
+ * KASSEAL_HOLD_MAX_MS); open: still held.
+ */
+export type KassealPendingOutcome = "landed" | "not-sent" | "expired" | "open";
+
+/**
+ * Asks `/tx` about a stored attempt, as a reopened popup and the screen's
+ * settle watcher do; clears it once it landed, cannot land, or held its pair
+ * past the bounds, and marks its Activity record. Never builds, signs or
+ * posts anything. A record from before `startedAt` existed is stamped now,
+ * so its bounds start from the first look.
  */
 export async function settlePendingKasseal(
   key: string,
   status: KassealSubmissionDeps["status"],
-): Promise<"landed" | "not-sent" | "open" | undefined> {
+  now: () => number = Date.now,
+): Promise<KassealPendingOutcome | undefined> {
   const attempt = await loadKassealAttempt(key);
   if (!attempt) return undefined;
-  const outcome = await settleKassealAttempt(attempt, status);
-  if (outcome !== "open") await clearKassealAttempt(key);
+  const reading = await readKassealAttempt(attempt, status);
+  let outcome: KassealPendingOutcome = reading.outcome;
+  if (outcome === "open") {
+    if (attempt.startedAt === undefined) {
+      await saveKassealAttempt(key, { ...attempt, startedAt: now() });
+      return "open";
+    }
+    // Either side of `now`, so a clock that moved back cannot hold the pair.
+    const age = Math.abs(now() - attempt.startedAt);
+    const unseen = reading.answered && !reading.seen;
+    if (
+      age >= KASSEAL_HOLD_MAX_MS ||
+      (unseen && age >= KASSEAL_UNSEEN_GIVE_UP_MS)
+    )
+      outcome = "expired";
+  }
+  if (outcome === "open") return outcome;
+  await clearKassealAttempt(key);
+  // The lock is what matters; a failed Activity write leaves the row open.
+  if (attempt.posted.length > 0)
+    await settleKassealActivity(key, outcome, reading.landed).catch(
+      () => undefined,
+    );
   return outcome;
+}
+
+// Pairs a screen of this context follows itself (the swap screen's watcher,
+// a confirm in flight): watchKassealSettlement leaves them to it, so the
+// screen still says how its trade settled and never races its own confirm.
+const held = new Map<string, number>();
+
+/** Keeps watchKassealSettlement off `key` here until the returned call. */
+export function holdKassealPair(key: string): () => void {
+  held.set(key, (held.get(key) ?? 0) + 1);
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    const n = (held.get(key) ?? 1) - 1;
+    if (n > 0) held.set(key, n);
+    else held.delete(key);
+  };
+}
+
+/** `/tx` of a settings network id; none where Kasseal does not run. */
+export type KassealStatusOf = (
+  network: string,
+) => KassealSubmissionDeps["status"] | undefined;
+
+export const kassealTxStatusOf: KassealStatusOf = (network) => {
+  const net = kassealNetworkOf(network);
+  return net ? (txid) => fetchTxStatus(kassealBaseUrl(net), txid) : undefined;
+};
+
+/**
+ * The settle watch that outlives the swap screen: every attempt Activity
+ * shows open is asked about on `/tx` every `pollMs` (settlePendingKasseal,
+ * with its 10 and 30 minute bounds) until it settles, whatever screen is
+ * up. Idle while none is open; a record written here or in another context
+ * wakes it. Never builds, signs or posts. Returns the stop.
+ */
+export function watchKassealSettlement(
+  statusOf: KassealStatusOf = kassealTxStatusOf,
+  pollMs: number = KASSEAL_POLL_MS,
+): () => void {
+  let on = true;
+  let running = false;
+  let again = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const sweep = async () => {
+    timer = undefined;
+    if (!on) return;
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    let open = false;
+    try {
+      const pairs = new Map<string, string>();
+      for (const r of await getKassealActivity())
+        if (r.state === "open") pairs.set(r.pairKey, r.network);
+      for (const [key, network] of pairs) {
+        const status = statusOf(network);
+        if (!status) continue;
+        if (held.has(key)) open = true;
+        // An unreadable store may still hold the attempt: ask again.
+        else if (
+          (await settlePendingKasseal(key, status).catch(() => "open")) ===
+          "open"
+        )
+          open = true;
+      }
+    } catch {
+      open = true;
+    }
+    running = false;
+    if (on && (open || again) && timer === undefined)
+      timer = setTimeout(sweep, pollMs);
+    again = false;
+  };
+  const off = subscribeKassealActivity(() => {
+    if (timer === undefined) void sweep();
+  });
+  void sweep();
+  return () => {
+    on = false;
+    clearTimeout(timer);
+    off();
+  };
 }
 
 /**

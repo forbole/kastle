@@ -8,6 +8,7 @@ import useKcc20Tokens from "@/lib/kcc20/useKcc20Tokens";
 import { ownerStrings, standardOwnerKey } from "@/lib/kcc20/history";
 import {
   applyBraidTxids,
+  applyKassealActivity,
   applyKcc20SwapMoney,
   braidCandidateTxids,
   braidPendingRecords,
@@ -29,6 +30,11 @@ import {
   getPendingBraidSwaps,
   subscribeBraidSwaps,
 } from "@/lib/braid/pending";
+import {
+  type KassealActivityRecord,
+  getKassealActivity,
+  subscribeKassealActivity,
+} from "@/lib/kasseal/activity";
 import { storeActivity, useStoredActivity } from "@/lib/activity/feed-store";
 
 /**
@@ -101,6 +107,27 @@ export function useKcc20SwapHistory(
       );
     load();
     const off = subscribeBraidSwaps(load);
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [on]);
+
+  // The wallet's Kasseal trades, as the swap screen recorded them: open ones
+  // kascov cannot list yet, settled ones until its row for the txid shows.
+  const [kassealTrades, setKassealTrades] = useState<KassealActivityRecord[]>(
+    [],
+  );
+  useEffect(() => {
+    if (!on) return;
+    let alive = true;
+    const load = () =>
+      void getKassealActivity().then(
+        (records) => alive && setKassealTrades(records),
+        () => {},
+      );
+    load();
+    const off = subscribeKassealActivity(load);
     return () => {
       alive = false;
       off();
@@ -216,10 +243,20 @@ export function useKcc20SwapHistory(
     // An unread candidate may be a Braid sell this list cannot show yet.
     return {
       ...rest,
-      swaps,
+      swaps: applyKassealActivity(swaps, kassealTrades, kaspaAddress ?? ""),
       braidUnread: braid?.unread ?? 0,
     };
-  }, [built, money, braid, settles, ownerKey, braidSwaps, tokenMeta]);
+  }, [
+    built,
+    money,
+    braid,
+    settles,
+    ownerKey,
+    braidSwaps,
+    kassealTrades,
+    kaspaAddress,
+    tokenMeta,
+  ]);
 
   // Last settled family, shown on the next open until this read settles —
   // rows, amounts and Braid checks together, so amounts never blink out.
