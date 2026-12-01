@@ -38,6 +38,7 @@ import BottomNav, { ActivityHeaderButton } from "@/components/BottomNav";
 import SwapFamilyTabs, {
   hasFamilyRow,
   type SwapFamilyTab,
+  type SwapProviderTab,
   inFamily,
   visibleTabs,
 } from "@/components/screens/asset-selector/SwapFamilyTabs";
@@ -117,7 +118,10 @@ import { useBraidSwap } from "@/hooks/swap/useBraidSwap";
 import { useKassealSwap } from "@/hooks/swap/useKassealSwap";
 import { useKassealListing } from "@/hooks/swap/kassealListing";
 import { useKaspaRocketSwap } from "@/hooks/swap/useKaspaRocketSwap";
-import { useKaspaRocketListing } from "@/hooks/swap/kasparocketListing";
+import {
+  useKaspaRocketCatalogue,
+  useKaspaRocketListing,
+} from "@/hooks/swap/kasparocketListing";
 import useKassealTokens from "@/lib/kasseal/useKassealTokens";
 import { kassealQuoteClient, kassealTradeDeps } from "@/lib/kasseal/build";
 import { KCC20_LEDGER_UNSUPPORTED_MESSAGE } from "@/lib/wallet/sign-script";
@@ -176,6 +180,8 @@ type SwapToken = SheetToken & {
   decimals: number;
   rawBalance?: number;
   family?: Kcc20Family;
+  /** Set on a row only that provider lists (KaspaRocket's catalogue). */
+  onlyOn?: SwapProviderTab;
 };
 
 const swapHideId = (t: SwapToken) => swapRowHideId(t, CHAIN_HEX[t.chain]);
@@ -258,6 +264,13 @@ export default function Swap() {
   const kassealOn = kronEnabled && flags.isKassealEnabled;
   const kassealRoutable = useKassealListing(kassealOn);
   const { data: kassealTokens } = useKassealTokens(undefined, kassealOn);
+  // KaspaRocket's catalogue tokens with a pool: picker rows only. Routing
+  // still asks useKaspaRocketListing below, as before.
+  const kaspaRocketOn = kronEnabled && flags.isKaspaRocketEnabled;
+  const kaspaRocketCatalogue = useKaspaRocketCatalogue(
+    networkId,
+    kaspaRocketOn,
+  );
 
   const [chainKey, setChainKey] = useState<ChainKey>("igra");
   const isKron = chainKey === "kaspa";
@@ -422,19 +435,20 @@ export default function Swap() {
       );
       for (const b of braidListing ?? []) {
         if (listed.has(b.covenantId)) continue;
-        listed.add(b.covenantId);
         const grad =
           b.family === "kron-legacy" ? graduates.get(b.covenantId) : undefined;
         const held = kcc20Tokens?.filter(
           (t) => t.covenantId === b.covenantId && t.family === b.family,
         );
         // Braid's built-in KRON pools carry no decimals: only a held row of
-        // the same family supplies them. With neither, the row is left out.
+        // the same family supplies them. With neither, the row is left out,
+        // and the covenant stays unlisted so a later list may still add it.
         const decimals =
           grad?.decimals ??
           b.decimals ??
           held?.find((t) => t.meta)?.meta?.decimals;
         if (decimals == null) continue;
+        listed.add(b.covenantId);
         const raw =
           held && held.length > 0
             ? Number(
@@ -457,6 +471,41 @@ export default function Swap() {
           family: b.family,
         });
       }
+      // KaspaRocket's catalogue page adds the pooled tokens no list above
+      // has; a KRON or Braid row for the same covenant wins. Its family is
+      // the held one, so the sell balance counts the right pieces.
+      for (const r of kaspaRocketCatalogue ?? []) {
+        if (listed.has(r.tokenId)) continue;
+        listed.add(r.tokenId);
+        const held = kcc20Tokens?.filter((t) => t.covenantId === r.tokenId);
+        const family =
+          held?.find((t) => t.spendable > 0n)?.family ??
+          held?.[0]?.family ??
+          "kcc20-standard";
+        const mine = held?.filter((t) => t.family === family);
+        const raw =
+          mine && mine.length > 0
+            ? Number(
+                formatUnits(
+                  mine.reduce((s, t) => s + t.spendable, 0n),
+                  r.decimals,
+                ),
+              )
+            : undefined;
+        list.push({
+          key: `kaspa:${r.tokenId}`,
+          chain: "kaspa",
+          symbol: r.ticker,
+          address: r.tokenId,
+          decimals: r.decimals,
+          image: r.image,
+          chainImage: kaspaIcon,
+          balance: raw === undefined ? undefined : formatAmount(raw, 8),
+          rawBalance: raw,
+          family,
+          onlyOn: "kasparocket",
+        });
+      }
     }
     return list;
   }, [
@@ -468,6 +517,7 @@ export default function Swap() {
     kronEnabled,
     kronMarkets,
     braidListing,
+    kaspaRocketCatalogue,
     kcc20Tokens,
     kasBalance,
   ]);
@@ -483,14 +533,15 @@ export default function Swap() {
   // The L1 provider: KRON for a curve token, Braid for one only it lists.
   const l1In = toL1Leg(tokenIn);
   const l1Out = toL1Leg(tokenOut);
-  // KaspaRocket probes held tokens and the picked one, never its catalogue.
+  // KaspaRocket routes on held tokens and the picked one; its catalogue
+  // (useKaspaRocketCatalogue above) only adds picker rows.
   const kaspaRocketHeld = useMemo(
     () => (kcc20Tokens ?? []).map((t) => t.covenantId),
     [kcc20Tokens],
   );
   const kaspaRocketRoutable = useKaspaRocketListing(
     networkId,
-    kronEnabled && flags.isKaspaRocketEnabled,
+    kaspaRocketOn,
     kaspaRocketHeld,
     (l1In?.type === "KCC20"
       ? l1In
@@ -948,13 +999,24 @@ export default function Swap() {
     () =>
       visibleTabs({
         kasseal: kassealOn,
-        kasparocket: kronEnabled && flags.isKaspaRocketEnabled,
+        kasparocket: kaspaRocketOn,
       }),
-    [kassealOn, kronEnabled, flags.isKaspaRocketEnabled],
+    [kassealOn, kaspaRocketOn],
   );
+  // The KaspaRocket tab also shows its catalogue rows; routing does not read
+  // this, only l1Listings.
   const coverage = useMemo(
-    () => ({ kasseal: kassealRoutable, kasparocket: kaspaRocketRoutable }),
-    [kassealRoutable, kaspaRocketRoutable],
+    () => ({
+      kasseal: kassealRoutable,
+      kasparocket:
+        kaspaRocketCatalogue && kaspaRocketCatalogue.length > 0
+          ? new Set([
+              ...(kaspaRocketRoutable ?? []),
+              ...kaspaRocketCatalogue.map((r) => r.tokenId),
+            ])
+          : kaspaRocketRoutable,
+    }),
+    [kassealRoutable, kaspaRocketRoutable, kaspaRocketCatalogue],
   );
   // A provider switched off mid-session takes its tab with it: back to All.
   const family = familyTabs.some((t) => t.key === familyPick)

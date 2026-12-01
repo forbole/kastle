@@ -4,7 +4,11 @@
 // submit that is never reached. ?scenario=rocket-pending stores a record.
 import fixture from "../fixtures/kasparocket-plan.synthetic.json";
 import { syntheticBuyPlan } from "../fixtures/kasparocket-synthetic-buy";
-import { ADDRESS, browser as base } from "../swap-bridge-copy-logs/stubs";
+import {
+  ADDRESS,
+  browser as base,
+  useBraidListing as baseBraidListing,
+} from "../swap-bridge-copy-logs/stubs";
 
 export * from "../swap-bridge-copy-logs/stubs";
 
@@ -51,7 +55,46 @@ const MARKETS = Object.assign(
 );
 export const fetchKronMarkets = async () => MARKETS;
 
-export const useKaspaRocketListing = () => new Set([ROCKET_TOKEN]);
+// ?scenario=rocket-catalogue: KaspaRocket's catalogue also lists CAT, a
+// token with a pool that no KRON or Braid list has and the wallet does not
+// hold. Elsewhere the catalogue adds nothing (RKT rides on its KRON row).
+export const CATALOGUE_TOKEN = "ca".repeat(32);
+// ?scenario=rocket-catalogue-braid: Braid also lists CAT, as a built-in KRON
+// pool with no decimals and none held to supply them, so Braid makes no row
+// for it; the catalogue's row (its decimals are the protocol's) must stand.
+const catalogueBraid = scenario === "rocket-catalogue-braid";
+const catalogue = scenario === "rocket-catalogue" || catalogueBraid;
+export const useBraidListing = (net?: string) => {
+  const list = baseBraidListing(net);
+  return catalogueBraid && list
+    ? [
+        ...list,
+        {
+          covenantId: CATALOGUE_TOKEN,
+          family: "kron-legacy",
+          symbol: "CAT",
+          logo: "",
+        },
+      ]
+    : list;
+};
+export const useKaspaRocketCatalogue = () =>
+  catalogue
+    ? [{ tokenId: CATALOGUE_TOKEN, ticker: "CAT", decimals: 3 }]
+    : undefined;
+// As the real listing: the held tokens and the picked one, by pool. CAT's
+// pool is known once picked (the catalogue probe answered it).
+export const useKaspaRocketListing = (
+  _networkId?: string,
+  _enabled?: boolean,
+  _held?: readonly string[],
+  selectedId?: string,
+) =>
+  new Set(
+    catalogue && selectedId === CATALOGUE_TOKEN
+      ? [ROCKET_TOKEN, CATALOGUE_TOKEN]
+      : [ROCKET_TOKEN],
+  );
 export const useKaspaRocketPool = () => ({
   pool: fixture.lpCovenantId as string,
   error: undefined,

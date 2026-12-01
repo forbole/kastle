@@ -85,6 +85,7 @@ function loadListing(configured: boolean) {
   const stubs: Record<string, unknown> = {
     react: nodeRequire("react"),
     swr: nodeRequire("swr"),
+    "@kasparocket/sdk": nodeRequire("@kasparocket/sdk"),
     "@/contexts/SettingsContext": {
       NetworkType: { Mainnet: "mainnet", TestnetT10: "testnet-10" },
     },
