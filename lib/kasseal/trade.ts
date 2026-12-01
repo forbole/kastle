@@ -295,6 +295,8 @@ export interface KassealAttempt {
   pinned?: Set<string>;
   posted: string[];
   intent?: KassealIntent;
+  /** When the attempt was first stored (ms): bounds how long it holds its pair. */
+  startedAt?: number;
 }
 
 export const newKassealAttempt = (): KassealAttempt => ({ posted: [] });
@@ -321,26 +323,59 @@ export function matchesKassealIntent(
 export type KassealAttemptOutcome = "landed" | "not-sent" | "open";
 
 /**
- * Asks `/tx` about every POST: one accepted means the trade landed; all
- * dropped means none of them can land. Anything else stays open.
+ * `/tx` kinds no tx comes back from: dropped, or refused by the node's script
+ * check or for good (`failed`), as mobile's kassealSettlementOf reads them.
  */
+const DEAD = new Set(["dropped", "script-failed", "failed"]);
+
+export interface KassealAttemptReading {
+  outcome: KassealAttemptOutcome;
+  /** The txid that landed. */
+  landed?: string;
+  /** Every POST got an answer from `/tx` (none threw). */
+  answered: boolean;
+  /** `/tx` knows at least one POST: some kind other than `unknown`. */
+  seen: boolean;
+}
+
+/**
+ * Asks `/tx` about every POST: one accepted means the trade landed; every
+ * one dead (DEAD) means none of them can land. Anything else stays open.
+ */
+export async function readKassealAttempt(
+  attempt: KassealAttempt,
+  status: (txid: string) => Promise<KassealTxStatus>,
+): Promise<KassealAttemptReading> {
+  let dead = 0;
+  let answered = true;
+  let seen = false;
+  for (const txid of attempt.posted) {
+    const s = await status(txid).catch(() => undefined);
+    if (!s) answered = false;
+    else if (s.kind !== "unknown") seen = true;
+    if (s?.kind === "accepted" || s?.kind === "confirmed")
+      return { outcome: "landed", landed: txid, answered, seen };
+    if (s && DEAD.has(s.kind)) dead += 1;
+  }
+  return {
+    outcome: dead === attempt.posted.length ? "not-sent" : "open",
+    answered,
+    seen,
+  };
+}
+
 export async function settleKassealAttempt(
   attempt: KassealAttempt,
   status: (txid: string) => Promise<KassealTxStatus>,
 ): Promise<KassealAttemptOutcome> {
-  let dropped = 0;
-  for (const txid of attempt.posted) {
-    const s = await status(txid).catch(() => undefined);
-    if (s?.kind === "accepted" || s?.kind === "confirmed") return "landed";
-    if (s?.kind === "dropped") dropped += 1;
-  }
-  return dropped === attempt.posted.length ? "not-sent" : "open";
+  return (await readKassealAttempt(attempt, status)).outcome;
 }
 
 export interface StoredKassealAttempt {
   pinned?: string[];
   posted: string[];
   intent?: Omit<KassealIntent, "amount"> & { amount: string };
+  startedAt?: number;
 }
 
 export function encodeKassealAttempt(a: KassealAttempt): StoredKassealAttempt {
@@ -348,6 +383,7 @@ export function encodeKassealAttempt(a: KassealAttempt): StoredKassealAttempt {
     pinned: a.pinned && [...a.pinned],
     posted: [...a.posted],
     intent: a.intent && { ...a.intent, amount: a.intent.amount.toString() },
+    ...(a.startedAt !== undefined ? { startedAt: a.startedAt } : {}),
   };
 }
 
@@ -356,6 +392,9 @@ export function decodeKassealAttempt(s: StoredKassealAttempt): KassealAttempt {
     pinned: s.pinned && new Set(s.pinned),
     posted: [...s.posted],
     intent: s.intent && { ...s.intent, amount: BigInt(s.intent.amount) },
+    ...(typeof s.startedAt === "number" && Number.isFinite(s.startedAt)
+      ? { startedAt: s.startedAt }
+      : {}),
   };
 }
 

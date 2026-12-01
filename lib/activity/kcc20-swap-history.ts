@@ -4,6 +4,7 @@ import type { SwapActivityRecord } from "@/lib/activity/mappers";
 import { braidWalletJsonToTx } from "@/lib/braid/adapter";
 import { BRAID_PROVIDER } from "@/lib/braid/constants";
 import type { BraidSettleState, PendingBraidSwap } from "@/lib/braid/pending";
+import type { KassealActivityRecord } from "@/lib/kasseal/activity";
 import { KAT_L1_CHAIN_ID } from "@/lib/bridge/kat-bridge-history";
 import { fetchKaspaTx } from "@/lib/bridge/kat-observed-fees";
 import { DaaTip, toHistoryEntries } from "@/lib/kcc20/history";
@@ -958,4 +959,90 @@ export function braidPendingRecords(
       return [];
     }
   });
+}
+
+// ─── Kasseal: the wallet's own trades ────────────────────────────────────────
+
+/** Kasseal's id in L1_PROVIDERS: the row's Provider line and logo. */
+export const KASSEAL_PROVIDER_ID = "kasseal";
+
+/**
+ * A Kasseal trade the swap screen recorded (lib/kasseal/activity.ts) as a
+ * swap row. "pending" while its pair is held; "completed" once `/tx`
+ * accepted it, with the out leg the quote it was built from fixed (the
+ * confirm refuses a build that pays the curve other than quoted); "failed"
+ * when none of its POSTs can land or the pair was let go unconfirmed. The
+ * network fee is the quoted build's, shown only on a completed row.
+ */
+export function kassealSwapRecord(
+  r: KassealActivityRecord,
+): SwapActivityRecord {
+  const buy = r.side === "buy";
+  const fmt = (v: string, kas: boolean) =>
+    formatUnits(BigInt(v), kas ? KAS_DECIMALS : r.decimals);
+  const status: SwapActivityRecord["status"] =
+    r.state === "landed"
+      ? "completed"
+      : r.state === "open"
+        ? "pending"
+        : "failed";
+  const txHash = r.txHash ?? r.txids[r.txids.length - 1];
+  return {
+    id: `kasseal:${r.id}`,
+    timestampMs: r.startedAt,
+    fromSymbol: buy ? "KAS" : r.ticker || UNKNOWN_TOKEN_SYMBOL,
+    toSymbol: buy ? r.ticker || UNKNOWN_TOKEN_SYMBOL : "KAS",
+    fromAmount: fmt(r.amountIn, buy),
+    // The out leg: the unobserved-leg sentinel until the trade landed.
+    toAmount: status === "completed" ? fmt(r.amountOut, !buy) : "0",
+    status,
+    ...(txHash ? { txHash } : {}),
+    providerId: KASSEAL_PROVIDER_ID,
+    chainId: KAT_L1_CHAIN_ID,
+    tokenId: r.covenantId.toLowerCase(),
+    ...(status === "completed" && r.feeSompi !== undefined
+      ? {
+          feeAmount: formatUnits(BigInt(r.feeSompi), KAS_DECIMALS),
+          feeSymbol: "KAS",
+        }
+      : {}),
+  };
+}
+
+/**
+ * The chain rows with the wallet's Kasseal trades folded in. A chain row
+ * whose txid a record posted is that trade: it keeps kascov's amounts and
+ * names Kasseal, and the record's own row is dropped. Every other record of
+ * this address on mainnet (kascov's only network) shows as its own row,
+ * newest first. A record that fails to map is skipped, never fatal.
+ */
+export function applyKassealActivity(
+  swaps: readonly SwapActivityRecord[],
+  records: readonly KassealActivityRecord[],
+  address: string,
+): SwapActivityRecord[] {
+  const mine = records.filter(
+    (r) => r.network === "mainnet" && r.address === address,
+  );
+  const kasseal = new Set(mine.flatMap((r) => r.txids));
+  const onChain = new Set(
+    swaps.flatMap((s) => (s.txHash && kasseal.has(s.txHash) ? [s.txHash] : [])),
+  );
+  const local = mine
+    .filter((r) => !r.txids.some((t) => onChain.has(t)))
+    .flatMap((r) => {
+      try {
+        return [kassealSwapRecord(r)];
+      } catch {
+        return [];
+      }
+    });
+  return [
+    ...local,
+    ...swaps.map((s) =>
+      s.txHash && onChain.has(s.txHash)
+        ? { ...s, providerId: KASSEAL_PROVIDER_ID }
+        : s,
+    ),
+  ];
 }

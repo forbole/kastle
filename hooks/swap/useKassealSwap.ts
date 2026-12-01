@@ -21,12 +21,20 @@ import {
 import { venueOf } from "@/lib/kasseal/market";
 import {
   KASSEAL_PENDING_COPY,
+  KASSEAL_POLL_MS,
   clearKassealAttempt,
   kassealTradeKey,
   loadKassealAttempt,
   saveKassealAttempt,
   settlePendingKasseal,
+  type KassealPendingOutcome,
 } from "@/lib/kasseal/pending";
+import {
+  kassealActivityId,
+  recordKassealActivity,
+  settleKassealActivity,
+} from "@/lib/kasseal/activity";
+import toast from "@/components/Toast";
 import { kassealPopupWallet } from "@/lib/kasseal/popupWallet";
 import { signKassealTx } from "@/lib/kasseal/sign";
 import {
@@ -45,8 +53,10 @@ import type { FeeLine, L1SwapHandlers } from "./l1Types";
 
 // Mobile's hooks/swap/useKassealSwap.ts for the popup. Mobile holds the pair
 // lock in memory; a popup dies on blur, so the open attempt lives in
-// browser.storage.local (lib/kasseal/pending.ts) and a reopened popup only
-// reconciles it against /tx, never resumes it. Nothing wires it in until S2c.
+// browser.storage.local (lib/kasseal/pending.ts). While the screen is up an
+// open attempt is watched against /tx until it settles or its bounds let it
+// go, as mobile's trackKassealTx does; a reopened popup picks the watch up,
+// never resumes the submission.
 
 const KAS_DECIMALS = 8;
 const DEBOUNCE_MS = 300;
@@ -67,11 +77,27 @@ const NOTHING_SUBMITTED = new Set<KassealTradeErrorCode>([
 
 /**
  * True only when the error proves no tx can be live, mobile's rule on the
- * extension's errors. Anything else (a signer throw, "outcome-unknown",
- * PinnedFundingGone, unknown text) keeps the stored attempt for /tx to settle.
+ * extension's errors. Anything else ("outcome-unknown", PinnedFundingGone,
+ * unknown text) keeps the stored attempt for /tx to settle, unless the
+ * attempt itself shows nothing was posted (kassealConfirmClearsLock).
  */
 export const kassealRefusalClearsLock = (e: unknown): boolean =>
   e instanceof KassealTradeError && NOTHING_SUBMITTED.has(e.code);
+
+/**
+ * Whether a failed confirm frees its pair. trade.ts stores every txid before
+ * its POST, so an attempt with none posted sent nothing, whatever threw (a
+ * moved quote, the signer, the build); one whose every POST the node refused
+ * for good (`script-failed`) has nothing that can land.
+ */
+export const kassealConfirmClearsLock = (
+  e: unknown,
+  attempt: Pick<KassealAttempt, "posted">,
+  refused: ReadonlySet<string>,
+): boolean =>
+  attempt.posted.length === 0 ||
+  attempt.posted.every((txid) => refused.has(txid)) ||
+  kassealRefusalClearsLock(e);
 
 export const KASSEAL_ENTER_VALID_COPY = "Please enter a valid amount";
 /** Mobile's kcc20Holding wording; useBraidSwap's copy drops the "have". */
@@ -88,6 +114,40 @@ export const KASSEAL_BELOW_ONE_LOT_COPY =
 export const KASSEAL_TRANSPORT_COPY =
   "Couldn't reach Kasseal. Check your connection and try again.";
 export const KASSEAL_TERMINAL_COPY = "Kasseal can't build this swap right now.";
+export const KASSEAL_QUOTE_MOVED_COPY =
+  "The price moved since this quote, so nothing was sent. Review the new quote and swipe again.";
+export const KASSEAL_REFUSED_COPY =
+  "The network refused this swap, so nothing was spent. Review the quote and try again.";
+/** Settle outcomes, as the watcher reports them. */
+export const KASSEAL_SETTLED_COPY = "Swapped successfully!";
+export const KASSEAL_NOT_SENT_COPY =
+  "The swap didn't go through, so nothing was spent. You can swap again.";
+/** Mobile's KASSEAL_UNSEEN_COPY / KASSEAL_STALE_COPY, folded into one. */
+export const KASSEAL_EXPIRED_COPY =
+  "The network hasn't confirmed this swap. It may still settle: check Activity before swapping again.";
+
+/** What a failed confirm that freed its pair tells the user. */
+export function kassealConfirmFailureCopy(
+  e: unknown,
+  attempt: Pick<KassealAttempt, "posted">,
+): string {
+  if (attempt.posted.length > 0) return KASSEAL_REFUSED_COPY;
+  if (String((e as Error)?.message ?? e) === `${BUILD_FAILED_}QUOTE_MOVED`)
+    return KASSEAL_QUOTE_MOVED_COPY;
+  return kassealRefusalCopy(e);
+}
+
+/** The settle watcher's word on an attempt that let its pair go. */
+export function kassealSettleToast(
+  outcome: Exclude<KassealPendingOutcome, "open">,
+  notify: Pick<typeof toast, "success" | "error">,
+): void {
+  if (outcome === "landed") notify.success(KASSEAL_SETTLED_COPY);
+  else
+    notify.error(
+      outcome === "not-sent" ? KASSEAL_NOT_SENT_COPY : KASSEAL_EXPIRED_COPY,
+    );
+}
 
 /**
  * KAS a buy's Max leaves unspent: the debit is quote + the new token cell +
@@ -287,6 +347,8 @@ export type KassealSwapInput = {
   trade: Omit<KassealSubmissionDeps, "sign" | "persist">;
   /** The popup's hot signer (useKaspaHotWalletSigner); absent while loading. */
   signer?: Parameters<typeof kassealPopupWallet>[0];
+  /** How often an open attempt asks /tx again; KASSEAL_POLL_MS unless a test sets it. */
+  settlePollMs?: number;
 };
 
 function useDebounced<T>(value: T): T {
@@ -310,6 +372,7 @@ export function useKassealSwap({
   quoteClient,
   trade,
   signer,
+  settlePollMs = KASSEAL_POLL_MS,
 }: KassealSwapInput): L1SwapHandlers {
   const settled = useDebounced(amountUnits);
   const net = kassealNetworkOf(network);
@@ -332,7 +395,7 @@ export function useKassealSwap({
           address,
         ] as const)
       : null;
-  const { data, error, isLoading } = useSWR<KassealPreview>(
+  const { data, error, isLoading, mutate } = useSWR<KassealPreview>(
     key,
     () =>
       quoteClient({
@@ -360,27 +423,56 @@ export function useKassealSwap({
   const [pending, setPending] = useState(false);
   const [isSigning, setIsSigning] = useState(false);
   const [report, setReport] = useState<DiagnosticReport | null>();
-  // Shown while the amount it was refused for is still the one typed, as mobile's.
-  const [refusal, setRefusal] = useState<{ units: bigint; message: string }>();
+  // Shown while the amount it was refused for is still the one typed, as
+  // mobile's; one with a `preview` only while that quote is the one shown.
+  const [refusal, setRefusal] = useState<{
+    units: bigint;
+    message: string;
+    preview?: KassealPreview;
+  }>();
+  // Bumped when a confirm leaves an open attempt: restarts the watcher.
+  const [watch, setWatch] = useState(0);
   const entered = useRef(false);
   const status = useRef(trade.status);
   status.current = trade.status;
 
-  // On mount (and per pair): reconcile a stored attempt against /tx only. It
-  // exists to stop a second buy, so nothing here builds, signs or posts.
+  // On mount, per pair, and after a confirm left an open attempt: reconcile
+  // the stored attempt against /tx, and keep asking every KASSEAL_POLL_MS
+  // while it is open, so the pair unlocks once it settles or its bounds let
+  // it go. It exists to stop a second buy, so nothing here builds, signs or
+  // posts; it never reads while a confirm is in flight. A restart keeps the
+  // lock shown: only a new pair starts unlocked.
+  useEffect(() => setPending(false), [pairKey]);
   useEffect(() => {
-    setPending(false);
     if (!pairKey) return;
     let live = true;
-    settlePendingKasseal(pairKey, (txid) => status.current(txid)).then(
-      (outcome) => live && setPending(outcome === "open"),
-      // An unreadable store may hold an open attempt: stay locked.
-      () => live && setPending(true),
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const again = () => {
+      if (live) timer = setTimeout(tick, settlePollMs);
+    };
+    function tick() {
+      if (entered.current) return again();
+      settlePendingKasseal(pairKey!, (txid) => status.current(txid)).then(
+        (outcome) => {
+          if (!live) return;
+          setPending(outcome === "open");
+          if (outcome === "open") return again();
+          if (outcome) kassealSettleToast(outcome, toast);
+        },
+        // An unreadable store may hold an open attempt: stay locked, retry.
+        () => {
+          if (!live) return;
+          setPending(true);
+          again();
+        },
+      );
+    }
+    tick();
     return () => {
       live = false;
+      clearTimeout(timer);
     };
-  }, [pairKey]);
+  }, [pairKey, watch]);
 
   const onConfirm = async () => {
     // 1. Guard, synchronously first so a double press cannot enter twice.
@@ -409,11 +501,34 @@ export function useKassealSwap({
         amount: amountUnits,
         input: formatUnits(amountUnits, inDecimals),
       },
+      startedAt: Date.now(),
     };
+    // txids the node refused for good when posted (409 script-failed).
+    const refused = new Set<string>();
+    const shown = preview;
+    // The Activity row, written with the txids before each POST.
+    const activity = (posted: string[]) =>
+      recordKassealActivity({
+        id: kassealActivityId(pairKey, attempt.startedAt!),
+        pairKey,
+        network,
+        address: address!,
+        covenantId: token.covenantId,
+        side,
+        ticker: token.ticker,
+        decimals: token.decimals,
+        amountIn: shown.amountIn,
+        amountOut: shown.expectedOut,
+        ...(shown.feeSompi !== undefined ? { feeSompi: shown.feeSompi } : {}),
+        startedAt: attempt.startedAt!,
+        txids: posted,
+        state: "open",
+      }).catch(() => undefined);
     try {
       // The store, not `pending`: a mount reconcile may still be in flight.
       if (await loadKassealAttempt(pairKey)) {
         setPending(true);
+        setWatch((n) => n + 1);
         return refuse(KASSEAL_PENDING_COPY);
       }
       // 3. Persist before anything is signed or posted.
@@ -421,28 +536,55 @@ export function useKassealSwap({
       setPending(true);
       const wallet = kassealPopupWallet(signer);
       // 4–5. Build → sign → persist again with the txid and pinned coins → POST.
-      await submitKassealTrade(
+      const txid = await submitKassealTrade(
         {
           ...trade,
           sign: async (built) => ({
             ...built,
             txJson: await signKassealTx(wallet, built),
           }),
-          persist: (a) => saveKassealAttempt(pairKey, a),
+          persist: async (a) => {
+            await saveKassealAttempt(pairKey, a);
+            await activity(a.posted);
+          },
+          onState: (state, built) => {
+            if (state.kind === "script-failed") refused.add(state.txid);
+            trade.onState?.(state, built);
+          },
         },
         attempt,
       );
-      // 6. Landed: the lock goes.
+      // 6. Landed: the lock goes, the Activity row says so.
       await clearKassealAttempt(pairKey);
+      await settleKassealActivity(pairKey, "landed", txid).catch(
+        () => undefined,
+      );
       setPending(false);
+      kassealSettleToast("landed", toast);
     } catch (e) {
-      // 6. Only a refusal proving nothing is live clears; unknown keeps it.
-      const clears = kassealRefusalClearsLock(e);
+      // 6. Nothing posted, or nothing that can land, clears; unknown keeps
+      // the attempt and the watcher follows it on /tx until it settles.
+      const clears = kassealConfirmClearsLock(e, attempt, refused);
       if (clears) {
         await clearKassealAttempt(pairKey).catch(() => undefined);
+        if (attempt.posted.length > 0)
+          await settleKassealActivity(pairKey, "not-sent").catch(
+            () => undefined,
+          );
         setPending(false);
+        const message = kassealConfirmFailureCopy(e, attempt);
+        toast.error(message);
+        const failed = { units: amountUnits, message, preview: shown };
+        setRefusal(failed);
+        // The shown quote failed at confirm: price a fresh one. The message
+        // stands until it is in, then the button is free to try again.
+        void mutate().finally(() =>
+          setRefusal((r) => (r === failed ? undefined : r)),
+        );
+      } else {
+        refuse(KASSEAL_PENDING_COPY);
+        setWatch((n) => n + 1);
       }
-      refuse(clears ? kassealRefusalCopy(e) : KASSEAL_PENDING_COPY);
       // 7. The Copy logs report. Fields go in as a function: a getter that
       // throws yields a null report inside buildDiagnosticReport, never a throw here.
       setReport(
@@ -505,7 +647,8 @@ export function useKassealSwap({
     onConfirm,
     report,
     extraErrorMessage:
-      refusal?.units === amountUnits
+      refusal?.units === amountUnits &&
+      (!refusal.preview || refusal.preview === preview)
         ? refusal.message
         : key && error
           ? kassealRefusalCopy(error)

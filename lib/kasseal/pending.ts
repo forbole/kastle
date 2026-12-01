@@ -8,6 +8,7 @@ import {
   encodeKassealAttempt,
   matchesKassealIntent,
   newKassealAttempt,
+  readKassealAttempt,
   settleKassealAttempt,
   submitKassealTrade,
   type KassealAttempt,
@@ -15,6 +16,7 @@ import {
   type KassealSubmissionDeps,
   type StoredKassealAttempt,
 } from "./trade";
+import { settleKassealActivity } from "./activity";
 
 // New prefix: legacy-cleanup.ts deletes "kasseal_attempts" on every boot.
 // One storage key per trade, so no write ever reads another's record.
@@ -47,18 +49,57 @@ export const saveKassealAttempt = (key: string, attempt: KassealAttempt) =>
 export const clearKassealAttempt = (key: string) =>
   browser.storage.local.remove(key);
 
+/** How often an open attempt asks `/tx` again while the screen is up. */
+export const KASSEAL_POLL_MS = 3_000;
+/** How long `/tx` may answer `unknown` for every POST before the pair is let go (mobile's bound). */
+export const KASSEAL_UNSEEN_GIVE_UP_MS = 10 * 60_000;
+/** The longest any attempt holds its pair, whatever `/tx` says (mobile's bound). */
+export const KASSEAL_HOLD_MAX_MS = 30 * 60_000;
+
 /**
- * Asks `/tx` about a stored attempt, as a reopened popup does; clears it once
- * it landed or cannot land. Never builds, signs or posts anything.
+ * landed / not-sent as settleKassealAttempt reads `/tx`; expired: the pair
+ * is let go though the trade may still land (KASSEAL_UNSEEN_GIVE_UP_MS,
+ * KASSEAL_HOLD_MAX_MS); open: still held.
+ */
+export type KassealPendingOutcome = "landed" | "not-sent" | "expired" | "open";
+
+/**
+ * Asks `/tx` about a stored attempt, as a reopened popup and the screen's
+ * settle watcher do; clears it once it landed, cannot land, or held its pair
+ * past the bounds, and marks its Activity record. Never builds, signs or
+ * posts anything. A record from before `startedAt` existed is stamped now,
+ * so its bounds start from the first look.
  */
 export async function settlePendingKasseal(
   key: string,
   status: KassealSubmissionDeps["status"],
-): Promise<"landed" | "not-sent" | "open" | undefined> {
+  now: () => number = Date.now,
+): Promise<KassealPendingOutcome | undefined> {
   const attempt = await loadKassealAttempt(key);
   if (!attempt) return undefined;
-  const outcome = await settleKassealAttempt(attempt, status);
-  if (outcome !== "open") await clearKassealAttempt(key);
+  const reading = await readKassealAttempt(attempt, status);
+  let outcome: KassealPendingOutcome = reading.outcome;
+  if (outcome === "open") {
+    if (attempt.startedAt === undefined) {
+      await saveKassealAttempt(key, { ...attempt, startedAt: now() });
+      return "open";
+    }
+    // Either side of `now`, so a clock that moved back cannot hold the pair.
+    const age = Math.abs(now() - attempt.startedAt);
+    const unseen = reading.answered && !reading.seen;
+    if (
+      age >= KASSEAL_HOLD_MAX_MS ||
+      (unseen && age >= KASSEAL_UNSEEN_GIVE_UP_MS)
+    )
+      outcome = "expired";
+  }
+  if (outcome === "open") return outcome;
+  await clearKassealAttempt(key);
+  // The lock is what matters; a failed Activity write leaves the row open.
+  if (attempt.posted.length > 0)
+    await settleKassealActivity(key, outcome, reading.landed).catch(
+      () => undefined,
+    );
   return outcome;
 }
 
