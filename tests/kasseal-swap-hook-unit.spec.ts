@@ -595,6 +595,7 @@ test.describe("settle: the pair unlocks on every outcome", () => {
     expect(seen.posts[0]).toBe("tx1");
     expect(h().pending).toBe(true);
     expect(h().pendingCopy).toBe(pending.KASSEAL_PENDING_COPY);
+    expect(h().extraErrorMessage).toBe(pending.KASSEAL_PENDING_COPY);
     expect(stored()?.posted).toEqual(["tx1"]);
     expect(await activity.getKassealActivity()).toEqual([
       expect.objectContaining({
@@ -611,6 +612,8 @@ test.describe("settle: the pair unlocks on every outcome", () => {
     await until(() => !h().pending);
     expect(stored()).toBeUndefined();
     expect(h().pendingCopy).toBeUndefined();
+    // The same amount is still typed: the confirm is free again.
+    expect(h().extraErrorMessage).toBeUndefined();
     expect(toasts).toEqual([["success", hook.KASSEAL_SETTLED_COPY]]);
     expect(await activity.getKassealActivity()).toEqual([
       expect.objectContaining({ state: "landed", txHash: "tx1" }),
@@ -682,12 +685,30 @@ test.describe("settle: the pair unlocks on every outcome", () => {
     const { h } = await render({ trade: deps, settlePollMs: 5 });
     await act(() => h().onConfirm());
     expect(h().pending).toBe(true);
+    expect(h().extraErrorMessage).toBe(pending.KASSEAL_PENDING_COPY);
     dead = true;
     await until(() => !h().pending);
     expect(stored()).toBeUndefined();
     expect(h().pendingCopy).toBeUndefined();
+    expect(h().extraErrorMessage).toBeUndefined();
     expect(toasts).toEqual([["error", hook.KASSEAL_NOT_SENT_COPY]]);
     expect((await activity.getKassealActivity())[0].state).toBe("not-sent");
+  });
+
+  test("a swap held past the 30 minute bound expires: the pending refusal lifts with the lock", async () => {
+    const { deps } = tradeDeps(submitted);
+    const { h } = await render({ trade: deps, settlePollMs: 5 });
+    await act(() => h().onConfirm());
+    expect(h().pending).toBe(true);
+    expect(h().extraErrorMessage).toBe(pending.KASSEAL_PENDING_COPY);
+    // The attempt has now held its pair for longer than the hold bound.
+    (store[PAIR] as trade.StoredKassealAttempt).startedAt =
+      Date.now() - pending.KASSEAL_HOLD_MAX_MS - 1;
+    await until(() => !h().pending);
+    expect(stored()).toBeUndefined();
+    expect(h().extraErrorMessage).toBeUndefined();
+    expect(toasts).toEqual([["error", hook.KASSEAL_EXPIRED_COPY]]);
+    expect((await activity.getKassealActivity())[0].state).toBe("expired");
   });
 
   test("a swap genuinely still in the mempool stays pending: no false clear", async () => {

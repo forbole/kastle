@@ -23,6 +23,7 @@ import {
   KASSEAL_PENDING_COPY,
   KASSEAL_POLL_MS,
   clearKassealAttempt,
+  holdKassealPair,
   kassealTradeKey,
   loadKassealAttempt,
   saveKassealAttempt,
@@ -447,6 +448,8 @@ export function useKassealSwap({
     if (!pairKey) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // Ours while mounted: the shared watcher takes it over on unmount.
+    const release = holdKassealPair(pairKey);
     const again = () => {
       if (live) timer = setTimeout(tick, settlePollMs);
     };
@@ -457,6 +460,10 @@ export function useKassealSwap({
           if (!live) return;
           setPending(outcome === "open");
           if (outcome === "open") return again();
+          // Settled here or elsewhere: the confirm's "still settling" goes too.
+          setRefusal((r) =>
+            r?.message === KASSEAL_PENDING_COPY ? undefined : r,
+          );
           if (outcome) kassealSettleToast(outcome, toast);
         },
         // An unreadable store may hold an open attempt: stay locked, retry.
@@ -471,6 +478,7 @@ export function useKassealSwap({
     return () => {
       live = false;
       clearTimeout(timer);
+      release();
     };
   }, [pairKey, watch]);
 
@@ -489,6 +497,8 @@ export function useKassealSwap({
       return refuse(KASSEAL_CHANGED_COPY);
     if (!signer) return refuse(KASSEAL_WALLET_LOADING_COPY);
     entered.current = true;
+    // Held through the whole confirm, even past an unmount.
+    const release = holdKassealPair(pairKey);
     setIsSigning(true);
     setRefusal(undefined);
     setReport(undefined);
@@ -598,6 +608,7 @@ export function useKassealSwap({
         })),
       );
     } finally {
+      release();
       entered.current = false;
       setIsSigning(false);
     }

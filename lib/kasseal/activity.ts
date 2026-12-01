@@ -132,10 +132,19 @@ export const settleKassealActivity = (
 export const getKassealActivity = async (): Promise<KassealActivityRecord[]> =>
   Object.values(await read(Date.now()));
 
-/** Calls `fn` whenever a record is written or settles. */
+/**
+ * Calls `fn` whenever a record is written or settles, in this context or
+ * another (popup, tab: their writes reach here only through storage), as
+ * lib/braid/pending.ts subscribeBraidSwaps does.
+ */
 export function subscribeKassealActivity(fn: () => void): () => void {
+  const changed = (changes: Record<string, unknown>, area: string) => {
+    if (area === "local" && KASSEAL_ACTIVITY_KEY in changes) fn();
+  };
   watchers.add(fn);
+  browser.storage.onChanged?.addListener(changed);
   return () => {
     watchers.delete(fn);
+    browser.storage.onChanged?.removeListener(changed);
   };
 }

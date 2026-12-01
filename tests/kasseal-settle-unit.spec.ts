@@ -346,7 +346,11 @@ test.describe("Kasseal Activity rows", () => {
       [record({ txids: ["tx1", "tx2"], state: "landed", txHash: "tx2" })],
       ADDRESS,
     );
-    expect(rows).toEqual([{ ...chain, providerId: "kasseal" }, other]);
+    // kascov's amounts stand; its absent fee takes the record's.
+    expect(rows).toEqual([
+      { ...chain, providerId: "kasseal", feeAmount: "0.02", feeSymbol: "KAS" },
+      other,
+    ]);
   });
 
   test("only this address's mainnet trades show", () => {
@@ -386,5 +390,241 @@ test.describe("Kasseal Activity rows", () => {
     expect((await activity.getKassealActivity()).map((r) => r.id)).toEqual([
       "live",
     ]);
+  });
+});
+
+test.describe("Kasseal chain rows keep what the wallet knew", () => {
+  const chain = (
+    over: Partial<SwapActivityRecord> = {},
+  ): SwapActivityRecord => ({
+    id: "kcc20:x",
+    timestampMs: T0 + 5,
+    fromSymbol: "KAS",
+    toSymbol: "KASWAVE",
+    // The KAS leg unresolved: its L1 read failed or fell past the limit.
+    fromAmount: "0",
+    toAmount: "200",
+    status: "completed",
+    txHash: "tx1",
+    ...over,
+  });
+
+  test("a chain row whose KAS amount is unresolved and fee absent takes the record's", () => {
+    const [row] = m.applyKassealActivity(
+      [chain()],
+      [record({ state: "landed", txHash: "tx1" })],
+      ADDRESS,
+    );
+    expect(row).toEqual({
+      ...chain(),
+      providerId: "kasseal",
+      fromAmount: "10",
+      feeAmount: "0.02",
+      feeSymbol: "KAS",
+    });
+    expect(
+      sheetOf(row).details.find((d) => d.label === "Provider")?.value,
+    ).toBe("Kasseal");
+  });
+
+  test("a sell's unresolved KAS out leg takes the record's", () => {
+    const [row] = m.applyKassealActivity(
+      [
+        chain({
+          fromSymbol: "KASWAVE",
+          fromAmount: "200",
+          toSymbol: "KAS",
+          toAmount: "0",
+        }),
+      ],
+      [
+        record({
+          side: "sell",
+          amountIn: "20000000000",
+          amountOut: "900000000",
+          state: "open",
+        }),
+      ],
+      ADDRESS,
+    );
+    expect(row).toMatchObject({
+      fromAmount: "200",
+      toAmount: "9",
+      feeAmount: "0.02",
+      providerId: "kasseal",
+    });
+  });
+
+  test("observed chain values stand over the record's", () => {
+    const observed = chain({
+      fromAmount: "10.02",
+      feeAmount: "0.03",
+      feeSymbol: "KAS",
+    });
+    const [row] = m.applyKassealActivity(
+      [observed],
+      [record({ state: "landed", txHash: "tx1" })],
+      ADDRESS,
+    );
+    expect(row).toEqual({ ...observed, providerId: "kasseal" });
+  });
+
+  test("a record with no fee leaves the fee absent", () => {
+    const noFee = { ...record({ state: "landed" }), feeSompi: undefined };
+    const [row] = m.applyKassealActivity([chain()], [noFee], ADDRESS);
+    expect(row.fromAmount).toBe("10");
+    expect(row.feeAmount).toBeUndefined();
+  });
+});
+
+/** Adds storage.onChanged; `fire` delivers a change as another context's write would. */
+function stubOnChanged() {
+  const listeners = new Set<(c: object, area: string) => void>();
+  (globalThis as any).browser.storage.onChanged = {
+    addListener: (l: never) => listeners.add(l),
+    removeListener: (l: never) => listeners.delete(l),
+  };
+  return {
+    listeners,
+    fire: (changes: object, area = "local") =>
+      listeners.forEach((l) => l(changes, area)),
+  };
+}
+
+test.describe("subscribeKassealActivity", () => {
+  test("another context's write reaches a subscriber here", async () => {
+    const { listeners, fire } = stubOnChanged();
+    let calls = 0;
+    const off = activity.subscribeKassealActivity(() => (calls += 1));
+    expect(await activity.getKassealActivity()).toEqual([]);
+
+    // The popup writes the record; this module instance never sees the write.
+    const r = record();
+    store[activity.KASSEAL_ACTIVITY_KEY] = { [r.id]: r };
+    fire({ [activity.KASSEAL_ACTIVITY_KEY]: { newValue: { [r.id]: r } } });
+    expect(calls).toBe(1);
+    expect((await activity.getKassealActivity()).map((x) => x.id)).toEqual([
+      r.id,
+    ]);
+
+    // Other keys and other areas are not this store.
+    fire({ other: { newValue: 1 } });
+    fire({ [activity.KASSEAL_ACTIVITY_KEY]: {} }, "sync");
+    expect(calls).toBe(1);
+
+    off();
+    expect(listeners.size).toBe(0);
+  });
+
+  test("a write in this context still reaches it", async () => {
+    stubOnChanged();
+    let calls = 0;
+    const off = activity.subscribeKassealActivity(() => (calls += 1));
+    await activity.recordKassealActivity(record());
+    expect(calls).toBe(1);
+    off();
+  });
+});
+
+test.describe("watchKassealSettlement: off the swap screen", () => {
+  const until = async (cond: () => boolean, ms = 3_000) => {
+    const end = Date.now() + ms;
+    while (!cond()) {
+      if (Date.now() > end) throw new Error("condition never held");
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+  const stateOf = async () => (await activity.getKassealActivity())[0]?.state;
+
+  test("an open trade is followed until /tx settles it, then the watch idles", async () => {
+    open(["tx1"], Date.now());
+    await activity.recordKassealActivity(record({ startedAt: Date.now() }));
+    let kind: KassealTxStatus["kind"] = "unknown";
+    let reads = 0;
+    const stop = pending.watchKassealSettlement((network) => {
+      expect(network).toBe("mainnet");
+      return async (txid) => {
+        reads += 1;
+        return answers({ tx1: kind })(txid);
+      };
+    }, 5);
+    await until(() => reads >= 3);
+    expect(await stateOf()).toBe("open");
+    expect(PAIR in store).toBe(true);
+
+    kind = "dropped";
+    let state: string | undefined;
+    await until(() => {
+      void stateOf().then((s) => (state = s));
+      return state === "not-sent";
+    });
+    expect(PAIR in store).toBe(false);
+    // Nothing open: no more /tx reads.
+    const after = reads;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(reads).toBe(after);
+    stop();
+  });
+
+  test("the unseen bound releases a trade /tx never saw", async () => {
+    open(["tx1"], Date.now() - pending.KASSEAL_UNSEEN_GIVE_UP_MS - 1);
+    await activity.recordKassealActivity(record({ startedAt: Date.now() }));
+    const stop = pending.watchKassealSettlement(() => answers({}), 5);
+    let state: string | undefined;
+    await until(() => {
+      void stateOf().then((s) => (state = s));
+      return state === "expired";
+    });
+    expect(PAIR in store).toBe(false);
+    stop();
+  });
+
+  test("a pair the swap screen holds is left to it until released", async () => {
+    open(["tx1"], Date.now());
+    await activity.recordKassealActivity(record({ startedAt: Date.now() }));
+    const release = pending.holdKassealPair(PAIR);
+    let reads = 0;
+    const stop = pending.watchKassealSettlement(
+      () => async (txid) => {
+        reads += 1;
+        return answers({ tx1: "accepted" })(txid);
+      },
+      5,
+    );
+    await new Promise((r) => setTimeout(r, 60));
+    expect(reads).toBe(0);
+    expect(await stateOf()).toBe("open");
+
+    release();
+    let state: string | undefined;
+    await until(() => {
+      void stateOf().then((s) => (state = s));
+      return state === "landed";
+    });
+    expect(PAIR in store).toBe(false);
+    stop();
+  });
+
+  test("idle with nothing open, a new record wakes it", async () => {
+    stubOnChanged();
+    let reads = 0;
+    const stop = pending.watchKassealSettlement(
+      () => async (txid) => {
+        reads += 1;
+        return answers({ tx1: "accepted" })(txid);
+      },
+      5,
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    expect(reads).toBe(0);
+    open(["tx1"], Date.now());
+    await activity.recordKassealActivity(record({ startedAt: Date.now() }));
+    let state: string | undefined;
+    await until(() => {
+      void stateOf().then((s) => (state = s));
+      return state === "landed";
+    });
+    expect(reads).toBeGreaterThan(0);
+    stop();
   });
 });
