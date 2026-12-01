@@ -222,7 +222,9 @@ export function fetchKaspaTx(txId: string): Promise<KaspaTx | null> {
   const read = requestJson(
     `${base}/transactions/${encodeURIComponent(txId)}` +
       `?inputs=true&outputs=true&resolve_previous_outpoints=light`,
-  ).then((payload) => (isKaspaTx(payload) && wholeTx(payload) ? payload : null));
+  ).then((payload) =>
+    isKaspaTx(payload) && wholeTx(payload) ? payload : null,
+  );
   txReads.set(txId, read);
   void read.then(
     (tx) => {
