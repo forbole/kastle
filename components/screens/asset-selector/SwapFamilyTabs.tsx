@@ -13,7 +13,13 @@ export type SwapFamilyTab = "all" | Kcc20Family | SwapProviderTab;
 export type ProviderCoverage = Partial<
   Record<SwapProviderTab, ReadonlySet<string> | undefined>
 >;
-type Row = { chain: string; family?: Kcc20Family; address?: string };
+type Row = {
+  chain: string;
+  family?: Kcc20Family;
+  address?: string;
+  /** A row only this provider lists (KaspaRocket's catalogue): no lineage tab claims it. */
+  onlyOn?: SwapProviderTab;
+};
 
 // Mobile's TokenSelectionSheet family filter, opening on All: a tap only filters, it never touches the pair.
 // A family tab carries the mark of the provider that trades it: Braid lists Standard tokens, KRON its own.
@@ -40,7 +46,7 @@ export const visibleTabs = (on: Record<SwapProviderTab, boolean>) =>
 const ofTab = (t: Row, tab: SwapFamilyTab, coverage?: ProviderCoverage) =>
   isProviderTab(tab)
     ? !!t.address && !!coverage?.[tab]?.has(t.address)
-    : t.family === tab;
+    : t.family === tab && !t.onlyOn;
 
 /** All keeps every row; off Kaspa L1 and for a row with no family (KAS, the counter leg) every tab does. */
 export const inFamily = (

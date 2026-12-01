@@ -125,3 +125,81 @@ test("a stored KaspaRocket record: the confirm says pending and is disabled", as
   await page.screenshot({ path: `${SHOTS}/pending.png` });
   expect(errors).toEqual([]);
 });
+
+/** On Kaspa L1, the out side's sheet open. */
+async function openOutSheet(page: Page, scenario: string) {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.route(
+    (u) => !u.href.startsWith(base),
+    (r) => r.abort(),
+  );
+  await page.setViewportSize({ width: 375, height: 600 });
+  await page.goto(`${base}/?scenario=${scenario}&screen=swap`);
+  await page.waitForLoadState("networkidle");
+  expect(errors).toEqual([]);
+  await page.getByRole("button", { name: "iKAS", exact: true }).first().click();
+  await sheet(page).getByRole("button", { name: "Kaspa", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Select" }).click();
+  return errors;
+}
+
+const tab = (page: Page, name: string) =>
+  sheet(page).getByRole("tab", { name, exact: true });
+const row = (page: Page, symbol: RegExp) =>
+  sheet(page).getByRole("button", { name: symbol });
+
+test("KaspaRocket's catalogue: a pooled token no other list has, on All and its own tab only, and it routes", async ({
+  page,
+}) => {
+  const errors = await openOutSheet(page, "rocket-catalogue");
+  await expect(row(page, /\bCAT\b/)).toBeVisible();
+  await tab(page, "KaspaRocket").click();
+  await expect(row(page, /\bCAT\b/)).toBeVisible();
+  await expect(row(page, /\bRKT\b/)).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/catalogue-tab.png` });
+  // Not Braid's, not KRON's: their tabs do not claim it.
+  for (const lineage of ["Braid", "KRON"]) {
+    await tab(page, lineage).click();
+    await expect(row(page, /\bCAT\b/)).toHaveCount(0);
+  }
+  await tab(page, "KaspaRocket").click();
+  await row(page, /\bCAT\b/).click();
+  await page.keyboard.press("Escape");
+  await expect(sheet(page)).toHaveCount(0);
+  await page.locator("input").first().fill("200");
+  // Picked, it routes through KaspaRocket, the only provider with its pool,
+  // and KaspaRocket's quote reaches the screen in CAT. (The stub's plan is
+  // RKT's, so its payout check refuses it here: no rate, no Confirm.)
+  await expect(page.getByText("KaspaRocket").first()).toBeVisible();
+  await expect(page.getByText(/^~ [\d.,]+ CAT$/)).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/catalogue-selected.png` });
+  expect(errors).toEqual([]);
+});
+
+test("a Braid entry with no decimals leaves the catalogue's row for the same token in place", async ({
+  page,
+}) => {
+  const errors = await openOutSheet(page, "rocket-catalogue-braid");
+  // Braid made no row (no decimals), so the catalogue's row is the one shown.
+  await expect(row(page, /\bCAT\b/)).toHaveCount(1);
+  await tab(page, "KaspaRocket").click();
+  await expect(row(page, /\bCAT\b/)).toHaveCount(1);
+  await page.screenshot({ path: `${SHOTS}/catalogue-braid-no-decimals.png` });
+  for (const lineage of ["Braid", "KRON"]) {
+    await tab(page, lineage).click();
+    await expect(row(page, /\bCAT\b/)).toHaveCount(0);
+  }
+  expect(errors).toEqual([]);
+});
+
+test("no catalogue answer: the KaspaRocket tab is what it was, no CAT", async ({
+  page,
+}) => {
+  const errors = await openOutSheet(page, "rocket");
+  await tab(page, "KaspaRocket").click();
+  await expect(row(page, /\bRKT\b/)).toBeVisible();
+  await expect(row(page, /\bCAT\b/)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
