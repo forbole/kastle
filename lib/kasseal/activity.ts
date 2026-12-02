@@ -39,9 +39,16 @@ export type KassealActivityRecord = {
   startedAt: number;
   /** Every txid posted for the attempt, oldest first. */
   txids: string[];
+  /**
+   * When the last POST went out (ms): starts the unseen window of a row
+   * whose marker went (pending.ts orphanedAttempt). Absent on older rows.
+   */
+  postedAt?: number;
   state: KassealActivityState;
   /** The txid that landed. */
   txHash?: string;
+  /** When the record left open (ms). Absent on older rows. */
+  settledAt?: number;
 };
 
 type Store = Record<string, KassealActivityRecord>;
@@ -110,20 +117,34 @@ export const recordKassealActivity = (record: KassealActivityRecord) =>
     // A settled record never goes back to open.
     s[record.id] =
       prev && prev.state !== "open"
-        ? { ...record, state: prev.state, txHash: prev.txHash }
+        ? {
+            ...record,
+            state: prev.state,
+            txHash: prev.txHash,
+            settledAt: prev.settledAt,
+          }
         : record;
   });
 
-/** Marks the open record of `pairKey` settled; none open: nothing to do. */
+/**
+ * Marks the open record of `pairKey` settled; none open: nothing to do.
+ * With `txids` (the attempt's POSTs), only a record that posted one of them:
+ * another attempt's open row on the pair never takes this one's outcome or
+ * txHash. Rejects when the store cannot be written.
+ */
 export const settleKassealActivity = (
   pairKey: string,
   state: Exclude<KassealActivityState, "open">,
   txHash?: string,
+  txids?: readonly string[],
 ) =>
   update((s) => {
+    const at = Date.now();
     for (const r of Object.values(s)) {
       if (r.pairKey !== pairKey || r.state !== "open") continue;
+      if (txids && !r.txids.some((t) => txids.includes(t))) continue;
       r.state = state;
+      r.settledAt = at;
       if (txHash) r.txHash = txHash;
     }
   });
@@ -153,20 +174,28 @@ export function subscribeKassealActivity(fn: () => void): () => void {
  * Calls `fn` once each time a trade turns landed after this call, wherever
  * it settled (swap screen, root settle watch, another context): the wallet's
  * balances moved. Records already landed when it starts never call it.
+ *
+ * The rule while no read has succeeded yet (the baseline is unknown, e.g.
+ * the first read failed): a landed record counts as new when it settled at
+ * or after this call (`settledAt`), so a landing inside that gap still
+ * refreshes balances; one that settled before, or carries no `settledAt`
+ * (written by an older build), stays silent. Once a read succeeds, the
+ * landed ids it saw are the baseline and any id beyond them is new.
  */
 export function subscribeKassealLanded(fn: () => void): () => void {
   let on = true;
+  const since = Date.now();
   let known: Promise<Set<string> | undefined> = Promise.resolve(undefined);
   const check = () => {
     known = known.then(async (before) => {
-      const landed = await getKassealActivity().then(
-        (rs) =>
-          new Set(rs.filter((r) => r.state === "landed").map((r) => r.id)),
-        () => before,
-      );
-      if (on && before && landed && [...landed].some((id) => !before.has(id)))
-        fn();
-      return landed;
+      const records = await getKassealActivity().catch(() => undefined);
+      if (!records) return before;
+      const landed = records.filter((r) => r.state === "landed");
+      const fresh = before
+        ? landed.some((r) => !before.has(r.id))
+        : landed.some((r) => r.settledAt !== undefined && r.settledAt >= since);
+      if (on && fresh) fn();
+      return new Set(landed.map((r) => r.id));
     });
   };
   check();

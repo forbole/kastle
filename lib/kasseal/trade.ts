@@ -267,7 +267,8 @@ export interface KassealSubmissionDeps {
   build(builder: KassealBuilder): Promise<BuiltTx>;
   sign(built: BuiltTx): Promise<BuiltTx>;
   post(built: BuiltTx): Promise<SubmitState>;
-  status(txid: string): Promise<KassealTxStatus>;
+  /** `signal` aborts the read: a caller that stopped waiting stops the request too. */
+  status(txid: string, signal?: AbortSignal): Promise<KassealTxStatus>;
   /** Saves the attempt before each POST; a throw stops the POST. */
   persist?(attempt: KassealAttempt): Promise<void>;
   onState?(state: SubmitState, built: BuiltTx | undefined): void;
@@ -297,6 +298,12 @@ export interface KassealAttempt {
   intent?: KassealIntent;
   /** When the attempt was first stored (ms): bounds how long it holds its pair. */
   startedAt?: number;
+  /**
+   * When its unseen window last (re)started (ms): the last POST, or the last
+   * `/tx` read that saw a POST alive. Only this window, never the attempt's
+   * age, can say nothing was sent.
+   */
+  unseenSince?: number;
 }
 
 export const newKassealAttempt = (): KassealAttempt => ({ posted: [] });
@@ -328,6 +335,10 @@ export type KassealAttemptOutcome = "landed" | "not-sent" | "open";
  */
 const DEAD = new Set(["dropped", "script-failed", "failed"]);
 
+/** `/tx` knows this POST and it is not dead: it may still land. */
+export const kassealTxSeen = (s: KassealTxStatus | undefined): boolean =>
+  s !== undefined && s.kind !== "unknown" && !DEAD.has(s.kind);
+
 export interface KassealAttemptReading {
   outcome: KassealAttemptOutcome;
   /** The txid that landed. */
@@ -356,7 +367,7 @@ export async function readKassealAttempt(
   for (const txid of attempt.posted) {
     const s = await status(txid).catch(() => undefined);
     if (!s) answered = false;
-    else if (s.kind !== "unknown" && !DEAD.has(s.kind)) seen = true;
+    else if (kassealTxSeen(s)) seen = true;
     if (s?.kind === "accepted" || s?.kind === "confirmed")
       return { outcome: "landed", landed: txid, answered, seen };
     if (s && DEAD.has(s.kind)) dead += 1;
@@ -380,7 +391,11 @@ export interface StoredKassealAttempt {
   posted: string[];
   intent?: Omit<KassealIntent, "amount"> & { amount: string };
   startedAt?: number;
+  unseenSince?: number;
 }
+
+const finite = (n: unknown): n is number =>
+  typeof n === "number" && Number.isFinite(n);
 
 export function encodeKassealAttempt(a: KassealAttempt): StoredKassealAttempt {
   return {
@@ -388,6 +403,7 @@ export function encodeKassealAttempt(a: KassealAttempt): StoredKassealAttempt {
     posted: [...a.posted],
     intent: a.intent && { ...a.intent, amount: a.intent.amount.toString() },
     ...(a.startedAt !== undefined ? { startedAt: a.startedAt } : {}),
+    ...(a.unseenSince !== undefined ? { unseenSince: a.unseenSince } : {}),
   };
 }
 
@@ -396,9 +412,8 @@ export function decodeKassealAttempt(s: StoredKassealAttempt): KassealAttempt {
     pinned: s.pinned && new Set(s.pinned),
     posted: [...s.posted],
     intent: s.intent && { ...s.intent, amount: BigInt(s.intent.amount) },
-    ...(typeof s.startedAt === "number" && Number.isFinite(s.startedAt)
-      ? { startedAt: s.startedAt }
-      : {}),
+    ...(finite(s.startedAt) ? { startedAt: s.startedAt } : {}),
+    ...(finite(s.unseenSince) ? { unseenSince: s.unseenSince } : {}),
   };
 }
 

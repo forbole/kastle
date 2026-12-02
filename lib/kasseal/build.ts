@@ -535,6 +535,6 @@ export function kassealTradeDeps(
       if (final.txid !== signed.txid) throw new Error("finalized txid moved");
       return postTx(base, final.txid, final.txJson);
     },
-    status: (txid) => fetchTxStatus(base, txid),
+    status: (txid, signal) => fetchTxStatus(base, txid, undefined, signal),
   };
 }

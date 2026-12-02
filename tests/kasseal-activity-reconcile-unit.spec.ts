@@ -350,8 +350,16 @@ const marker = () =>
   b.pending.kassealTradeKey("mainnet", WALLET, COV) in store
     ? (store[b.pending.kassealTradeKey("mainnet", WALLET, COV)] as {
         startedAt?: number;
+        unseenSince?: number;
       })
     : undefined;
+
+/** The trade went unseen past the unseen bound: since its start and its last POST. */
+const unseenPastBound = () => {
+  const t = Date.now() - b.pending.KASSEAL_UNSEEN_GIVE_UP_MS - 1;
+  marker()!.startedAt = t;
+  marker()!.unseenSince = t;
+};
 
 test("Swap unmounted: Activity's root watch reads /tx and the dropped trade stops showing Pending", async () => {
   await confirmThenLeaveSwap();
@@ -393,7 +401,7 @@ test("Swap unmounted: a trade that lands shows Completed on Activity", async () 
 test("Swap unmounted: the 10 minute unseen bound ends the trade as not sent on Activity", async () => {
   await confirmThenLeaveSwap();
   // /tx answers but has never seen it, for longer than the unseen bound.
-  marker()!.startedAt = Date.now() - b.pending.KASSEAL_UNSEEN_GIVE_UP_MS - 1;
+  unseenPastBound();
   const activity = await openActivity();
   await until(() => activity.row()?.status === "failed");
   expect(marker()).toBeUndefined();
@@ -493,7 +501,7 @@ test.describe("busy after a POST, then the popup reopens", () => {
     const activity = await openActivity();
     await until(() => activity.row()?.status === "pending");
     agree(activity.row());
-    marker()!.startedAt = Date.now() - b.pending.KASSEAL_UNSEEN_GIVE_UP_MS - 1;
+    unseenPastBound();
     await until(() => activity.row()?.status === "failed");
     expect((await b.activity.getKassealActivity())[0].state).toBe("not-sent");
     expect(marker()).toBeUndefined();

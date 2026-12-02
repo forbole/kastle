@@ -724,8 +724,14 @@ test.describe("settle: the pair unlocks on every outcome", () => {
     await act(() => h().onConfirm());
     expect(JSON.stringify(h().report)).toContain("busy");
     expect(h().pending).toBe(true);
-    (store[PAIR] as trade.StoredKassealAttempt).startedAt =
-      Date.now() - pending.KASSEAL_UNSEEN_GIVE_UP_MS - 1;
+    // An old attempt whose POST just went out is not "unseen": held.
+    const old = Date.now() - pending.KASSEAL_UNSEEN_GIVE_UP_MS - 1;
+    (store[PAIR] as trade.StoredKassealAttempt).startedAt = old;
+    for (let i = 0; i < 5; i++) await settle();
+    expect(h().pending).toBe(true);
+    expect(stored()).toBeDefined();
+    // Unseen since the last POST for the whole window: nothing was sent.
+    (store[PAIR] as trade.StoredKassealAttempt).unseenSince = old;
     await until(() => !h().pending);
     expect(stored()).toBeUndefined();
     expect(toasts).toEqual([["error", hook.KASSEAL_NOT_SENT_COPY]]);
@@ -779,5 +785,108 @@ test.describe("settle: the pair unlocks on every outcome", () => {
     expect(h().pending).toBe(false);
     expect(stored()).toBeUndefined();
     expect(toasts).toEqual([["success", hook.KASSEAL_SETTLED_COPY]]);
+  });
+});
+
+// PR #513 review (1): the confirm clears its marker only once the terminal
+// Activity row is written.
+test.describe("a terminal row write that fails keeps the pair held", () => {
+  const until = async (cond: () => boolean, ms = 3_000) => {
+    const end = Date.now() + ms;
+    while (!cond()) {
+      if (Date.now() > end) throw new Error("condition never held");
+      await settle();
+    }
+  };
+  /** Rejects every Activity write that would move a row off open. */
+  const failTerminalRows = () => {
+    const local = (globalThis as any).browser.storage.local;
+    const set = local.set;
+    local.set = async (items: Record<string, unknown>) => {
+      const rows = items[activity.KASSEAL_ACTIVITY_KEY] as
+        | Record<string, { state: string }>
+        | undefined;
+      if (rows && Object.values(rows).some((r) => r.state !== "open"))
+        throw new Error("quota");
+      return set(items);
+    };
+    return () => (local.set = set);
+  };
+  const rowState = async () => (await activity.getKassealActivity())[0]?.state;
+
+  test("landed: the marker stays, pending stays, no refusal; the watcher records the landing and frees the pair", async () => {
+    const restore = failTerminalRows();
+    const { deps } = tradeDeps(
+      async (built) =>
+        ({ kind: "submitted", txid: built.txid, at: 0 }) as SubmitState,
+      {
+        status: async (txid) =>
+          ({
+            kind: "accepted",
+            txid,
+            acceptingBlueScore: 9,
+          }) as KassealTxStatus,
+      },
+    );
+    const { h } = await render({ trade: deps, settlePollMs: 5 });
+    await act(() => h().onConfirm());
+    expect(stored()?.posted).toEqual(["tx1"]);
+    expect(h().pending).toBe(true);
+    // The trade landed: never shown as a refusal or a failure.
+    expect(h().extraErrorMessage).toBeUndefined();
+    expect(h().report).toBeUndefined();
+    expect(toasts).toEqual([]);
+    expect(await rowState()).toBe("open");
+    // Still held while the write keeps failing.
+    for (let i = 0; i < 5; i++) await settle();
+    expect(h().pending).toBe(true);
+    expect(stored()).toBeDefined();
+
+    restore();
+    await until(() => !h().pending);
+    expect(stored()).toBeUndefined();
+    expect(toasts).toEqual([["success", hook.KASSEAL_SETTLED_COPY]]);
+    expect(await activity.getKassealActivity()).toEqual([
+      expect.objectContaining({ state: "landed", txHash: "tx1" }),
+    ]);
+  });
+
+  test("refused for good: the marker stays and the pair is held until the not-sent row is written", async () => {
+    const restore = failTerminalRows();
+    const { deps } = tradeDeps(
+      async (built) => ({ kind: "script-failed", txid: built.txid }),
+      {
+        status: async (txid) =>
+          ({ kind: "script-failed", txid }) as KassealTxStatus,
+      },
+    );
+    const { h } = await render({ trade: deps, settlePollMs: 5 });
+    await act(() => h().onConfirm());
+    expect(stored()?.posted).toEqual(["tx1"]);
+    expect(h().pending).toBe(true);
+    expect(toasts).toEqual([["error", hook.KASSEAL_REFUSED_COPY]]);
+    expect(await rowState()).toBe("open");
+    for (let i = 0; i < 5; i++) await settle();
+    expect(h().pending).toBe(true);
+    expect(stored()).toBeDefined();
+
+    restore();
+    await until(() => !h().pending);
+    expect(stored()).toBeUndefined();
+    expect(await rowState()).toBe("not-sent");
+  });
+
+  test("the POST stamps the unseen window on the marker, and the row its POST time", async () => {
+    const before = Date.now();
+    const { deps } = tradeDeps(
+      async (built) =>
+        ({ kind: "submitted", txid: built.txid, at: 0 }) as SubmitState,
+    );
+    const { h } = await render({ trade: deps, settlePollMs: 5 });
+    await act(() => h().onConfirm());
+    const unseenSince = stored()?.unseenSince;
+    expect(unseenSince).toBeGreaterThanOrEqual(before);
+    expect(unseenSince).toBeLessThanOrEqual(Date.now());
+    expect((await activity.getKassealActivity())[0].postedAt).toBe(unseenSince);
   });
 });
