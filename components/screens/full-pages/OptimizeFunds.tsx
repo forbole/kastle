@@ -5,18 +5,17 @@ import carriageImage from "@/assets/images/carriage.png";
 import { IUtxoEntry, sompiToKaspaString, version } from "@/wasm/core/kaspa";
 import {
   assertSignerOwnsAddress,
-  buildRoundReport,
   classifyConsolidation,
   ConsolidationError,
   ConsolidationPlan,
   ConsolidationProgress,
   ConsolidationResult,
   DEFAULT_INPUTS_PER_TRANSACTION,
+  describeRound,
   EntryScreen,
   loadLiveEntries,
   planConsolidationRound,
   runConsolidation,
-  reportError,
   scrubReportText,
   SignerMismatchError,
   SignerUnavailableError,
@@ -28,7 +27,25 @@ import useKaspaHotWalletSigner from "@/hooks/wallet/useKaspaHotWalletSigner";
 import useKaspaLedgerSigner from "@/hooks/wallet/useKaspaLedgerSigner";
 import LedgerConnectForSign from "@/components/screens/ledger-connect/LedgerConnectForSign";
 import ClipboardCopy from "@/components/dashboard/ClipboardCopy";
-import { buildDiagnosticReport, DiagnosticReport } from "@/lib/diagnostics";
+import {
+  errorText,
+  fallbackLogs,
+  optimizeLogs,
+  OptimizeRunLog,
+  readSafely,
+} from "@/lib/optimize-logs";
+
+/** The "Copy logs" control, as every surface of this screen shows it. */
+function CopyLogs({ text }: { text: string }) {
+  return (
+    <ClipboardCopy
+      textToCopy={text}
+      className="flex min-h-[44px] cursor-pointer items-center gap-2"
+    >
+      <span className="text-sm font-semibold text-icy-blue-400">Copy logs</span>
+    </ClipboardCopy>
+  );
+}
 
 /** One sentence per reason entries stay out of the round. */
 export function describeSkipped({
@@ -166,9 +183,8 @@ export default function OptimizeFunds() {
   const [entries, setEntries] = useState<IUtxoEntry[]>();
   const [plan, setPlan] = useState<ConsolidationPlan | null>();
   const [planError, setPlanError] = useState<string>();
-  // what the plan-error banner's "Copy logs" hands over; null: scrubbing
-  // failed, so no copy control
-  const [planReport, setPlanReport] = useState<DiagnosticReport | null>();
+  // what the plan-error banner's "Copy logs" hands over (lib/optimize-logs)
+  const [planLogs, setPlanLogs] = useState<string>();
   // bumped by Retry after a failed plan: re-runs the planning effect
   const [planAttempt, setPlanAttempt] = useState(0);
   const [screened, setScreened] = useState<EntryScreen>();
@@ -185,7 +201,14 @@ export default function OptimizeFunds() {
     feePaid: 0n,
     spentOutpoints: [],
   });
-  const [cancelledEarly, setCancelledEarly] = useState<ConsolidationResult>();
+  // logs: what the cancelled screen's "Copy logs" hands over
+  const [cancelledEarly, setCancelledEarly] = useState<{
+    result: ConsolidationResult;
+    logs: string;
+  }>();
+  // what the current run has seen so far, planning then sweep: every failure
+  // surface builds its "Copy logs" from it (lib/optimize-logs)
+  const runLog = useRef<OptimizeRunLog>({});
   const [isCanceledUi, setIsCanceledUi] = useState(false);
   const isCanceled = useRef(false);
   const isPlanning = useRef(false);
@@ -194,6 +217,23 @@ export default function OptimizeFunds() {
   const planRun = useRef(0);
   const plannedAddress = useRef(account?.address);
   const hasSigner = !!walletSigner;
+
+  // versions, network and wallet, as this render sees them. Each read is
+  // guarded: a throw here must not stop the flow before it can report.
+  const runContext = (address: string): OptimizeRunLog => ({
+    extensionVersion: readSafely(() => browser.runtime.getManifest().version),
+    wasmVersion: readSafely(() => version()),
+    networkId,
+    rpcUrl: readSafely(() => rpcClient?.url),
+    walletType: isLedger ? "ledger" : "hot",
+    accountIndex: account?.index,
+    // false only once a wallet is loaded: an unset flag means standard
+    isLegacyWalletEnabled: wallet
+      ? (wallet.isLegacyWalletEnabled ?? false)
+      : undefined,
+    addressPrefix: readSafely(() => address.split(":")[0]),
+    addressTail: readSafely(() => address.slice(-6)),
+  });
 
   // A plan is bound to the address it was planned for: an account switch
   // drops it and plans again for the new address. Declared before the
@@ -209,7 +249,7 @@ export default function OptimizeFunds() {
     isPlanning.current = false;
     setPlan(undefined);
     setPlanError(undefined);
-    setPlanReport(undefined);
+    setPlanLogs(undefined);
     setScreened(undefined);
     setEntries(undefined);
     setCancelledEarly(undefined);
@@ -230,15 +270,18 @@ export default function OptimizeFunds() {
     isPlanning.current = true;
     const run = planRun.current;
     const address = account.address;
-    // what this run saw before it failed: tells a node with no UTXOs, a
-    // failed query and a retry whose entries were all spent apart
-    const seen: {
-      // "threw" until the query resolves; "no-data": SWR's mutate resolves
-      // undefined when the fetch fails and nothing is cached
-      utxoQuery: "not-run" | "threw" | "no-data" | "ok";
-      fetchedCount?: number;
-      liveCount?: number;
-    } = { utxoQuery: "not-run" };
+    // what this run saw: tells a node with no UTXOs, a failed query and a
+    // retry whose entries were all spent apart. Its own object, so a late
+    // run from an older address never writes into the current one.
+    const log: OptimizeRunLog = {
+      ...runContext(address),
+      stage: walletSigner ? "plan:signer-check" : "plan:utxo-query",
+      signerCheck: walletSigner ? undefined : "deferred",
+      utxoQuery: "not-run",
+      spentOutpointsCount: spentOutpoints?.length ?? 0,
+      planThreshold: DEFAULT_INPUTS_PER_TRANSACTION,
+    };
+    runLog.current = log;
     const fail = (error: unknown) => {
       if (run !== planRun.current) return;
       // unlatch so Retry can plan again; the guard above keeps a late
@@ -247,36 +290,18 @@ export default function OptimizeFunds() {
       const isSignerError =
         error instanceof SignerMismatchError ||
         error instanceof SignerUnavailableError;
+      if (log.stage === "plan:signer-check" && isSignerError) {
+        log.signerCheck =
+          error instanceof SignerMismatchError ? "mismatch" : "unavailable";
+      }
+      log.code = error instanceof ConsolidationError ? error.code : undefined;
       // a WASM or node error can carry an address; console breadcrumbs reach
       // Sentry, so both copies are scrubbed the way the report is
-      console.error(isSignerError ? error : scrubReportText(String(error)));
+      const message = isSignerError ? error.message : errorText(error);
+      console.error(isSignerError ? error : message);
       // planError first: a null plan without it reads "already fit"
-      setPlanError(
-        isSignerError ? error.message : scrubReportText(String(error)),
-      );
-      setPlanReport(
-        buildDiagnosticReport("optimize-funds-plan", error, {
-          code: error instanceof ConsolidationError ? error.code : undefined,
-          extensionVersion: browser.runtime.getManifest().version,
-          wasmVersion: version(),
-          networkId,
-          rpcUrl: rpcClient.url,
-          walletType: isLedger ? "ledger" : "hot",
-          accountIndex: account.index,
-          isLegacyWalletEnabled: wallet?.isLegacyWalletEnabled ?? false,
-          // the report scrubs whole addresses: the network prefix and the
-          // last characters are enough to tell a wrong address apart
-          addressPrefix: address.split(":")[0],
-          addressTail: address.slice(-6),
-          utxoQuery: seen.utxoQuery,
-          fetchedCount: seen.fetchedCount,
-          spentOutpointsCount: spentOutpoints?.length ?? 0,
-          // fetchedCount minus the entries a previous round already spent
-          liveCount: seen.liveCount,
-          // spendable entries at or below this already fit in one transaction
-          planThreshold: DEFAULT_INPUTS_PER_TRANSACTION,
-        }),
-      );
+      setPlanError(message);
+      setPlanLogs(optimizeLogs("plan", error, log));
       setPlan(null);
     };
     (walletSigner
@@ -284,25 +309,42 @@ export default function OptimizeFunds() {
       : Promise.resolve()
     )
       .then(async () => {
+        if (walletSigner) log.signerCheck = "ok";
+        log.stage = "plan:utxo-query";
         const live = await loadLiveEntries(async () => {
-          seen.utxoQuery = "threw";
+          log.utxoQuery = "threw";
           const fetched = await revalidateEntries();
-          seen.utxoQuery = fetched ? "ok" : "no-data";
-          seen.fetchedCount = fetched?.length;
+          log.utxoQuery = fetched ? "ok" : "no-data";
+          log.fetchedCount = fetched?.length;
           return fetched;
         }, spentOutpoints);
-        seen.liveCount = live.length;
+        log.liveCount = live.length;
+        log.stage = "plan:build";
         const { plan: planned, screen } = await planConsolidationRound({
           entries: live,
           changeAddress: address,
           networkId,
           rpcClient,
         });
+        if (planned) {
+          Object.assign(log, {
+            total: planned.transactions.length,
+            planFee: readSafely(() => sompiToKaspaString(planned.fee)),
+            inputCount: planned.inputCount,
+            outputCount: planned.outputCount,
+            entriesBefore: live.length - planned.skipped,
+            skipped: planned.skipped,
+            skippedCovenant: planned.skippedCovenant,
+            skippedImmature: planned.skippedImmature,
+            maturityUnknown: planned.maturityUnknown,
+          } satisfies OptimizeRunLog);
+        }
+        log.stage = "plan:done";
         if (run !== planRun.current) return;
         setEntries(live);
         setScreened(screen);
         setPlanError(undefined);
-        setPlanReport(undefined);
+        setPlanLogs(undefined);
         setPlan(planned ?? null);
       })
       .catch(fail);
@@ -319,6 +361,13 @@ export default function OptimizeFunds() {
   const start = async () => {
     if (!plan || !rpcClient || !walletSigner) return;
     setIsRunning(true);
+    // the plan's run log, refreshed: the sweep adds to what planning saw
+    const log: OptimizeRunLog = {
+      ...runLog.current,
+      ...runContext(plan.ownerAddress),
+      stage: "sweep:signer-check",
+    };
+    runLog.current = log;
     let result: ConsolidationResult = { ...progress, cancelled: false };
     let error: unknown;
     try {
@@ -339,6 +388,43 @@ export default function OptimizeFunds() {
       error = caught ?? new Error("Signing failed");
     }
 
+    const isSignerError =
+      error instanceof SignerMismatchError ||
+      error instanceof SignerUnavailableError;
+    // runConsolidation throws a signer error only from its ownership check,
+    // before anything is signed
+    log.stage =
+      error === undefined
+        ? "sweep:ended"
+        : isSignerError
+          ? "sweep:signer-check"
+          : "sweep:sign-submit";
+    // runConsolidation checks ownership first: any other error came after
+    // the signer was found to own the planned address. Unavailable means
+    // the check could not run, so the answer is unknown, not "no".
+    log.signerMatchesPlan =
+      error instanceof SignerMismatchError
+        ? false
+        : error instanceof SignerUnavailableError
+          ? undefined
+          : true;
+    const feePaid = readSafely(() => sompiToKaspaString(result.feePaid));
+    Object.assign(log, {
+      submitted: result.submitted,
+      rejected: result.rejected,
+      feePaid,
+      cancelled: result.cancelled,
+      lastError: result.lastError,
+      summary: readSafely(() =>
+        describeRound({
+          submitted: result.submitted,
+          rejected: result.rejected,
+          total: plan.transactions.length,
+          feePaid: feePaid ?? "?",
+        }),
+      ),
+    } satisfies OptimizeRunLog);
+
     const outcome = classifyConsolidation({
       ...result,
       failed: error !== undefined,
@@ -350,49 +436,19 @@ export default function OptimizeFunds() {
     }
     if (outcome === "cancelled-early") {
       setIsRunning(false);
-      return setCancelledEarly(result);
+      return setCancelledEarly({
+        result,
+        logs: optimizeLogs("cancelled", undefined, log),
+      });
     }
-    const report = buildRoundReport({
-      extensionVersion: browser.runtime.getManifest().version,
-      wasmVersion: version(),
-      networkId,
-      rpcUrl: rpcClient.url,
-      walletType: isLedger ? "ledger" : "hot",
-      // runConsolidation checks ownership first: any other error came after
-      // the signer was found to own the planned address. Unavailable means
-      // the check could not run, so the answer is unknown, not "no".
-      signerMatchesPlan:
-        error instanceof SignerMismatchError
-          ? false
-          : error instanceof SignerUnavailableError
-            ? undefined
-            : true,
-      accountIndex: account?.index,
-      // the derivation the signer used (undefined: its key could not be
-      // read). Up to and including 2.63.1 this field held the wallet flag,
-      // which can name the other derivation; the flag is now its own field.
-      isLegacy: await walletSigner.resolveIsLegacy().catch(() => undefined),
-      isLegacyWalletEnabled: wallet?.isLegacyWalletEnabled ?? false,
-      total: plan.transactions.length,
-      submitted: result.submitted,
-      rejected: result.rejected,
-      feePaid: sompiToKaspaString(result.feePaid),
-      // only the entries the round could spend; skipped stay as they are
-      entriesBefore:
-        entries === undefined ? undefined : entries.length - plan.skipped,
-      skipped: plan.skipped,
-      // last rejection and the error that stopped the round: not the same
-      // when a later sign or reconnect failure ended it
-      lastError: result.lastError,
-      terminalError:
-        error === undefined
-          ? undefined
-          : reportError(
-              error instanceof Error && error.cause !== undefined
-                ? `${error}: ${error.cause}`
-                : error,
-            ),
-    });
+    // the derivation the signer used (undefined: its key could not be read)
+    log.isLegacy = await Promise.resolve()
+      .then(() => walletSigner.resolveIsLegacy())
+      .catch(() => undefined);
+    // built here, once: the failure page copies this exact text, so it shows
+    // what this screen saw. A string survives the hash router's history
+    // state. optimizeLogs never throws, so the navigate always runs.
+    const logs = optimizeLogs("sweep", error, log);
     return navigate(
       { pathname: "/token-operation-failed" },
       {
@@ -402,10 +458,10 @@ export default function OptimizeFunds() {
           submitted: result.submitted,
           rejected: result.rejected,
           total: plan.transactions.length,
-          feePaid: sompiToKaspaString(result.feePaid),
+          feePaid: feePaid ?? "?",
           spentOutpoints: [...(spentOutpoints ?? []), ...result.spentOutpoints],
           lastError: result.lastError && scrubReportText(result.lastError),
-          report,
+          logs,
         },
       },
     );
@@ -453,6 +509,7 @@ export default function OptimizeFunds() {
               <span className="text-daintree-400">
                 Cancelled before the first transaction. Nothing was paid.
               </span>
+              <CopyLogs text={cancelledEarly.logs} />
             </div>
           )}
 
@@ -489,7 +546,7 @@ export default function OptimizeFunds() {
                   onClick={() => {
                     isPlanning.current = false;
                     setPlanError(undefined);
-                    setPlanReport(undefined);
+                    setPlanLogs(undefined);
                     setPlan(undefined);
                     setPlanAttempt((n) => n + 1);
                   }}
@@ -497,16 +554,9 @@ export default function OptimizeFunds() {
                 >
                   Retry
                 </button>
-                {planReport && (
-                  <ClipboardCopy
-                    textToCopy={JSON.stringify(planReport)}
-                    className="flex min-h-[44px] cursor-pointer items-center gap-2"
-                  >
-                    <span className="text-sm font-semibold text-icy-blue-400">
-                      Copy logs
-                    </span>
-                  </ClipboardCopy>
-                )}
+                {/* never hidden: planLogs is set with planError, and the
+                    fallback covers a render that somehow has none */}
+                <CopyLogs text={planLogs ?? fallbackLogs("plan", planError)} />
               </div>
             </div>
           )}

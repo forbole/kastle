@@ -331,13 +331,27 @@ test("a signer failure before the query: the report says the query never ran", a
   expect(errors).toEqual([]);
 });
 
-test("a UTXO query error whose .cause getter throws: the banner shows, Retry stays, no copy control", async ({
+test("a UTXO query error whose .cause getter throws: the banner shows, Retry stays, Copy logs has the raw error", async ({
   page,
 }) => {
+  await stubClipboard(page);
   const errors = await open(page, "account=A&signer=A&utxo=hostile");
   await expect(page.getByRole("alert")).toHaveText("Error: node went away");
   await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Copy logs" })).toHaveCount(0);
+  // the full report cannot be built from this error: the fallback is copied
+  const report = await copyLogs(page);
+  expect(report).toMatchObject({
+    flow: "optimize-funds-plan",
+    reportBuildFailed: true,
+    stage: "plan:utxo-query",
+    error: "Error: node went away",
+    signerCheck: "ok",
+    utxoQuery: "threw",
+    walletType: "hot",
+    networkId: "mainnet",
+  });
+  expect(report.omitted).toContain("cause");
+  expect(report).not.toHaveProperty("fetchedCount");
   expect(errors).toEqual([]);
 });
 
@@ -366,5 +380,115 @@ test("no-entries, then Retry once the node lists entries: plans, and Copy logs g
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Copy logs" })).toHaveCount(0);
   expect((await calls(page)).revalidate).toBe(2);
+  expect(errors).toEqual([]);
+});
+
+test("a plan failure: the report marks what the run never reached as absent, not zero", async ({
+  page,
+}) => {
+  await stubClipboard(page);
+  const errors = await open(page, "account=A&signer=fail");
+  const report = await copyLogs(page);
+  expect(report).toMatchObject({
+    flow: "optimize-funds-plan",
+    stage: "plan:signer-check",
+    signerCheck: "unavailable",
+    utxoQuery: "not-run",
+    rpcUrl: "wss://stub.invalid",
+    extensionVersion: "0.0.0-harness",
+  });
+  expect(report.cause).toContain("Keyring is locked");
+  for (const field of ["fetchedCount", "liveCount", "total", "submitted"]) {
+    expect(report).not.toHaveProperty(field);
+    expect(String(report.absent).split(",")).toContain(field);
+  }
+  expect(errors).toEqual([]);
+});
+
+// The surfaces after Optimize is pressed: cancelled before the first
+// transaction, and the real token-operation-failed page.
+
+test("cancelled before the first transaction: Copy logs says nothing was paid", async ({
+  page,
+}) => {
+  await stubClipboard(page);
+  const errors = await open(page, "account=A&signer=A&hold=1");
+  await optimizeBtn(page).click();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.evaluate(() => window.__optimize.update({ holdRound: false }));
+  await expect(page.getByText("Optimization cancelled")).toBeVisible();
+  const report = await copyLogs(page);
+  expect(report).toMatchObject({
+    flow: "optimize-funds-cancelled",
+    error: "none",
+    stage: "sweep:ended",
+    cancelled: true,
+    signerMatchesPlan: true,
+    total: 3,
+    submitted: 0,
+    rejected: 0,
+    feePaid: "0",
+    summary: "0 of 3 transactions sent · stopped before sending · nothing paid",
+    walletType: "hot",
+  });
+  const c = await calls(page);
+  expect(c.signTx).toBe(0);
+  expect(c.submit).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test("node rejects the round: the failure page's Copy logs is the screen's report, with the node's reason", async ({
+  page,
+}) => {
+  await stubClipboard(page);
+  const errors = await open(page, "account=A&signer=A&submit=fail");
+  await optimizeBtn(page).click();
+  await expect(page.getByText("Optimization Incomplete")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy logs" })).toHaveCount(1);
+  const report = await copyLogs(page);
+  expect(report).toMatchObject({
+    flow: "optimize-funds-sweep",
+    stage: "sweep:ended",
+    lastError: "Error: rejected by the stub node",
+    signerMatchesPlan: true,
+    isLegacy: false,
+    total: 3,
+    submitted: 0,
+    rejected: 1,
+    feePaid: "0",
+    entriesBefore: 200,
+    utxoQuery: "ok",
+    fetchedCount: 200,
+  });
+  // one source of truth: the page copies exactly what the screen built
+  const text = await page.evaluate(
+    () => (window as unknown as { __clip: string }).__clip,
+  );
+  expect(text).toBe((await failed(page))?.logs);
+  expect(errors).toEqual([]);
+});
+
+test("a signing error whose .cause getter throws: the failure page still copies the raw error", async ({
+  page,
+}) => {
+  await stubClipboard(page);
+  const errors = await open(page, "account=A&signer=A&sign=hostile");
+  await optimizeBtn(page).click();
+  // the report cannot be built, and the navigation still happens
+  await expect(page.getByText("Optimization Incomplete")).toBeVisible();
+  await expect(page.getByText("device went away")).toBeVisible();
+  const report = await copyLogs(page);
+  expect(report).toMatchObject({
+    flow: "optimize-funds-sweep",
+    reportBuildFailed: true,
+    stage: "sweep:sign-submit",
+    error: "Error: device went away",
+    signerMatchesPlan: true,
+    total: 3,
+    submitted: 0,
+    rejected: 0,
+  });
+  expect(report.omitted).toContain("cause");
+  expect(await calls(page)).toMatchObject({ signTx: 1, submit: 0 });
   expect(errors).toEqual([]);
 });

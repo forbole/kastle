@@ -18,6 +18,7 @@ import {
   shouldOfferOptimize,
 } from "@/lib/consolidate";
 import { describeTokenOperationError } from "@/lib/token-operation-error";
+import * as optimizeLogsModule from "@/lib/optimize-logs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const nodeRequire = createRequire(import.meta.url);
@@ -535,6 +536,39 @@ test.describe("optimize diagnostics", () => {
     expect(labelled).toMatch(/^<button type="button">.*Copy report<\/button>$/);
   });
 
+  /** The real failure page with `state`; `copied` collects each Copy logs payload. */
+  const renderFailed = (state: Record<string, unknown>) => {
+    const copied: string[] = [];
+    const { TokenOperationFailed } = loadModule(
+      "components/screens/full-pages/TokenOperationFailed.tsx",
+      {
+        react: React,
+        "react/jsx-runtime": nodeRequire("react/jsx-runtime"),
+        "react-router-dom": { useNavigate: () => () => {} },
+        "react-router": { useLocation: () => ({ state }) },
+        "@/hooks/kasplex/useTokenInfo": { useTokenInfo: () => ({}) },
+        "@/lib/krc20.ts": { applyDecimal: () => ({ toFloat: Number }) },
+        "@/hooks/useExtensionUtils.ts": () => ({}),
+        "@/lib/token-operation-error": { describeTokenOperationError },
+        "@/lib/consolidate": { describeRound },
+        "@/lib/optimize-logs": optimizeLogsModule,
+        "@/components/dashboard/ClipboardCopy": ({
+          textToCopy,
+          children,
+        }: any) => {
+          copied.push(textToCopy);
+          return React.createElement("div", null, children);
+        },
+        "@/components/GeneralHeader": () => null,
+        "@/assets/images/fail.png": "fail.png",
+      },
+    );
+    const html = renderToStaticMarkup(
+      React.createElement(TokenOperationFailed),
+    ) as string;
+    return { html, copied };
+  };
+
   test("failure screen shows the reason and copies a scrubbed report", () => {
     const txid = "a".repeat(64);
     const address =
@@ -551,56 +585,58 @@ test.describe("optimize diagnostics", () => {
       feePaid: "0",
       lastError: reason,
     });
-    const copied: string[] = [];
-    const { TokenOperationFailed } = loadModule(
-      "components/screens/full-pages/TokenOperationFailed.tsx",
-      {
-        react: React,
-        "react/jsx-runtime": nodeRequire("react/jsx-runtime"),
-        "react-router-dom": { useNavigate: () => () => {} },
-        "react-router": {
-          useLocation: () => ({
-            state: {
-              op: "optimize",
-              submitted: 0,
-              rejected: 1,
-              total: 144,
-              feePaid: "0",
-              lastError: report.lastError,
-              report,
-            },
-          }),
-        },
-        "@/hooks/kasplex/useTokenInfo": { useTokenInfo: () => ({}) },
-        "@/lib/krc20.ts": { applyDecimal: () => ({ toFloat: Number }) },
-        "@/hooks/useExtensionUtils.ts": () => ({}),
-        "@/lib/token-operation-error": { describeTokenOperationError },
-        "@/lib/consolidate": { describeRound },
-        "@/components/dashboard/ClipboardCopy": ({
-          textToCopy,
-          children,
-        }: any) => {
-          copied.push(textToCopy);
-          return React.createElement("div", null, children);
-        },
-        "@/components/GeneralHeader": () => null,
-        "@/assets/images/fail.png": "fail.png",
-      },
-    );
-    const html = renderToStaticMarkup(
-      React.createElement(TokenOperationFailed),
-    ) as string;
+    const { html, copied } = renderFailed({
+      op: "optimize",
+      submitted: 0,
+      rejected: 1,
+      total: 144,
+      feePaid: "0",
+      lastError: report.lastError,
+      logs: JSON.stringify(report),
+    });
     expect(html).toContain(
       "0 of 144 transactions sent · stopped after the first rejection · nothing paid",
     );
     expect(html).toContain("is already spent");
-    expect(html).toContain("Copy report");
+    expect(html).toContain("Copy logs");
     expect(copied).toHaveLength(1);
+    // the screen's text, handed over as it came
+    expect(copied[0]).toBe(JSON.stringify(report));
     expect(JSON.parse(copied[0]).rejected).toBe(1);
     expect(copied[0]).toContain("is already spent");
     expect(copied[0]).not.toMatch(/[0-9a-fA-F]{64}/);
     expect(copied[0]).not.toContain("kaspa:q");
     expect(html).not.toMatch(/[0-9a-fA-F]{64}/);
+  });
+
+  test("failure screen reached with no logs: Copy logs still hands over the raw error, scrubbed", () => {
+    const address =
+      "kaspa:qpamkvhgh0kzx50gwvvp5xs8ktmqutcy3dfs9dc3w7lm9rq0zs76vf959mmrp";
+    const { html, copied } = renderFailed({
+      op: "optimize",
+      error: new Error(
+        "the node connection dropped; nothing further was sent",
+        {
+          cause: `WebSocket to ${address} closed`,
+        },
+      ),
+      submitted: 1,
+      rejected: 0,
+      total: 3,
+      feePaid: "0.0001",
+    });
+    expect(html).toContain("Copy logs");
+    expect(copied).toHaveLength(1);
+    const report = JSON.parse(copied[0]);
+    expect(report).toMatchObject({
+      flow: "optimize-funds-sweep",
+      reportBuildFailed: true,
+      error: "Error: the node connection dropped; nothing further was sent",
+      cause: "WebSocket to [ADDRESS] closed",
+      submitted: 1,
+      total: 3,
+      feePaid: "0.0001",
+    });
   });
 });
 
