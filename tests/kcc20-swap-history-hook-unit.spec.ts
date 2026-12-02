@@ -145,8 +145,24 @@ let listing: unknown = DEPOSIT_ONLY;
 let listings = 0;
 const realFetch = globalThis.fetch;
 const realSetTimeout = globalThis.setTimeout;
+// The hook reads and subscribes to Kasseal's Activity store (the global
+// `browser`). An empty one per test, since fullyParallel interleaves specs
+// in a worker and theirs put the real global back between this file's tests.
+const realBrowser = () =>
+  Object.getOwnPropertyDescriptor(globalThis, "browser");
+let savedBrowser: PropertyDescriptor | undefined;
 
 test.beforeEach(() => {
+  savedBrowser = realBrowser();
+  (globalThis as { browser?: unknown }).browser = {
+    storage: {
+      local: {
+        get: async () => ({}),
+        set: async () => {},
+        remove: async () => {},
+      },
+    },
+  };
   b.clearKcc20SwapMoneyCache();
   listing = DEPOSIT_ONLY;
   listings = 0;
@@ -183,6 +199,8 @@ test.beforeEach(() => {
 test.afterEach(() => {
   globalThis.fetch = realFetch;
   globalThis.setTimeout = realSetTimeout;
+  if (savedBrowser) Object.defineProperty(globalThis, "browser", savedBrowser);
+  else delete (globalThis as { browser?: unknown }).browser;
 });
 
 /** `ticks`: no 2 s dedupe, so each sped-up 30 s tick is a real fetch. */
