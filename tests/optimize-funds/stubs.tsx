@@ -24,6 +24,11 @@ export type HarnessState = {
   signerAddress: string | undefined;
   // getAddress rejects (locked keyring)
   signerFails: boolean;
+  // signTx rejects with an error whose `.cause` getter throws
+  signHostile: boolean;
+  // Optimize's ownership check (every getAddress after the planning one)
+  // waits until this turns false: a Cancel lands before the first transaction
+  holdRound: boolean;
   isLedger: boolean;
   // entries the node lists, per address
   entryCounts: Record<string, number>;
@@ -62,7 +67,12 @@ export type HarnessState = {
   rounds: Record<string, string | number>[];
   // every transaction the node received
   submitted: SubmitRecord[];
-  failed?: { errorName?: string; report?: Record<string, unknown> };
+  failed?: {
+    errorName?: string;
+    // the text the failure page's Copy logs hands over, and it parsed
+    logs?: string;
+    report?: Record<string, unknown>;
+  };
   succeeded?: boolean;
 };
 
@@ -216,12 +226,16 @@ function useSigner() {
     getAddress: async () => {
       state.calls.getAddress++;
       if (state.signerFails) throw new Error("Keyring is locked");
+      if (state.calls.getAddress > 1) {
+        while (state.holdRound) await new Promise((r) => setTimeout(r, 10));
+      }
       return address;
     },
     // signAndSubmitBatch refuses inputs with an empty signature script: put
     // a placeholder where the real signature would go, on every input
     signTx: async (tx: Transaction) => {
       state.calls.signTx++;
+      if (state.signHostile) throw hostileError("device went away");
       tx.inputs = tx.inputs.map((input) => {
         input.signatureScript = "00";
         return input;
@@ -343,6 +357,17 @@ export function useKasFeeEstimate() {
   return {};
 }
 
+/** An Error whose `.cause` getter throws: no report can be built from it. */
+function hostileError(message: string) {
+  const error = new Error(message);
+  Object.defineProperty(error, "cause", {
+    get() {
+      throw new Error("hostile cause");
+    },
+  });
+  return error;
+}
+
 export function useUtxoEntries(address: string | undefined) {
   return {
     mutate: async () => {
@@ -350,15 +375,7 @@ export function useUtxoEntries(address: string | undefined) {
       if (state.utxoQuery === "no-data") return undefined;
       if (state.utxoQuery === "node")
         throw new Error(`getUtxosByAddresses failed for ${address}`);
-      if (state.utxoQuery === "hostile") {
-        const error = new Error("node went away");
-        Object.defineProperty(error, "cause", {
-          get() {
-            throw new Error("hostile cause");
-          },
-        });
-        throw error;
-      }
+      if (state.utxoQuery === "hostile") throw hostileError("node went away");
       return address ? entriesFor(address) : [];
     },
   };
@@ -366,6 +383,14 @@ export function useUtxoEntries(address: string | undefined) {
 
 export function LedgerConnectForSign() {
   return <div data-testid="ledger-connect">Connect your Ledger</div>;
+}
+
+export function useTokenInfo() {
+  return {};
+}
+
+export function useExtensionUtils() {
+  return { reopenPopup: () => {} };
 }
 
 export function GeneralHeader({ title }: { title: string }) {

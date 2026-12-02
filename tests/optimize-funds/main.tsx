@@ -7,6 +7,7 @@ import {
 import init, { PrivateKey, PublicKey } from "@/wasm/core/kaspa";
 import wasmUrl from "@/assets/kaspa_bg.wasm?url";
 import OptimizeFunds from "@/components/screens/full-pages/OptimizeFunds";
+import { TokenOperationFailed } from "@/components/screens/full-pages/TokenOperationFailed";
 import useKaspaHotWalletSigner from "@/hooks/wallet/useKaspaHotWalletSigner";
 import {
   getState,
@@ -35,13 +36,27 @@ const KEYS = {
   B: "c90fdaa22168c234c4c6628b80dc1cd129024e088a67cc74020bbea63b14e5c9",
 };
 
+// The real failure page under a marker: `logs` is the text its Copy logs
+// hands over, `report` the same text parsed.
 function Failed() {
   const { state } = useLocation();
   const error = state?.error as Error | undefined;
   if (!getState().failed) {
-    getState().failed = { errorName: error?.name, report: state?.report };
+    const logs = state?.logs as string | undefined;
+    let report: Record<string, unknown> | undefined;
+    try {
+      report = logs ? JSON.parse(logs) : undefined;
+    } catch {
+      report = undefined;
+    }
+    getState().failed = { errorName: error?.name, logs, report };
   }
-  return <h2>Optimize failed stub</h2>;
+  return (
+    <>
+      <h2>Optimize failed stub</h2>
+      <TokenOperationFailed />
+    </>
+  );
 }
 
 let hotSigner: ReturnType<typeof useKaspaHotWalletSigner>;
@@ -85,6 +100,8 @@ function Succeeded() {
           ? addresses.A
           : pick("signer"),
     signerFails: q.get("signer") === "fail",
+    signHostile: q.get("sign") === "hostile",
+    holdRound: q.get("hold") === "1",
     isLedger: q.get("ledger") === "1",
     // A: 200 entries (3 transactions), B: 250 (4 transactions), L: 81 (1);
     // entries=N overrides A

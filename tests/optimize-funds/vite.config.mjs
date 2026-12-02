@@ -26,6 +26,9 @@ const hooks = {
   "components/screens/ledger-connect/LedgerConnectForSign":
     "LedgerConnectForSign",
   "components/GeneralHeader": "GeneralHeader",
+  // read by the real TokenOperationFailed page
+  "hooks/kasplex/useTokenInfo": "useTokenInfo",
+  "hooks/useExtensionUtils": "useExtensionUtils",
 };
 const ext = "(\\.tsx?)?$";
 const signerHooks = [
