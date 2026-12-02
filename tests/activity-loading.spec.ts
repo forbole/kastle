@@ -120,7 +120,8 @@ const calls = (page: Page) =>
     () => (window as unknown as { __harness: Harness }).__harness.calls,
   );
 const rows = (page: Page) => page.locator("button:has(> div.relative.size-10)");
-const spinner = (page: Page) => page.locator(".hn-refresh.animate-spin");
+const spinner = (page: Page) =>
+  page.getByLabel("Refresh").locator("svg.lucide-refresh-cw.animate-spin");
 const retry = (page: Page) => page.getByRole("button", { name: "Retry" });
 
 test("stored rows paint while the live read runs, with the refresh spinner on, until it lands", async ({
@@ -130,6 +131,10 @@ test("stored rows paint while the live read runs, with the refresh spinner on, u
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first()).toContainText("Bridging");
   await expect(spinner(page)).toHaveCount(1);
+  await expect(spinner(page)).toHaveCSS("animation-name", "spin");
+  await expect(page.getByLabel("Refresh").locator(".hn-refresh")).toHaveCount(
+    0,
+  );
   await expect(page.getByLabel("Refresh")).toBeDisabled();
   await release(page);
   await expect(rows(page).first()).toContainText("Bridged");

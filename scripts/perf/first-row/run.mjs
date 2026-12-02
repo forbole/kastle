@@ -60,7 +60,9 @@ for (const type of ["swap", "bridge"]) {
       .catch(() => null);
     rows = await page.locator("button:has(> div.relative.size-10)").count();
     // The live read never answers here, so the refresh spinner must still run.
-    spinning = await page.locator(".hn-refresh.animate-spin").count();
+    spinning = await page
+      .locator("button[aria-label=Refresh] svg.lucide-refresh-cw.animate-spin")
+      .count();
     t.push(ms);
     await page.close();
   }

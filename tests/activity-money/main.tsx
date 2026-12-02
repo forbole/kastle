@@ -2,6 +2,8 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import "@/entrypoints/main.css";
+// PopupLayout loads the icon font; without it every hn-* glyph paints nothing.
+import "@hackernoon/pixel-icon-library/fonts/iconfont.css";
 import { mapSwapActivity } from "@/lib/activity/mappers";
 import Activity from "@/components/screens/Activity";
 import { BRAID, RECORDS, TITLE_CASES, UNSCALED } from "./records";
