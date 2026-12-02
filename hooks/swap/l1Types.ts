@@ -1,4 +1,3 @@
-import { BRAID_PENDING_COPY } from "@/lib/braid/constants";
 import type { DiagnosticReport } from "@/lib/diagnostics";
 
 export type Money = { amount: number; symbol: string };
@@ -21,10 +20,11 @@ export type FeeLine = {
 export type L1SwapHandlers = {
   side: "buy" | "sell";
   quote?: { amountOut: bigint };
-  /** A swap for this pair is still settling: confirm stays disabled. */
+  /**
+   * A swap for this pair is still settling: confirm stays disabled and says
+   * settlingLabel of the provider's registry name, never copy of its own.
+   */
   pending: boolean;
-  /** The confirm label while `pending`; absent: Braid's copy (l1PendingCopy). */
-  pendingCopy?: string;
   isSigning: boolean;
   isLoading: boolean;
   validateAmount: (units: bigint) => string | undefined;
@@ -48,6 +48,9 @@ export type L1SwapHandlers = {
   creditLines?: FeeLine[];
 };
 
-/** What the confirm button says while a provider's swap is pending. */
-export const l1PendingCopy = (l1: Pick<L1SwapHandlers, "pendingCopy">) =>
-  l1.pendingCopy ?? BRAID_PENDING_COPY;
+/**
+ * The confirm button's label while a swap of the provider named `name` is
+ * settling: one sentence for every provider, nothing after it.
+ */
+export const settlingLabel = (name: string) =>
+  `A ${name} swap is settling now.`;

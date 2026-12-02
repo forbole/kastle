@@ -24,6 +24,7 @@ type Bundle = typeof import("@/hooks/swap/useKassealSwap") &
     React: typeof import("react");
     createRoot: typeof import("react-dom/client").createRoot;
     SWRConfig: typeof import("swr").SWRConfig;
+    useSWR: typeof import("swr").default;
   };
 
 let b: Bundle;
@@ -99,7 +100,7 @@ test.beforeAll(async () => {
         `export * as activity from "@/lib/kasseal/activity";`,
         `export * as React from "react";`,
         `export { createRoot } from "react-dom/client";`,
-        `export { SWRConfig } from "swr";`,
+        `export { SWRConfig, default as useSWR } from "swr";`,
       ].join("\n"),
       resolveDir: repo,
       loader: "ts",
@@ -162,7 +163,8 @@ test.beforeEach(() => {
   (globalThis as any).browser = {
     storage: {
       local: {
-        async get(key: string) {
+        async get(key: string | null) {
+          if (key === null) return structuredClone(store);
           return key in store ? { [key]: structuredClone(store[key]) } : {};
         },
         async set(items: Record<string, unknown>) {
@@ -306,17 +308,27 @@ async function confirmThenLeaveSwap() {
   await React.act(() => swap!.onConfirm());
   expect(swap!.pending).toBe(true);
   expect(swap!.extraErrorMessage).toBe(b.pending.KASSEAL_PENDING_COPY);
+  const report = swap!.report;
   // "Check Activity": Swap and its /tx watcher go.
   await React.act(async () => root.unmount());
+  return { input, report };
 }
 
 /** Activity, under the root layout's settle watch (polling every 5 ms here). */
-async function openActivity() {
+async function openActivity(onBalances?: () => void) {
   const { React, createRoot, SWRConfig } = b;
   let latest: ReturnType<typeof b.useKcc20SwapHistory> | undefined;
   const Activity = () => {
     b.useKassealSettleWatch(5);
     latest = b.useKcc20SwapHistory(WALLET, true);
+    // The token balances, under useKcc20Tokens' key.
+    b.useSWR(
+      onBalances ? ["kcc20Tokens", "mainnet", WALLET, true] : null,
+      async () => {
+        onBalances?.();
+        return [];
+      },
+    );
     return null;
   };
   const root = createRoot(document.createElement("div"));
@@ -378,14 +390,14 @@ test("Swap unmounted: a trade that lands shows Completed on Activity", async () 
   await activity.unmount();
 });
 
-test("Swap unmounted: the 10 minute unseen bound releases the trade on Activity", async () => {
+test("Swap unmounted: the 10 minute unseen bound ends the trade as not sent on Activity", async () => {
   await confirmThenLeaveSwap();
   // /tx answers but has never seen it, for longer than the unseen bound.
   marker()!.startedAt = Date.now() - b.pending.KASSEAL_UNSEEN_GIVE_UP_MS - 1;
   const activity = await openActivity();
   await until(() => activity.row()?.status === "failed");
   expect(marker()).toBeUndefined();
-  expect((await b.activity.getKassealActivity())[0].state).toBe("expired");
+  expect((await b.activity.getKassealActivity())[0].state).toBe("not-sent");
   await activity.unmount();
 });
 
@@ -399,4 +411,127 @@ test("Swap unmounted: the 30 minute hold bound releases a trade still in the mem
   expect(marker()).toBeUndefined();
   expect((await b.activity.getKassealActivity())[0].state).toBe("expired");
   await activity.unmount();
+});
+
+// QA's mainnet sell: the confirm gave up "busy" (the SDK's deadline passed
+// with no acceptance seen) after its POST went out, then the popup closed.
+// Each test opens the popup again on the root layout's settle watch alone and
+// follows the trade to its one definite end, the marker (the pair's lock) and
+// the Activity row agreeing at every step.
+test.describe("busy after a POST, then the popup reopens", () => {
+  /** Lock and row agree: held with Pending, or free with a terminal row. */
+  const agree = (row: { status?: string } | undefined) =>
+    expect(marker() !== undefined).toBe(row?.status === "pending");
+
+  /** Swap mounted again over the pair; `builds` counts what a confirm built. */
+  async function mountSwap(input: KassealSwapInput) {
+    const { React, createRoot, SWRConfig } = b;
+    let builds = 0;
+    const again: KassealSwapInput = {
+      ...input,
+      trade: {
+        ...input.trade,
+        build: async () => {
+          builds++;
+          return built;
+        },
+      },
+    };
+    let swap: L1SwapHandlers | undefined;
+    const Swap = () => {
+      swap = b.useKassealSwap(again);
+      return null;
+    };
+    const root = createRoot(document.createElement("div"));
+    await React.act(async () =>
+      root.render(
+        React.createElement(
+          SWRConfig,
+          { value: { provider: () => new Map(), dedupingInterval: 0 } },
+          React.createElement(Swap),
+        ),
+      ),
+    );
+    await tick();
+    return {
+      h: () => swap!,
+      builds: () => builds,
+      unmount: () => React.act(async () => root.unmount()),
+    };
+  }
+
+  test("confirmed: the row lands, the pair frees and the token balances refetch", async () => {
+    const { report } = await confirmThenLeaveSwap();
+    expect(report).toMatchObject({
+      flow: "kasseal-swap",
+      posted: "tx1",
+      cleared: false,
+    });
+    expect(JSON.stringify(report)).toContain("busy");
+    let balanceReads = 0;
+    const activity = await openActivity(() => balanceReads++);
+    await until(() => activity.row()?.status === "pending");
+    agree(activity.row());
+    // Still in the mempool: held.
+    kind = "submitted";
+    const before = txReads;
+    await until(() => txReads >= before + 3);
+    expect(activity.row()?.status).toBe("pending");
+    agree(activity.row());
+    const shown = balanceReads;
+    kind = "confirmed";
+    await until(() => activity.row()?.status === "completed");
+    expect(activity.row()).toMatchObject({ txHash: "tx1", toAmount: "200" });
+    await until(() => marker() === undefined);
+    agree(activity.row());
+    await until(() => balanceReads > shown);
+    await activity.unmount();
+  });
+
+  test("never seen by /tx: held inside the unseen bound, then not sent with the pair freed", async () => {
+    await confirmThenLeaveSwap();
+    const activity = await openActivity();
+    await until(() => activity.row()?.status === "pending");
+    agree(activity.row());
+    marker()!.startedAt = Date.now() - b.pending.KASSEAL_UNSEEN_GIVE_UP_MS - 1;
+    await until(() => activity.row()?.status === "failed");
+    expect((await b.activity.getKassealActivity())[0].state).toBe("not-sent");
+    expect(marker()).toBeUndefined();
+    agree(activity.row());
+    await activity.unmount();
+  });
+
+  test("dropped: not sent at once, the pair freed with a terminal row", async () => {
+    await confirmThenLeaveSwap();
+    kind = "dropped";
+    const activity = await openActivity();
+    await until(() => activity.row()?.status === "failed");
+    expect((await b.activity.getKassealActivity())[0].state).toBe("not-sent");
+    expect(marker()).toBeUndefined();
+    agree(activity.row());
+    await activity.unmount();
+  });
+
+  test("may still land, with the marker lost as the popup closed: the pair is blocked again and a second confirm builds nothing", async () => {
+    const { input } = await confirmThenLeaveSwap();
+    // The popup died between clearing the marker and settling the row.
+    delete store[b.pending.kassealTradeKey("mainnet", WALLET, COV)];
+    kind = "submitted";
+    const activity = await openActivity();
+    await until(() => marker() !== undefined);
+    expect(activity.row()?.status).toBe("pending");
+    agree(activity.row());
+    // Swap over the same pair: held, and a press spends nothing.
+    const swap = await mountSwap(input);
+    await until(() => swap.h().pending);
+    await b.React.act(() => swap.h().onConfirm());
+    expect(swap.builds()).toBe(0);
+    expect(swap.h().extraErrorMessage).toBe(b.pending.KASSEAL_PENDING_COPY);
+    await swap.unmount();
+    kind = "confirmed";
+    await until(() => activity.row()?.status === "completed");
+    await until(() => marker() === undefined);
+    agree(activity.row());
+    await activity.unmount();
+  });
 });

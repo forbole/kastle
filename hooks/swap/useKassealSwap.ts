@@ -122,7 +122,7 @@ export const KASSEAL_REFUSED_COPY =
 /** Settle outcomes, as the watcher reports them. */
 export const KASSEAL_SETTLED_COPY = "Swapped successfully!";
 export const KASSEAL_NOT_SENT_COPY =
-  "The swap didn't go through, so nothing was spent. You can swap again.";
+  "The swap didn't go through. Nothing was sent and no funds moved. You can swap again.";
 /** Mobile's KASSEAL_UNSEEN_COPY / KASSEAL_STALE_COPY, folded into one. */
 export const KASSEAL_EXPIRED_COPY =
   "The network hasn't confirmed this swap. It may still settle: check Activity before swapping again.";
@@ -564,11 +564,12 @@ export function useKassealSwap({
         },
         attempt,
       );
-      // 6. Landed: the lock goes, the Activity row says so.
-      await clearKassealAttempt(pairKey);
+      // 6. Landed: the Activity row says so, then the lock goes; a row write
+      // that fails leaves a Pending row the settle watch reads off /tx.
       await settleKassealActivity(pairKey, "landed", txid).catch(
         () => undefined,
       );
+      await clearKassealAttempt(pairKey);
       setPending(false);
       kassealSettleToast("landed", toast);
     } catch (e) {
@@ -576,11 +577,11 @@ export function useKassealSwap({
       // the attempt and the watcher follows it on /tx until it settles.
       const clears = kassealConfirmClearsLock(e, attempt, refused);
       if (clears) {
-        await clearKassealAttempt(pairKey).catch(() => undefined);
         if (attempt.posted.length > 0)
           await settleKassealActivity(pairKey, "not-sent").catch(
             () => undefined,
           );
+        await clearKassealAttempt(pairKey).catch(() => undefined);
         setPending(false);
         const message = kassealConfirmFailureCopy(e, attempt);
         toast.error(message);
@@ -653,7 +654,6 @@ export function useKassealSwap({
     validateAmount,
     findMax,
     pending,
-    pendingCopy: pending ? KASSEAL_PENDING_COPY : undefined,
     isSigning,
     onConfirm,
     report,

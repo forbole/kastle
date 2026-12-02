@@ -10,7 +10,7 @@ import path from "node:path";
 // harness is aborted, so nothing reaches the proxy or the chain.
 
 const SHOTS = "/tmp/kasparocket-render";
-const PENDING = "A KaspaRocket swap on this pair is still settling.";
+const PENDING = "A KaspaRocket swap is settling now.";
 const UNECONOMIC =
   "This amount is too small to trade on KaspaRocket after fees.";
 let base: string;

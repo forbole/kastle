@@ -148,3 +148,31 @@ export function subscribeKassealActivity(fn: () => void): () => void {
     browser.storage.onChanged?.removeListener(changed);
   };
 }
+
+/**
+ * Calls `fn` once each time a trade turns landed after this call, wherever
+ * it settled (swap screen, root settle watch, another context): the wallet's
+ * balances moved. Records already landed when it starts never call it.
+ */
+export function subscribeKassealLanded(fn: () => void): () => void {
+  let on = true;
+  let known: Promise<Set<string> | undefined> = Promise.resolve(undefined);
+  const check = () => {
+    known = known.then(async (before) => {
+      const landed = await getKassealActivity().then(
+        (rs) =>
+          new Set(rs.filter((r) => r.state === "landed").map((r) => r.id)),
+        () => before,
+      );
+      if (on && before && landed && [...landed].some((id) => !before.has(id)))
+        fn();
+      return landed;
+    });
+  };
+  check();
+  const off = subscribeKassealActivity(check);
+  return () => {
+    on = false;
+    off();
+  };
+}

@@ -72,6 +72,7 @@ const asset = (id: string) => {
 const NetworkType = { Mainnet: "mainnet", TestnetT10: "testnet-10" };
 const l1 = loadModule("hooks/swap/l1Providers.ts", {
   react: React,
+  "./l1Types": loadModule("hooks/swap/l1Types.ts", {}),
   "@/contexts/SettingsContext": { NetworkType },
   "@/lib/braid/constants": { BRAID_PROVIDER },
   "@/lib/kasparocket/config": { KASPAROCKET_PROVIDER },
@@ -676,5 +677,42 @@ test.describe("an unknown flag hides a money-moving provider", () => {
       flags: {},
     });
     expect(rows.map((r) => r.name)).toEqual(["PLAIN"]);
+  });
+});
+
+test.describe("the confirm label while a swap is settling", () => {
+  test("is exactly 'A {provider} swap is settling now.' with the registry's name", () => {
+    expect(l1.l1SettlingLabel("braid")).toBe("A Braid swap is settling now.");
+    expect(l1.l1SettlingLabel("kasparocket")).toBe(
+      "A KaspaRocket swap is settling now.",
+    );
+    expect(l1.l1SettlingLabel("kasseal")).toBe(
+      "A Kasseal swap is settling now.",
+    );
+    expect(l1.l1SettlingLabel("kron")).toBe("A KRON swap is settling now.");
+  });
+
+  test("no provider's settling label carries a provider-specific suffix", () => {
+    expect(L1_PROVIDERS.length).toBeGreaterThan(0);
+    for (const p of L1_PROVIDERS as readonly L1Provider[]) {
+      const label = l1.l1SettlingLabel(p.id);
+      expect(label).toBe(`A ${p.name} swap is settling now.`);
+      // Nothing after the sentence: no "Check Activity.", no pair wording.
+      expect(label.slice(`A ${p.name}`.length)).toBe(" swap is settling now.");
+    }
+    // No L1 hook hands the screen a label of its own, and the screen reads
+    // only the shared one.
+    const src = (f: string) =>
+      fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+    for (const hook of [
+      "hooks/swap/l1Types.ts",
+      "hooks/swap/useBraidSwap.ts",
+      "hooks/swap/useKassealSwap.ts",
+      "hooks/swap/useKaspaRocketSwap.ts",
+    ])
+      expect(src(hook)).not.toContain("pendingCopy");
+    expect(src("components/screens/Swap.tsx")).toMatch(
+      /label=\{l1\?\.pending \? l1SettlingLabel\(l1ProviderId\) : undefined\}/,
+    );
   });
 });

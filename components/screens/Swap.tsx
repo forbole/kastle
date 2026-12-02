@@ -105,10 +105,11 @@ import {
   L1ProviderId,
   L1_PROVIDERS,
   isL1Enabled,
+  l1SettlingLabel,
   kronListing,
   useL1Provider,
 } from "@/hooks/swap/l1Providers";
-import { l1PendingCopy, type L1SwapHandlers } from "@/hooks/swap/l1Types";
+import type { L1SwapHandlers } from "@/hooks/swap/l1Types";
 import {
   L1FeeRows,
   L1ProviderRows,
@@ -1508,7 +1509,7 @@ export default function Swap() {
               : (!isWrapPair && !selected?.path) || !signer)
         }
         loading={submitting || !!l1?.isSigning}
-        label={l1?.pending ? l1PendingCopy(l1) : undefined}
+        label={l1?.pending ? l1SettlingLabel(l1ProviderId) : undefined}
         onClick={l1 ? l1.onConfirm : isKron ? onConfirmKron : onConfirm}
       />
       <BottomNav />

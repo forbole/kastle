@@ -334,7 +334,11 @@ export interface KassealAttemptReading {
   landed?: string;
   /** Every POST got an answer from `/tx` (none threw). */
   answered: boolean;
-  /** `/tx` knows at least one POST: some kind other than `unknown`. */
+  /**
+   * `/tx` knows at least one POST that is not dead: some kind other than
+   * `unknown` and DEAD. A dropped first POST beside a rebuilt one `/tx` never
+   * saw is not evidence that anything may still land.
+   */
   seen: boolean;
 }
 
@@ -352,7 +356,7 @@ export async function readKassealAttempt(
   for (const txid of attempt.posted) {
     const s = await status(txid).catch(() => undefined);
     if (!s) answered = false;
-    else if (s.kind !== "unknown") seen = true;
+    else if (s.kind !== "unknown" && !DEAD.has(s.kind)) seen = true;
     if (s?.kind === "accepted" || s?.kind === "confirmed")
       return { outcome: "landed", landed: txid, answered, seen };
     if (s && DEAD.has(s.kind)) dead += 1;

@@ -16,7 +16,7 @@ import {
   submitPersistedKassealTrade,
 } from "@/lib/kasseal/pending";
 import { LEGACY_KASSEAL_ATTEMPTS_KEY } from "@/lib/kasseal/legacy-cleanup";
-import { l1PendingCopy } from "@/hooks/swap/l1Types";
+import { settlingLabel } from "@/hooks/swap/l1Types";
 
 /** browser.storage.local in memory, through JSON like the real store. */
 function stubStorage() {
@@ -223,10 +223,8 @@ test.describe("Kasseal swap plumbing", () => {
     ).toBe(undefined);
   });
 
-  test("pendingCopy absent reads Braid's copy", () => {
-    expect(l1PendingCopy({})).toBe(
-      "A Braid swap for this pair is still settling.",
-    );
-    expect(l1PendingCopy({ pendingCopy: "x" })).toBe("x");
+  test("the settling label is one sentence for Braid and Kasseal alike", () => {
+    expect(settlingLabel("Braid")).toBe("A Braid swap is settling now.");
+    expect(settlingLabel("Kasseal")).toBe("A Kasseal swap is settling now.");
   });
 });

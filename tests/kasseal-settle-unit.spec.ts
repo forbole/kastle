@@ -65,7 +65,8 @@ test.beforeEach(() => {
   (globalThis as any).browser = {
     storage: {
       local: {
-        async get(key: string) {
+        async get(key: string | null) {
+          if (key === null) return structuredClone(store);
           return key in store ? { [key]: structuredClone(store[key]) } : {};
         },
         async set(items: Record<string, unknown>) {
@@ -218,7 +219,7 @@ test.describe("settlePendingKasseal: the marker", () => {
     ]);
   });
 
-  test("expires instead of settling forever: unseen past 10 min, or anything past 30 min", async () => {
+  test("ends instead of settling forever: unseen past 10 min is not sent, anything past 30 min expires", async () => {
     open(["tx1"]);
     await activity.recordKassealActivity(record());
     expect(
@@ -227,9 +228,9 @@ test.describe("settlePendingKasseal: the marker", () => {
         answers({}),
         at(pending.KASSEAL_UNSEEN_GIVE_UP_MS),
       ),
-    ).toBe("expired");
+    ).toBe("not-sent");
     expect(PAIR in store).toBe(false);
-    expect((await activity.getKassealActivity())[0].state).toBe("expired");
+    expect((await activity.getKassealActivity())[0].state).toBe("not-sent");
 
     open(["tx1"]);
     expect(
@@ -247,6 +248,14 @@ test.describe("settlePendingKasseal: the marker", () => {
         answers({}),
         at(-pending.KASSEAL_HOLD_MAX_MS),
       ),
+    ).toBe("not-sent");
+    open(["tx1"]);
+    expect(
+      await pending.settlePendingKasseal(
+        PAIR,
+        answers({ tx1: "submitted" }),
+        at(-pending.KASSEAL_HOLD_MAX_MS),
+      ),
     ).toBe("expired");
   });
 
@@ -262,7 +271,7 @@ test.describe("settlePendingKasseal: the marker", () => {
         answers({}),
         at(pending.KASSEAL_UNSEEN_GIVE_UP_MS),
       ),
-    ).toBe("expired");
+    ).toBe("not-sent");
     expect(PAIR in store).toBe(false);
   });
 });
@@ -566,14 +575,14 @@ test.describe("watchKassealSettlement: off the swap screen", () => {
     stop();
   });
 
-  test("the unseen bound releases a trade /tx never saw", async () => {
+  test("the unseen bound ends a trade /tx never saw as not sent", async () => {
     open(["tx1"], Date.now() - pending.KASSEAL_UNSEEN_GIVE_UP_MS - 1);
     await activity.recordKassealActivity(record({ startedAt: Date.now() }));
     const stop = pending.watchKassealSettlement(() => answers({}), 5);
     let state: string | undefined;
     await until(() => {
       void stateOf().then((s) => (state = s));
-      return state === "expired";
+      return state === "not-sent";
     });
     expect(PAIR in store).toBe(false);
     stop();
@@ -626,5 +635,167 @@ test.describe("watchKassealSettlement: off the swap screen", () => {
     });
     expect(reads).toBeGreaterThan(0);
     stop();
+  });
+});
+
+// A Kasseal confirm that gave up "busy" after a POST (the SDK's deadline
+// passed with no acceptance seen) leaves the marker and an open row. These
+// are the ends the root settle watch gives it as the popup opens, with the
+// lock and the row agreeing at every step.
+test.describe("after a busy give-up: every posted trade gets a definite end", () => {
+  const until = async (cond: () => Promise<boolean>, ms = 3_000) => {
+    const end = Date.now() + ms;
+    while (!(await cond())) {
+      if (Date.now() > end) throw new Error("condition never held");
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+  const row = async () => (await activity.getKassealActivity())[0];
+  /** Lock and row agree: held with Pending, or free with a terminal row. */
+  const agree = async () => {
+    const r = await row();
+    expect(PAIR in store).toBe(r?.state === "open");
+  };
+
+  test("a rebuild's mix, first POST dropped and the rebuilt one never seen: held inside the bound, not sent past it", async () => {
+    open(["tx1", "tx2"]);
+    await activity.recordKassealActivity(record({ txids: ["tx1", "tx2"] }));
+    const mix = answers({ tx1: "dropped" });
+    expect(
+      await pending.settlePendingKasseal(
+        PAIR,
+        mix,
+        at(pending.KASSEAL_UNSEEN_GIVE_UP_MS - 1),
+      ),
+    ).toBe("open");
+    await agree();
+    expect(
+      await pending.settlePendingKasseal(
+        PAIR,
+        mix,
+        at(pending.KASSEAL_UNSEEN_GIVE_UP_MS),
+      ),
+    ).toBe("not-sent");
+    expect((await row()).state).toBe("not-sent");
+    await agree();
+    // A rebuilt POST still in the mempool keeps it held: it may land.
+    open(["tx1", "tx2"]);
+    await activity.recordKassealActivity(
+      record({ id: "b", startedAt: T0 + 1, txids: ["tx1", "tx2"] }),
+    );
+    expect(
+      await pending.settlePendingKasseal(
+        PAIR,
+        answers({ tx1: "dropped", tx2: "submitted" }),
+        at(pending.KASSEAL_UNSEEN_GIVE_UP_MS),
+      ),
+    ).toBe("open");
+    await agree();
+  });
+
+  test("popup opens on a marker with no Pending row: the watch finds the marker and ends it", async () => {
+    // The row already terminal (or never written): before, only rows were swept.
+    open(["tx1"], Date.now());
+    const stop = pending.watchKassealSettlement(
+      () => answers({ tx1: "confirmed" }),
+      5,
+    );
+    await until(async () => !(PAIR in store));
+    stop();
+  });
+
+  test("popup opens on a Pending row whose marker went: blocked again while /tx says it may land, settled when it confirms", async () => {
+    // The popup closed between clearing the marker and settling the row.
+    await activity.recordKassealActivity(record({ startedAt: Date.now() }));
+    let kind: KassealTxStatus["kind"] = "submitted";
+    const stop = pending.watchKassealSettlement(
+      () => async (txid) => answers({ tx1: kind })(txid),
+      5,
+    );
+    await until(async () => PAIR in store);
+    expect((store[PAIR] as { posted: string[] }).posted).toEqual(["tx1"]);
+    expect((await row()).state).toBe("open");
+    await agree();
+    kind = "confirmed";
+    await until(async () => (await row()).state === "landed");
+    expect((await row()).txHash).toBe("tx1");
+    await until(async () => !(PAIR in store));
+    stop();
+  });
+
+  test("a Pending row whose marker went and /tx never saw ends not sent past the bound, without re-blocking", async () => {
+    await activity.recordKassealActivity(record());
+    expect(
+      await pending.settlePendingKasseal(
+        PAIR,
+        answers({}),
+        at(pending.KASSEAL_UNSEEN_GIVE_UP_MS),
+      ),
+    ).toBe("not-sent");
+    expect((await row()).state).toBe("not-sent");
+    await agree();
+  });
+
+  test("the row settles before the lock goes: a failed row write keeps the pair held for the next look", async () => {
+    open(["tx1"]);
+    await activity.recordKassealActivity(record());
+    const local = (globalThis as any).browser.storage.local;
+    const set = local.set;
+    local.set = async (items: Record<string, unknown>) => {
+      if (activity.KASSEAL_ACTIVITY_KEY in items) throw new Error("quota");
+      return set(items);
+    };
+    await expect(
+      pending.settlePendingKasseal(PAIR, answers({ tx1: "accepted" }), at(MIN)),
+    ).rejects.toThrow("quota");
+    expect(PAIR in store).toBe(true);
+    expect((await row()).state).toBe("open");
+    local.set = set;
+    expect(
+      await pending.settlePendingKasseal(
+        PAIR,
+        answers({ tx1: "accepted" }),
+        at(MIN),
+      ),
+    ).toBe("landed");
+    expect((await row()).state).toBe("landed");
+    await agree();
+  });
+
+  test("a /tx read that never answers counts as unanswered: the look returns, the pair stays held", async () => {
+    open(["tx1"]);
+    await activity.recordKassealActivity(record());
+    const hang = () => new Promise<KassealTxStatus>(() => {});
+    expect(
+      await pending.settlePendingKasseal(
+        PAIR,
+        hang,
+        at(pending.KASSEAL_UNSEEN_GIVE_UP_MS + MIN),
+        20,
+      ),
+    ).toBe("open");
+    await agree();
+  });
+
+  test("a trade that lands calls the landed subscriber once, wherever it settled", async () => {
+    stubOnChanged();
+    await activity.recordKassealActivity(
+      record({ id: "old", startedAt: T0 - 1, state: "landed" }),
+    );
+    let landed = 0;
+    const off = activity.subscribeKassealLanded(() => (landed += 1));
+    open(["tx1"]);
+    await activity.recordKassealActivity(record());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(landed).toBe(0);
+    await pending.settlePendingKasseal(
+      PAIR,
+      answers({ tx1: "confirmed" }),
+      at(MIN),
+    );
+    await until(async () => landed === 1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(landed).toBe(1);
+    off();
   });
 });
