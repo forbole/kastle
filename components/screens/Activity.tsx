@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import useSWR from "swr";
+import { RefreshCw } from "lucide-react";
 import { twMerge } from "tailwind-merge";
 import GeneralHeader from "@/components/GeneralHeader";
 import BottomNav from "@/components/BottomNav";
@@ -520,11 +521,10 @@ export default function Activity() {
             // Sits over GeneralHeader's empty right slot, like ActivityHeaderButton.
             className="absolute right-4 top-4 rounded-lg p-3 text-white hover:bg-daintree-800 disabled:opacity-50"
           >
-            <i
-              className={twMerge(
-                "hn hn-refresh flex text-xl",
-                feed.isRefreshing && "animate-spin",
-              )}
+            <RefreshCw
+              size={20}
+              strokeWidth={1.5}
+              className={feed.isRefreshing ? "animate-spin" : undefined}
             />
           </button>
         )}

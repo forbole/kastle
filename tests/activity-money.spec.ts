@@ -249,3 +249,34 @@ test("Braid buy and sell: list rows carry amount, symbol and fiat; sheets fill e
   expect(unread.join(" ")).not.toMatch(/\b0 BRD\b|\+0\b/);
   expect(errors).toEqual([]);
 });
+
+test("the header refresh is the lucide refresh icon in the header-icon form, not the hn-refresh glyph", async ({
+  browser,
+}, testInfo) => {
+  // 2× so the screenshot shows the icon's strokes, not a blur.
+  const context = await browser.newContext({ deviceScaleFactor: 2 });
+  const page = await context.newPage();
+  const errors = await open(page);
+  const refresh = page.getByRole("button", { name: "Refresh" });
+  await expect(refresh).toHaveAttribute("title", "Refresh");
+  await expect(refresh).toBeEnabled();
+  // The header strip: "Swap Activity" title and the refresh in its right slot.
+  await refresh
+    .locator("xpath=..")
+    .screenshot({ path: testInfo.outputPath("swap-activity-header.png") });
+  const box = await refresh.boundingBox();
+  console.log("REFRESH BOX", JSON.stringify(box));
+
+  await expect(refresh.locator(".hn-refresh, i.hn")).toHaveCount(0);
+  const icon = refresh.locator("svg.lucide.lucide-refresh-cw");
+  await expect(icon).toHaveCount(1);
+  // ActivityHeaderButton's <History size={20} strokeWidth={1.5} />.
+  await expect(icon).toHaveAttribute("width", "20");
+  await expect(icon).toHaveAttribute("height", "20");
+  await expect(icon).toHaveAttribute("stroke-width", "1.5");
+  await expect(icon).not.toHaveClass(/animate-spin/);
+  // p-3 around the 20 px icon: the 44 px touch target, over the header's right slot.
+  expect(box).toMatchObject({ width: 44, height: 44 });
+  expect(errors).toEqual([]);
+  await context.close();
+});
