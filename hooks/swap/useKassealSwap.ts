@@ -23,10 +23,10 @@ import {
   KASSEAL_PENDING_COPY,
   KASSEAL_POLL_MS,
   clearKassealAttempt,
+  createKassealAttempt,
   holdKassealPair,
+  kassealMarkerDeps,
   kassealTradeKey,
-  loadKassealAttempt,
-  saveKassealAttempt,
   settlePendingKasseal,
   type KassealPendingOutcome,
 } from "@/lib/kasseal/pending";
@@ -122,7 +122,7 @@ export const KASSEAL_REFUSED_COPY =
 /** Settle outcomes, as the watcher reports them. */
 export const KASSEAL_SETTLED_COPY = "Swapped successfully!";
 export const KASSEAL_NOT_SENT_COPY =
-  "The swap didn't go through, so nothing was spent. You can swap again.";
+  "The swap didn't go through. Nothing was sent and no funds moved. You can swap again.";
 /** Mobile's KASSEAL_UNSEEN_COPY / KASSEAL_STALE_COPY, folded into one. */
 export const KASSEAL_EXPIRED_COPY =
   "The network hasn't confirmed this swap. It may still settle: check Activity before swapping again.";
@@ -455,7 +455,9 @@ export function useKassealSwap({
     };
     function tick() {
       if (entered.current) return again();
-      settlePendingKasseal(pairKey!, (txid) => status.current(txid)).then(
+      settlePendingKasseal(pairKey!, (txid, signal) =>
+        status.current(txid, signal),
+      ).then(
         (outcome) => {
           if (!live) return;
           setPending(outcome === "open");
@@ -516,7 +518,8 @@ export function useKassealSwap({
     // txids the node refused for good when posted (409 script-failed).
     const refused = new Set<string>();
     const shown = preview;
-    // The Activity row, written with the txids before each POST.
+    // The Activity row, written with the txids before each POST (after the
+    // marker save that stamps attempt.unseenSince, the POST's time).
     const activity = (posted: string[]) =>
       recordKassealActivity({
         id: kassealActivityId(pairKey, attempt.startedAt!),
@@ -532,43 +535,66 @@ export function useKassealSwap({
         ...(shown.feeSompi !== undefined ? { feeSompi: shown.feeSompi } : {}),
         startedAt: attempt.startedAt!,
         txids: posted,
+        ...(attempt.unseenSince !== undefined
+          ? { postedAt: attempt.unseenSince }
+          : {}),
         state: "open",
       }).catch(() => undefined);
+    // The terminal row first, the lock after: false, with the marker kept
+    // and the pair held, when either write fails.
+    const settleAndFree = (
+      state: "landed" | "not-sent",
+      txid?: string,
+    ): Promise<boolean> =>
+      (attempt.posted.length > 0
+        ? settleKassealActivity(pairKey, state, txid, attempt.posted)
+        : Promise.resolve()
+      )
+        .then(() => clearKassealAttempt(pairKey))
+        .then(
+          () => true,
+          () => false,
+        );
+    // A terminal write failed: the trade stays held and shown as settling,
+    // and the watcher restarts, ending it off /tx once the writes go through.
+    const keepHeld = () => {
+      setPending(true);
+      setWatch((n) => n + 1);
+    };
     try {
-      // The store, not `pending`: a mount reconcile may still be in flight.
-      if (await loadKassealAttempt(pairKey)) {
-        setPending(true);
-        setWatch((n) => n + 1);
+      // 3. Persist before anything is signed or posted. The store, not
+      // `pending`: a mount reconcile may still be in flight, and a Pending
+      // row with no marker holds the pair as a marker does.
+      if (!(await createKassealAttempt(pairKey, attempt))) {
+        keepHeld();
         return refuse(KASSEAL_PENDING_COPY);
       }
-      // 3. Persist before anything is signed or posted.
-      await saveKassealAttempt(pairKey, attempt);
       setPending(true);
       const wallet = kassealPopupWallet(signer);
       // 4–5. Build → sign → persist again with the txid and pinned coins → POST.
       const txid = await submitKassealTrade(
-        {
-          ...trade,
-          sign: async (built) => ({
-            ...built,
-            txJson: await signKassealTx(wallet, built),
-          }),
-          persist: async (a) => {
-            await saveKassealAttempt(pairKey, a);
-            await activity(a.posted);
+        kassealMarkerDeps(
+          {
+            ...trade,
+            sign: async (built) => ({
+              ...built,
+              txJson: await signKassealTx(wallet, built),
+            }),
+            persist: (a) => activity(a.posted),
+            onState: (state, built) => {
+              if (state.kind === "script-failed") refused.add(state.txid);
+              trade.onState?.(state, built);
+            },
           },
-          onState: (state, built) => {
-            if (state.kind === "script-failed") refused.add(state.txid);
-            trade.onState?.(state, built);
-          },
-        },
+          pairKey,
+          attempt,
+        ),
         attempt,
       );
-      // 6. Landed: the lock goes, the Activity row says so.
-      await clearKassealAttempt(pairKey);
-      await settleKassealActivity(pairKey, "landed", txid).catch(
-        () => undefined,
-      );
+      // 6. Landed: the Activity row says so, then the lock goes. A write
+      // that fails keeps the lock, with no refusal: the trade landed, and
+      // the watcher says so once it can record it.
+      if (!(await settleAndFree("landed", txid))) return keepHeld();
       setPending(false);
       kassealSettleToast("landed", toast);
     } catch (e) {
@@ -576,12 +602,8 @@ export function useKassealSwap({
       // the attempt and the watcher follows it on /tx until it settles.
       const clears = kassealConfirmClearsLock(e, attempt, refused);
       if (clears) {
-        await clearKassealAttempt(pairKey).catch(() => undefined);
-        if (attempt.posted.length > 0)
-          await settleKassealActivity(pairKey, "not-sent").catch(
-            () => undefined,
-          );
-        setPending(false);
+        if (await settleAndFree("not-sent")) setPending(false);
+        else keepHeld();
         const message = kassealConfirmFailureCopy(e, attempt);
         toast.error(message);
         const failed = { units: amountUnits, message, preview: shown };
@@ -653,7 +675,6 @@ export function useKassealSwap({
     validateAmount,
     findMax,
     pending,
-    pendingCopy: pending ? KASSEAL_PENDING_COPY : undefined,
     isSigning,
     onConfirm,
     report,

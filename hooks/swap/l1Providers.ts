@@ -8,6 +8,7 @@ import { BRAID_PROVIDER } from "@/lib/braid/constants";
 import { KASPAROCKET_PROVIDER } from "@/lib/kasparocket/config";
 import type { KronMarket } from "@/lib/kcc20/swap";
 import type { useFeatureFlags } from "@/hooks/useFeatureFlags";
+import { settlingLabel } from "./l1Types";
 
 // Open: a provider registers its own id.
 export type L1ProviderId =
@@ -129,6 +130,13 @@ export const L1_PROVIDERS: readonly L1Provider[] = [
 
 // No provider routes the pair: KRON, always on and the screen's inline path,
 // never a flagged provider that may be off.
+/**
+ * The confirm label while a swap of provider `id` is settling, named as the
+ * picker names it (L1_PROVIDERS).
+ */
+export const l1SettlingLabel = (id: L1ProviderId) =>
+  settlingLabel(L1_PROVIDERS.find((p) => p.id === id)?.name ?? id);
+
 const L1_FALLBACK = L1_PROVIDERS.find((p) => p.id === "kron")!;
 
 function firstSupporting(

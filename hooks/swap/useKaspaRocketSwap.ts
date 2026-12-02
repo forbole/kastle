@@ -333,7 +333,6 @@ export function useKaspaRocketSwap(i: KaspaRocketSwapInput): L1SwapHandlers {
     side,
     quote: payout !== null ? { amountOut: payout } : undefined,
     pending,
-    pendingCopy: pending ? KASPAROCKET_PENDING_COPY : undefined,
     isSigning,
     isLoading:
       (live && pool === undefined && !poolError) ||

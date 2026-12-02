@@ -176,16 +176,18 @@ export async function fetchFeerate(baseUrl: string): Promise<bigint> {
 /** A `/tx` status: the submission machine's own state shape, or not seen. */
 export type KassealTxStatus = SubmitState | { kind: "dropped" | "unknown" };
 
+/** `signal` reaches fetch: a read its caller gave up on is aborted, not left open. */
 export async function fetchTxStatus(
   baseUrl: string,
   txid: string,
   fetchImpl?: typeof fetch,
+  signal?: AbortSignal,
 ): Promise<KassealTxStatus> {
   try {
     const res = await request(
       baseUrl,
       `/tx/${encodeURIComponent(txid)}`,
-      undefined,
+      signal ? { signal } : undefined,
       fetchImpl,
     );
     return { txid, ...((await res.json()) as Wire) } as KassealTxStatus;

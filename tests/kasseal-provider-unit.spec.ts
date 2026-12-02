@@ -72,6 +72,7 @@ const asset = (id: string) => {
 const NetworkType = { Mainnet: "mainnet", TestnetT10: "testnet-10" };
 const l1 = loadModule("hooks/swap/l1Providers.ts", {
   react: React,
+  "./l1Types": loadModule("hooks/swap/l1Types.ts", {}),
   "@/contexts/SettingsContext": { NetworkType },
   "@/lib/braid/constants": { BRAID_PROVIDER },
   "@/lib/kasparocket/config": { KASPAROCKET_PROVIDER },
@@ -425,23 +426,26 @@ test("a quote's totalDebit is its own row and creditLines are signed lines; neit
   ]);
 });
 
-test("the confirm label while pending is the provider's own copy, not Braid's", () => {
-  const BRAID = "BRAID_COPY";
-  const types = loadModule("hooks/swap/l1Types.ts", {
-    "@/lib/braid/constants": { BRAID_PENDING_COPY: BRAID },
-  }) as typeof import("@/hooks/swap/l1Types");
-  const KASSEAL_COPY = "A Kasseal swap for this pair is still settling.";
-  expect(types.l1PendingCopy({ pendingCopy: KASSEAL_COPY })).toBe(KASSEAL_COPY);
-  expect(types.l1PendingCopy({})).toBe(BRAID);
-  // The screen reads it for whichever provider is current, never Braid's constant.
+test("the confirm label while pending is the one settling sentence, named from the registry", () => {
+  const types = loadModule(
+    "hooks/swap/l1Types.ts",
+    {},
+  ) as typeof import("@/hooks/swap/l1Types");
+  expect(types.settlingLabel("Kasseal")).toBe(
+    "A Kasseal swap is settling now.",
+  );
+  expect(types.settlingLabel("Braid")).toBe("A Braid swap is settling now.");
+  // The screen names whichever provider is current through the registry,
+  // never a hook's own copy or Braid's constant.
   const screen = fs.readFileSync(
     path.join(__dirname, "..", "components/screens/Swap.tsx"),
     "utf8",
   );
   expect(screen).toMatch(
-    /label=\{l1\?\.pending \? l1PendingCopy\(l1\) : undefined\}/,
+    /label=\{l1\?\.pending \? l1SettlingLabel\(l1ProviderId\) : undefined\}/,
   );
   expect(screen).not.toContain("BRAID_PENDING_COPY");
+  expect(screen).not.toContain("pendingCopy");
 });
 
 test("flag on but Kasseal's listing unknown: its row is greyed Unsupported Pair, never the default", async () => {
