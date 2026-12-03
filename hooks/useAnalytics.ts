@@ -74,7 +74,8 @@ type FeeCompleted = FungibleSendCompleted & {
 
 export type SwapCompletedProperties = {
   status: "success" | "failed";
-  chainId: number;
+  // "l1" is Kaspa L1 (KRON), a number is an EVM chain id.
+  chainId: number | "l1";
   from: string | null;
   to: string | null;
   router: string | null;
@@ -86,6 +87,14 @@ export type BridgeCompletedProperties = {
   to: "l1" | number;
   status: "success" | "failed";
 } & FeeCompleted;
+
+export type KassealTradeCompletedProperties = {
+  status: "success" | "failed";
+  side: "buy" | "sell";
+  venue: "curve" | "pool";
+  covenantId: string;
+  sender?: string;
+};
 
 export default function useAnalytics() {
   const { postHog } = useContext(PostHogWrapperContext);
@@ -137,6 +146,11 @@ export default function useAnalytics() {
       captureWithSender("swap_completed", properties),
     emitBridgeCompleted: (properties: BridgeCompletedProperties) =>
       captureWithSender("bridge_completed", properties),
+    emitKassealTradeCompleted: (properties: KassealTradeCompletedProperties) =>
+      captureWithSender("kasseal_trade_completed", properties),
+    // Same event and property as mobile's trackKcc20MigrationOpened.
+    emitKcc20MigrationOpened: (source: "bridge") =>
+      capture("kcc20_migration_opened", { source }),
     emitKasSignTx: (properties: {
       origin: string;
       status: "success" | "failed";

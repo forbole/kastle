@@ -14,25 +14,25 @@ import useCurrencyValue from "@/hooks/useCurrencyValue.ts";
 import useEvmAddress from "@/hooks/evm/useEvmAddress";
 import useFeeEstimate from "@/hooks/evm/useFeeEstimate";
 import useAnalytics from "@/hooks/useAnalytics.ts";
-import { formatEther } from "viem";
+import { BaseError, formatEther } from "viem";
+import { buildDiagnosticReport, DiagnosticReport } from "@/lib/diagnostics";
 import {
   ALL_SUPPORTED_EVM_L2_CHAINS,
   getChainName,
   getChainTokenSymbol,
 } from "@/lib/layer2";
 import useKaspaPrice from "@/hooks/useKaspaPrice";
+import { createPublicClient, http, hexToNumber } from "viem";
 import {
-  createPublicClient,
-  http,
-  hexToNumber,
-  encodeFunctionData,
-  erc20Abi,
-  parseUnits,
-} from "viem";
+  ERC20_EXCEEDS_BALANCE,
+  erc20TransferData,
+  isErc20ExceedsBalanceRevert,
+} from "./transfer";
 import { Erc20Asset } from "@/contexts/EvmAssets";
 import { formatToken } from "@/lib/utils.ts";
 import { useErc20Price } from "@/hooks/evm/useZealousSwapMetadata";
 import { sendEvmTransaction } from "@/lib/ethereum/transaction";
+import useInsRecipientCheck from "@/hooks/ins/useInsRecipientCheck";
 
 export const ConfirmStep = ({
   asset,
@@ -45,7 +45,7 @@ export const ConfirmStep = ({
   asset: Erc20Asset;
   onNext: () => void;
   onBack: () => void;
-  onFail: () => void;
+  onFail: (reason?: string, report?: DiagnosticReport | null) => void;
   setOutTxs: (value: string[] | undefined) => void;
   walletSigner?: IWalletWithGetAddress;
 }) => {
@@ -57,22 +57,25 @@ export const ConfirmStep = ({
 
   const { wallet } = useWalletManager();
   const { watch } = useFormContext<Erc20SendForm>();
-  const { address: toAddress, amount } = watch();
+  const form = watch();
+  const { address: toAddress, amount, domain } = form;
+  const { check: insCheck, verify: verifyRecipient } = useInsRecipientCheck(
+    asset.chainId,
+    form,
+  );
 
-  const payload =
+  const transferData =
     evmAddress && toAddress && amount
-      ? {
-          account: evmAddress,
-          to: asset.address,
-          data: encodeFunctionData({
-            abi: erc20Abi,
-            functionName: "transfer",
-            args: [
-              toAddress as `0x${string}`,
-              parseUnits(amount, asset.decimals),
-            ],
-          }),
-        }
+      ? erc20TransferData(
+          toAddress as `0x${string}`,
+          amount,
+          asset.decimals,
+          undefined,
+        )
+      : undefined;
+  const payload =
+    evmAddress && transferData
+      ? { account: evmAddress, to: asset.address, data: transferData }
       : undefined;
 
   const { data: estimatedFee } = useFeeEstimate(asset.chainId, payload);
@@ -110,6 +113,9 @@ export const ConfirmStep = ({
     try {
       setIsSigning(true);
 
+      // The name may have been re-pointed since the Details step resolved it.
+      if (!(await verifyRecipient())) return;
+
       const fromAddress = await signer.getAddress();
       const gas = await ethClient.estimateGas({
         account: fromAddress,
@@ -137,9 +143,29 @@ export const ConfirmStep = ({
 
       onNext();
     } catch (e) {
-      captureException(e);
       console.error(e);
-      onFail();
+      const report = buildDiagnosticReport("erc20-send", e, () => ({
+        // the node's JSON-RPC code, wherever viem wrapped it
+        code:
+          e instanceof BaseError
+            ? (
+                e.walk(
+                  (c) => typeof (c as { code?: unknown }).code === "number",
+                ) as { code?: number } | null
+              )?.code
+            : undefined,
+        extensionVersion: browser.runtime.getManifest().version,
+        chainId: asset.chainId,
+        token: asset.symbol,
+        walletType: wallet?.type,
+      }));
+      // The user asked for more than they hold: show it, don't report it.
+      if (isErc20ExceedsBalanceRevert(e)) {
+        onFail(ERC20_EXCEEDS_BALANCE, report);
+        return;
+      }
+      captureException(e);
+      onFail(undefined, report);
     } finally {
       setIsSigning(false);
     }
@@ -187,8 +213,19 @@ export const ConfirmStep = ({
             </span>
           </div>
           <span className="break-all text-xs text-daintree-400">
-            {toAddress}
+            {domain ? `${domain} → ${toAddress}` : toAddress}
           </span>
+          {insCheck && (
+            <span
+              className={twMerge(
+                "text-xs text-daintree-400",
+                insCheck.status === "verified" && "text-teal-500",
+                insCheck.status === "blocked" && "text-red-500",
+              )}
+            >
+              {insCheck.message}
+            </span>
+          )}
         </div>
 
         <ul className="flex flex-col rounded-lg bg-daintree-800">

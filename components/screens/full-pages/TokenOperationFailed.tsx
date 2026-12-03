@@ -8,12 +8,30 @@ import { applyDecimal } from "@/lib/krc20.ts";
 import { setPopupPath } from "@/lib/utils.ts";
 import useExtensionUtils from "@/hooks/useExtensionUtils.ts";
 import { describeTokenOperationError } from "@/lib/token-operation-error";
+import { describeRound } from "@/lib/consolidate";
+import ClipboardCopy from "@/components/dashboard/ClipboardCopy";
+import { fallbackLogs } from "@/lib/optimize-logs";
 
 export const TokenOperationFailed = () => {
   const { reopenPopup } = useExtensionUtils();
   const navigate = useNavigate();
   const {
-    state: { error, op, ticker, timesMinted, mintTimes },
+    state: {
+      error,
+      op,
+      ticker,
+      timesMinted,
+      mintTimes,
+      // op "optimize"
+      submitted,
+      rejected,
+      total,
+      feePaid,
+      spentOutpoints,
+      lastError,
+      // the exact text the Optimize screen built for "Copy logs"
+      logs,
+    },
   } = useLocation();
   const { data: tokenInfoResponse } = useTokenInfo(ticker);
   const tokenInfo = tokenInfoResponse?.result?.[0];
@@ -59,6 +77,8 @@ export const TokenOperationFailed = () => {
         return navigate("/mint-token");
       case "deploy":
         return navigate("/deploy-token");
+      case "optimize":
+        return navigate("/optimize-funds", { state: { spentOutpoints } });
       default:
         window.close();
         break;
@@ -109,6 +129,45 @@ export const TokenOperationFailed = () => {
                     <i className="hn hn-angle-right text-icy-blue-400"></i>
                   </button>
                 </div>
+              </div>
+            ) : op === "optimize" ? (
+              <div className="flex flex-col gap-2 text-center">
+                <span className="text-xl font-semibold text-red-500">
+                  Optimization Incomplete
+                </span>
+                <span className="px-2 text-sm text-gray-500">
+                  {describeRound({ submitted, rejected, total, feePaid })}
+                </span>
+                {lastError && (
+                  <span className="px-2 text-sm text-gray-500">
+                    {lastError}
+                  </span>
+                )}
+                {error !== undefined && (
+                  <span className="px-2 text-sm text-gray-500">
+                    {failure.message}
+                  </span>
+                )}
+                {/* the screen's text, never rebuilt here; the fallback is
+                    for a navigation that carried none */}
+                <ClipboardCopy
+                  textToCopy={
+                    typeof logs === "string" && logs
+                      ? logs
+                      : fallbackLogs("sweep", error, {
+                          submitted,
+                          rejected,
+                          total,
+                          feePaid,
+                          lastError,
+                        })
+                  }
+                  className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 self-center"
+                >
+                  <span className="text-sm font-semibold text-icy-blue-400">
+                    Copy logs
+                  </span>
+                </ClipboardCopy>
               </div>
             ) : (
               <div className="flex flex-col gap-2 text-center">

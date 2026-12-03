@@ -1,3 +1,6 @@
+import Kcc20Send from "@/components/send/kcc20-send/Kcc20Send";
+import Kcc20Asset, { Kcc20AssetPending } from "@/components/screens/Kcc20Asset";
+import type { ReactNode } from "react";
 import {
   createHashRouter,
   LoaderFunctionArgs,
@@ -43,9 +46,12 @@ import Krc20Transfer from "@/components/send/krc20-send/Krc20Transfer";
 import MintToken from "@/components/screens/full-pages/MintToken.tsx";
 import TokenAsset from "@/components/screens/KRC20Asset";
 import KasAsset from "@/components/screens/KasAsset.tsx";
+import AssetSearch from "@/components/screens/AssetSearch";
+import ManageAssets from "@/components/screens/ManageAssets";
 import SignTxConfirm from "@/components/screens/browser-api/kaspa/SignTxConfirm";
 import ConfirmMint from "@/components/screens/full-pages/ConfirmMint.tsx";
 import MintingToken from "@/components/screens/full-pages/MintingToken.tsx";
+import OptimizeFunds from "@/components/screens/full-pages/OptimizeFunds.tsx";
 import { TokenOperationFailed } from "@/components/screens/full-pages/TokenOperationFailed.tsx";
 import { TokenOperationSuccess } from "@/components/screens/full-pages/TokenOperationSuccess.tsx";
 import ConfirmDeploy from "@/components/screens/full-pages/ConfirmDeploy.tsx";
@@ -85,6 +91,7 @@ import EvmReceiveAddress from "@/components/screens/receive-addresses/EvmReceive
 import AssetSelect from "@/components/screens/asset-selector/AssetSelect";
 import Swap from "@/components/screens/Swap";
 import Bridge from "@/components/screens/Bridge";
+import MigrationGuide from "@/components/screens/MigrationGuide";
 import Activity from "@/components/screens/Activity";
 import { useFeatureFlags } from "@/hooks/useFeatureFlags";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
@@ -282,12 +289,13 @@ const SwapRoute = () => {
   );
 };
 
-const BridgeRoute = () => {
+// Also gates the migration guide, which is only reachable from Bridge.
+const BridgeRoute = ({ children = <Bridge /> }: { children?: ReactNode }) => {
   const { isBridgeEnabled } = useFeatureFlags();
   const { wallet, isWalletSettingsLoading } = useWalletManager();
   if (isWalletSettingsLoading) return null;
   return isBridgeEnabled && wallet?.type !== "ledger" ? (
-    <Bridge />
+    children
   ) : (
     <Navigate to="/dashboard" replace />
   );
@@ -296,6 +304,25 @@ const BridgeRoute = () => {
 const DotkRoute = () => {
   const { isDotkEnabled } = useFeatureFlags();
   return isDotkEnabled ? <DotkAsset /> : <Navigate to="/dashboard" replace />;
+};
+
+const Kcc20Route = ({
+  children,
+  pending = null,
+}: {
+  children: ReactNode;
+  // Shown while the guard waits.
+  pending?: ReactNode;
+}) => {
+  const { isKcc20Enabled, isKcc20Loading } = useFeatureFlags();
+  const { wallet, isWalletSettingsLoading } = useWalletManager();
+  if (isWalletSettingsLoading || isKcc20Loading) return <>{pending}</>;
+  // Ledger cannot sign v1 covenant transactions.
+  return isKcc20Enabled && wallet?.type !== "ledger" ? (
+    <>{children}</>
+  ) : (
+    <Navigate to="/dashboard" replace />
+  );
 };
 
 const ActivityRoute = () => {
@@ -363,6 +390,14 @@ export const router = createHashRouter([
                   { path: "asset-select", element: <AssetSelect /> },
                   { path: "swap", element: <SwapRoute /> },
                   { path: "bridge", element: <BridgeRoute /> },
+                  {
+                    path: "migration-guide",
+                    element: (
+                      <BridgeRoute>
+                        <MigrationGuide />
+                      </BridgeRoute>
+                    ),
+                  },
                   { path: "activity", element: <ActivityRoute /> },
                   { path: "token-transfer", element: <Krc20Transfer /> },
                   { path: "kas/send", element: <KasSend /> },
@@ -375,6 +410,22 @@ export const router = createHashRouter([
                     ),
                   },
                   { path: "krc20/send/:tick", element: <Krc20Send /> },
+                  {
+                    path: "kcc20/:covenantId",
+                    element: (
+                      <Kcc20Route pending={<Kcc20AssetPending />}>
+                        <Kcc20Asset />
+                      </Kcc20Route>
+                    ),
+                  },
+                  {
+                    path: "kcc20/send/:covenantId",
+                    element: (
+                      <Kcc20Route>
+                        <Kcc20Send />
+                      </Kcc20Route>
+                    ),
+                  },
                   { path: "evm-kas/send/:chainId", element: <EvmKasSend /> },
                   {
                     path: "erc20/send/:chainId/:tokenId",
@@ -436,6 +487,8 @@ export const router = createHashRouter([
                     element: <DevMode />,
                   },
                   { path: "dashboard", element: <WalletDashboard /> },
+                  { path: "asset-search", element: <AssetSearch /> },
+                  { path: "manage-assets", element: <ManageAssets /> },
                   { path: "add-wallet", element: <AddWallet /> },
                   {
                     path: "rename-account/:walletId/:accountIndex",
@@ -691,6 +744,10 @@ export const router = createHashRouter([
               {
                 path: "minting-token",
                 element: <MintingToken />,
+              },
+              {
+                path: "optimize-funds",
+                element: <OptimizeFunds />,
               },
               {
                 path: "token-operation-failed",

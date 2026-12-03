@@ -1,31 +1,164 @@
 # Changelog
 
-## Unreleased
+## [2.64.0](https://github.com/forbole/kastle/compare/v2.63.2...v2.64.0) (2026-12-02)
 
-ZKas support is experimental and available on ZKas Mainnet only when Experimental features is enabled. See the [setup, wallet backup, privacy, and testing guide](docs/zkas.md). A funded mainnet payment and independent upstream signer audit remain release checks.
 
 ### Features
 
-* **zkas:** require daemon setup before ZKas wallet creation or import, disclose FVK visibility, register newly created wallets once from the daemon's current birthday, and scan restored wallets from genesis
-* **zkas:** add optional memos to shielded sends with local encrypted memo verification, plus expandable daemon-provided transaction details
-* **zkas:** add optional memos to the local website test page and website payment approvals
-* **zkas:** add a pinned shielded signer and user-selected wallet daemon client for watch-only proof preparation and local signing ([b0fb5e0](https://github.com/forbole/kastle/commit/b0fb5e02dac92c1240a5463bef41be1c164d8c48))
-* **zkas:** validate prepared payments and retain recovery state when submission may have succeeded ([463b579](https://github.com/forbole/kastle/commit/463b5793cae6498597c489926b0ffff5c5e2c69b))
-* **zkas:** add ZKAS dashboard, receive, send, and recent activity screens ([1058a02](https://github.com/forbole/kastle/commit/1058a0290b6738b31122414b58b7364bc71b34f2))
-* **zkas:** add origin-scoped website connections and a local extension test page ([38278d1](https://github.com/forbole/kastle/commit/38278d157a8c6129e8466419cb73067c7373ad00))
-* **zkas:** require a separate visible approval for website payment requests ([7078337](https://github.com/forbole/kastle/commit/7078337168473c6f57360a90e218d1865d61cc54))
-* **zkas:** expose ZKas Mainnet in the network picker only when Experimental features is enabled ([7456a64](https://github.com/forbole/kastle/commit/7456a641cc9c2196e51a4b85a6748f8f71e3c852))
-* **zkas:** add spending-seed import with address preview and a separate backup reminder ([fbbea10](https://github.com/forbole/kastle/commit/fbbea10482e57f8f3019c484a53027b97542efe4))
-* **zkas:** show shielded accounts in the wallet switcher ([21eb27d](https://github.com/forbole/kastle/commit/21eb27dd49b5dac3cf418df9cd7aac3269a9d1ba))
-* **zkas:** create standalone spending-seed wallets and filter the switcher by the selected network while keeping recovery-phrase accounts in both eligible views ([582e2c5](https://github.com/forbole/kastle/commit/582e2c52a05ead69092646e528b0cc63073b614f))
+* **api:** Kasware-compatible signPskt for covenant spends ([#353](https://github.com/forbole/kastle/issues/353)) ([#491](https://github.com/forbole/kastle/issues/491)) ([881b95c](https://github.com/forbole/kastle/commit/881b95c4f4645197f0bf0758f6e0ef6447fd0077))
+* **diagnostics:** Copy logs on every surface where signing can fail ([#478](https://github.com/forbole/kastle/issues/478)) ([ba8a693](https://github.com/forbole/kastle/commit/ba8a6930d170f9144d09ae9455d21a36ef3fb593))
+* **kcc20:** guard covenant signing, and show what the window moves ([#475](https://github.com/forbole/kastle/issues/475)) ([afe6938](https://github.com/forbole/kastle/commit/afe6938b94f268982c9a3bb7e336c4d67277ab15))
+* **optimize:** Copy logs on every failure surface, built from what the run saw ([#515](https://github.com/forbole/kastle/issues/515)) ([6939862](https://github.com/forbole/kastle/commit/69398621a1a534ba09e46576eb5fc76330ed640f))
+* **swap:** every L1 provider carries its mark; the Braid tab says Braid ([#501](https://github.com/forbole/kastle/issues/501)) ([e0ddd0d](https://github.com/forbole/kastle/commit/e0ddd0dc99dbf4d2bf9bf3d18a80a3b54fe0ff43))
+* **swap:** Kasseal and KaspaRocket as providers in the extension Swap UI ([#479](https://github.com/forbole/kastle/issues/479)) ([6ead844](https://github.com/forbole/kastle/commit/6ead84499aa1066bcac40ca262fa31b113d8dc3a))
+* **swap:** Kasseal and KaspaRocket tabs filter the token picker by provider coverage ([#502](https://github.com/forbole/kastle/issues/502)) ([9686e85](https://github.com/forbole/kastle/commit/9686e85d919650de64930323e14519e10717d465))
+
 
 ### Bug Fixes
 
-* **zkas:** bind viewing-key registration to the daemon the user approved, serialize settings changes across extension windows, and start every retry or daemon change from genesis
-* **zkas:** distinguish an inactive Experimental features toggle from a Kaspa network selection in website connection errors
-* **keyring:** serialize wallet secret changes so concurrent imports or removals cannot overwrite each other ([88fd269](https://github.com/forbole/kastle/commit/88fd2697abbc1f2876bf9dc7eaec469500b7896a))
-* **zkas:** show the selected wallet's shielded address in the account menu ([27eff07](https://github.com/forbole/kastle/commit/27eff07990be968a896bc296686bd61aa53d290f))
-* **zkas:** restore the full-page import completion layout and keep the closed switcher off the dashboard ([249ca03](https://github.com/forbole/kastle/commit/249ca032b14434b701eb11b2fb853a1c8e60d26b))
+* **activity,swap:** fiat and fee figures match what the wallet actually did ([#500](https://github.com/forbole/kastle/issues/500)) ([580d6cb](https://github.com/forbole/kastle/commit/580d6cbeeabe191934b6a5e6c9250a63d2b118ea))
+* **activity:** a Braid swap fills every field the sheet offers, and the list stops lying ([#507](https://github.com/forbole/kastle/issues/507)) ([2629195](https://github.com/forbole/kastle/commit/26291955a528d09ecaa83f649918df1caa3c8e0d))
+* **activity:** header refresh uses the lucide icon, not the hn-refresh glyph ([#514](https://github.com/forbole/kastle/issues/514)) ([e303dd4](https://github.com/forbole/kastle/commit/e303dd4aec67cc5d4edde23d5777990b3e933ddc))
+* **activity:** PR [#505](https://github.com/forbole/kastle/issues/505) review — token names, unread Braid checks, router-coin proof, pending sells ([#506](https://github.com/forbole/kastle/issues/506)) ([d9717d9](https://github.com/forbole/kastle/commit/d9717d92fa6c9f47bcfc2b13b9223d2a6b620461))
+* **activity:** show Braid and KaspaRocket swaps instead of dropping them ([#505](https://github.com/forbole/kastle/issues/505)) ([806ee40](https://github.com/forbole/kastle/commit/806ee400e3ec589ebb9893cf5258819ed7de6e38))
+* **evm:** say what the wallet is short of, instead of "Internal error" ([#474](https://github.com/forbole/kastle/issues/474)) ([a98ad56](https://github.com/forbole/kastle/commit/a98ad56c568fd02133211787be65bfb5c7c252df))
+* **kasparocket:** a real buy plan now passes every pre-sign check ([#496](https://github.com/forbole/kastle/issues/496)) ([d68d429](https://github.com/forbole/kastle/commit/d68d42904df1617cbba7602be754621a21aac8b8))
+* **kasparocket:** cap covenant inputs only; a buy may spend any number of KAS coins ([#503](https://github.com/forbole/kastle/issues/503)) ([711aaa9](https://github.com/forbole/kastle/commit/711aaa94915d75522166bfc5f28262e5e9f8d4ff))
+* **kasparocket:** stop taking the server's word on fees, debit and the bought cell ([#497](https://github.com/forbole/kastle/issues/497)) ([e91afcb](https://github.com/forbole/kastle/commit/e91afcbe40f82902a9430060a148b322ae43f66a))
+* **kasseal:** a curve buy may spend the curve's own supply cell ([#499](https://github.com/forbole/kastle/issues/499)) ([92623a5](https://github.com/forbole/kastle/commit/92623a55e682108e7680af094f9c6dd964c2f95f))
+* **kasseal:** free the pair on every swap outcome and show Kasseal trades in Activity ([#510](https://github.com/forbole/kastle/issues/510)) ([316e01c](https://github.com/forbole/kastle/commit/316e01c93d20b1bcf23d773f9f18e02e9b130fce))
+* **kasseal:** lift the P2PK mass placeholder before the wallet signs a buy ([#511](https://github.com/forbole/kastle/issues/511)) ([4683592](https://github.com/forbole/kastle/commit/4683592b76dbef876d657a1487c4a1f09940f602))
+* **kasseal:** resolve a busy trade to a definite end, and one settling label for every provider ([#513](https://github.com/forbole/kastle/issues/513)) ([15ad7bd](https://github.com/forbole/kastle/commit/15ad7bdbd167dd1a73fa7be19915728b502e8d2c))
+* **kcc20:** read kascov's display_decimals when no decimals are declared ([#504](https://github.com/forbole/kastle/issues/504)) ([7c09a8c](https://github.com/forbole/kastle/commit/7c09a8c7248447fa5cede4595c7135595ebe1f9c))
+* **sentry:** do not initialise Sentry in an automated browser (KASTLE-4X, KASTLE-4W) ([#477](https://github.com/forbole/kastle/issues/477)) ([783eabb](https://github.com/forbole/kastle/commit/783eabb9775cf6b470cc4add4cb1b9cada31b06f))
+* **swap:** list KaspaRocket's catalogue in the extension picker ([#509](https://github.com/forbole/kastle/issues/509)) ([3e64603](https://github.com/forbole/kastle/commit/3e6460396b423477bb3329fe2f397a5c2a29c24f))
+
+
+### Performance Improvements
+
+* **activity:** first row in 35 ms from storage, 26 requests cold, 8 per poll on Bridge ([#508](https://github.com/forbole/kastle/issues/508)) ([556f094](https://github.com/forbole/kastle/commit/556f0948501328ab9823327120e3bb0089ac3d82))
+
+## [2.63.2](https://github.com/forbole/kastle/compare/v2.63.1...v2.63.2) (2026-11-19)
+
+
+### Bug Fixes
+
+* **signer:** sign with the derivation that owns the account address ([#472](https://github.com/forbole/kastle/issues/472)) ([7836cc0](https://github.com/forbole/kastle/commit/7836cc074754ae99cee89e64c6ff52b59bfc8f07))
+
+## [2.63.1](https://github.com/forbole/kastle/compare/v2.63.0...v2.63.1) (2026-11-17)
+
+
+### Bug Fixes
+
+* **erc20-send:** exact balance check, stop reporting the exceeds-balance revert (KASTLE-4J) ([#467](https://github.com/forbole/kastle/issues/467)) ([94eca74](https://github.com/forbole/kastle/commit/94eca744aeaaffc63d9ccb05d079b6853134270a))
+* **optimize:** prove the signer owns the planned address before a sweep ([#471](https://github.com/forbole/kastle/issues/471)) ([ef6f260](https://github.com/forbole/kastle/commit/ef6f2608f56461a72a91109eac5ba30e43f54710))
+* **send:** refuse a recipient address from the wrong network (KASTLE-T) ([#465](https://github.com/forbole/kastle/issues/465)) ([2bf65bc](https://github.com/forbole/kastle/commit/2bf65bce0127d61a168f243cdfe79c88b4f8fbbf))
+* **send:** stop reporting build-phase fragmentation and shortfall to Sentry (KASTLE-13, KASTLE-E) ([#466](https://github.com/forbole/kastle/issues/466)) ([4bfd1fa](https://github.com/forbole/kastle/commit/4bfd1fae9e118c9288c9fb6d7df416dc444eb225))
+* **ui:** handle the openPopup rejection on the wallet-locked page (KASTLE-4T) ([#468](https://github.com/forbole/kastle/issues/468)) ([67dbac6](https://github.com/forbole/kastle/commit/67dbac648de58770579f368917d06f05a9361dca))
+
+## [2.63.0](https://github.com/forbole/kastle/compare/v2.62.2...v2.63.0) (2026-11-16)
+
+
+### Features
+
+* KRC-20 to KCC-20 migration guide before KAT Bridge ([#459](https://github.com/forbole/kastle/issues/459)) ([2755e09](https://github.com/forbole/kastle/commit/2755e096cfe00ef234b6650d19c907bc02e04f69))
+
+
+### Bug Fixes
+
+* asset search screen per design ([#450](https://github.com/forbole/kastle/issues/450)) ([b644ada](https://github.com/forbole/kastle/commit/b644ada6f6d4f208319f1ae60a71de946faae0a5))
+* **extension:** UAT v2 board items 4, 4b, 5, 12, 14, 16 (item 9 excluded) ([#457](https://github.com/forbole/kastle/issues/457)) ([2996577](https://github.com/forbole/kastle/commit/2996577d5ed875fb63ad74eae18e55da40528860))
+* history detail sheet per mobile design ([#456](https://github.com/forbole/kastle/issues/456)) ([1aca1b2](https://github.com/forbole/kastle/commit/1aca1b23fe72a8970642cf2fa6ff94b491d4a8ce))
+* **history:** USD value on every KCC-20, EVM KAS and ERC-20 row ([#463](https://github.com/forbole/kastle/issues/463)) ([09adbc9](https://github.com/forbole/kastle/commit/09adbc9890e92d9ce472ecc24367e3b2fd077462))
+* **ins:** re-verify a resolved name before an EVM send signs ([#443](https://github.com/forbole/kastle/issues/443)) ([012e911](https://github.com/forbole/kastle/commit/012e9110f57fc17816daee1473343e9bb0e897ba))
+* KCC-20 badge next to token name, verified tick in Security row only ([#455](https://github.com/forbole/kastle/issues/455)) ([a82b506](https://github.com/forbole/kastle/commit/a82b506988c4d83384a1d674c2eec3bf2c90d13f))
+* KRC-20 badge, Migrate to KCC-20 button, KCC-20 Price and Value rows ([#460](https://github.com/forbole/kastle/issues/460)) ([e291ee7](https://github.com/forbole/kastle/commit/e291ee7915056552329623a2d4fbf22964581233))
+* manage assets menu and page per design ([#451](https://github.com/forbole/kastle/issues/451)) ([c6d5afa](https://github.com/forbole/kastle/commit/c6d5afa7582dca81162dc3f7ff26a719c6fa75b7))
+* migration guide copy covers ERC-20 ([#462](https://github.com/forbole/kastle/issues/462)) ([fe813ad](https://github.com/forbole/kastle/commit/fe813ad2d323d018ffdfe0cfaf4600eaec74a4a6))
+* **optimize:** only sweep UTXOs the wallet can sign, and never submit an unsigned batch ([#453](https://github.com/forbole/kastle/issues/453)) ([ce9ce15](https://github.com/forbole/kastle/commit/ce9ce1581e5f5a67cf3e86eaf7836d292e7eed6f))
+* show counterparty, date and unit on the token history row ([#458](https://github.com/forbole/kastle/issues/458)) ([1cac291](https://github.com/forbole/kastle/commit/1cac2912b0f6aac7bd7e21a446c3e5fe6d11e7e2))
+* token history row per design ([#452](https://github.com/forbole/kastle/issues/452)) ([3df6c52](https://github.com/forbole/kastle/commit/3df6c5260802099ff0784f9c455515bbf21105d1))
+* **ui:** holding values keep 8 decimals instead of reading $0.00 ([#464](https://github.com/forbole/kastle/issues/464)) ([643e3c7](https://github.com/forbole/kastle/commit/643e3c771298007d3e8c51898916eb05d8ffe453))
+
+## [2.62.2](https://github.com/forbole/kastle/compare/v2.62.1...v2.62.2) (2026-11-11)
+
+
+### Bug Fixes
+
+* **kaspa:** decode covenant dApp requests instead of refusing them ([#447](https://github.com/forbole/kastle/issues/447)) ([16f7cf1](https://github.com/forbole/kastle/commit/16f7cf1370ffcccff21772c361cda8432f5e7f61))
+* **optimize:** keep the node's reason, stop a dead round, and let the user copy a report ([#449](https://github.com/forbole/kastle/issues/449)) ([ca4795f](https://github.com/forbole/kastle/commit/ca4795fbaca08f69f93f2edffa99d0377475b9b1))
+
+## [2.62.1](https://github.com/forbole/kastle/compare/v2.62.0...v2.62.1) (2026-11-10)
+
+
+### Bug Fixes
+
+* **asset-detail:** start the ERC-20 and EVM-KAS history lists below the tabs ([#444](https://github.com/forbole/kastle/issues/444)) ([5311892](https://github.com/forbole/kastle/commit/53118929b80a227c8077099d80ab6884867294df))
+
+## [2.62.0](https://github.com/forbole/kastle/compare/v2.61.4...v2.62.0) (2026-11-10)
+
+
+### Features
+
+* allow KCC-20 tokens on testnet-10 (extension) ([#413](https://github.com/forbole/kastle/issues/413)) ([894aae2](https://github.com/forbole/kastle/commit/894aae2878c8b1b0f41f3fae154bc7acb66aac4d))
+* **evm-history:** in-app EVM and ERC-20 token history ([#440](https://github.com/forbole/kastle/issues/440)) ([b152757](https://github.com/forbole/kastle/commit/b15275750c50bfd387b28bee341c36a91923db13))
+* integrate the Kasseal launchpad ([#411](https://github.com/forbole/kastle/issues/411)) ([30c1add](https://github.com/forbole/kastle/commit/30c1addcb26dcb46b336566f3325ae2ec58a008f))
+* **kcc20:** full KCC-20 parity with mobile in one branch ([#420](https://github.com/forbole/kastle/issues/420)) ([3105c5b](https://github.com/forbole/kastle/commit/3105c5b5f6bd318574b83f3ba54ec18f215e4f5d))
+* **kcc20:** KCC-20 standard read path and transfer builder ([#406](https://github.com/forbole/kastle/issues/406)) ([2e554b1](https://github.com/forbole/kastle/commit/2e554b1587183caf26b7f3d3eefa65a6426564d4))
+* **optimize:** consolidate small UTXOs so sends are cheap and Ledger works ([#424](https://github.com/forbole/kastle/issues/424)) ([259c0c5](https://github.com/forbole/kastle/commit/259c0c55fb2560982a0f863c8605b79a13464152))
+
+
+### Bug Fixes
+
+* **activity:** dismissible warning panel, and KCC-20 links to kascov ([#439](https://github.com/forbole/kastle/issues/439)) ([1a318b8](https://github.com/forbole/kastle/commit/1a318b85013a8c00952c7c5d73bef94aa3de22d0))
+* **activity:** keep the warning panel's dismiss button inside its box ([#441](https://github.com/forbole/kastle/issues/441)) ([5042dbc](https://github.com/forbole/kastle/commit/5042dbc96f054deff7884a2f9e10ab6442f74084))
+* **activity:** show the L1 Kaspa mark on the KAS leg of a KCC-20 swap ([#433](https://github.com/forbole/kastle/issues/433)) ([195572f](https://github.com/forbole/kastle/commit/195572fe209f7092dfd4803092075b019de3c07c))
+* **activity:** show the Received leg's USD in the swap detail sheet ([#431](https://github.com/forbole/kastle/issues/431)) ([0e2db97](https://github.com/forbole/kastle/commit/0e2db9778ed8d56da299ae59b18ad44e69389896))
+* **currency:** replace the dead exchange rates domain and cache rates for 10 min ([#429](https://github.com/forbole/kastle/issues/429)) ([40a558b](https://github.com/forbole/kastle/commit/40a558b3e7715d704ac566857c2ec45d32f4d3bd))
+* **dashboard:** give every asset row the hide/show switch ([#432](https://github.com/forbole/kastle/issues/432)) ([9c32110](https://github.com/forbole/kastle/commit/9c32110bc4f3347122b35fedf254b5e00a0c95d0))
+* **hidden-tokens:** land the hidden filter on main ([#436](https://github.com/forbole/kastle/issues/436) merged into a dead base) ([#438](https://github.com/forbole/kastle/issues/438)) ([9b2dbf7](https://github.com/forbole/kastle/commit/9b2dbf781ed96eafd8584539df121c08c8135dfc))
+* **history:** one shared history shell for every token family ([#442](https://github.com/forbole/kastle/issues/442)) ([0aa680e](https://github.com/forbole/kastle/commit/0aa680e22a0050d5ba34e5aaa87ba3d11a914236))
+* KCC-20 send reuses the shared send screen ([#414](https://github.com/forbole/kastle/issues/414)) ([1658137](https://github.com/forbole/kastle/commit/1658137df5ba0053c74ecb5d5d1f0755f6c000c7))
+* **kcc20-send:** give the picker row the NACHO logo and drop the false Unverified chip ([#435](https://github.com/forbole/kastle/issues/435)) ([04dbb0b](https://github.com/forbole/kastle/commit/04dbb0b9978a463b7aaecbe41179ccb97fb4ebf1))
+* **kcc20:** resume stored Braid deposits without waiting for a Braid pair ([#426](https://github.com/forbole/kastle/issues/426)) ([95cd39f](https://github.com/forbole/kastle/commit/95cd39f4083ea8abf9999dc7e553ebc8abfc1062))
+* **qa:** 2.61.5 — six QA defects on the KCC-20 parity line ([#427](https://github.com/forbole/kastle/issues/427)) ([c2d115f](https://github.com/forbole/kastle/commit/c2d115fecb5e010f0b8911f01dfd53522a3002c6))
+* **qa7:** received-leg USD, NACHO attribution, asset header with search ([#430](https://github.com/forbole/kastle/issues/430)) ([8c49bae](https://github.com/forbole/kastle/commit/8c49baed1e6a8c9d89cee3e03968de1fd12c9571))
+* **send:** select UTXOs in the app and price Max against the real batch fee ([#422](https://github.com/forbole/kastle/issues/422)) ([08e1633](https://github.com/forbole/kastle/commit/08e163328ff6295107b32bdcf7136050dc5e9caf))
+* **send:** stop the false 'cannot be sent' flash and the Max-amount crash ([#437](https://github.com/forbole/kastle/issues/437)) ([3366683](https://github.com/forbole/kastle/commit/3366683afce119cf1e93015554826fa0143d551d))
+* **sign-broadcast:** keep covenant binding on rebuilt change output ([#434](https://github.com/forbole/kastle/issues/434)) ([87ae4bc](https://github.com/forbole/kastle/commit/87ae4bcd68dba0dc772caccdcab18af77f681fe6))
+
+## [2.61.4](https://github.com/forbole/kastle/compare/v2.61.3...v2.61.4) (2026-10-22)
+
+
+### Bug Fixes
+
+* **analytics:** rotate the PostHog project key ([#403](https://github.com/forbole/kastle/issues/403)) ([fbeb652](https://github.com/forbole/kastle/commit/fbeb652e1af69402fbeb809b46485680a326ccd1))
+
+## [2.61.3](https://github.com/forbole/kastle/compare/v2.61.2...v2.61.3) (2026-10-21)
+
+
+### Bug Fixes
+
+* **ci:** read CWS upload result — upgrade submit to v2 API ([#401](https://github.com/forbole/kastle/issues/401)) ([8ff052a](https://github.com/forbole/kastle/commit/8ff052a4a3c320ae0798813e3eda96aafddb5c7b))
+
+## [2.61.2](https://github.com/forbole/kastle/compare/v2.61.1...v2.61.2) (2026-10-21)
+
+
+### Bug Fixes
+
+* validate watched addresses, harden typed-data JSON parsing ([#397](https://github.com/forbole/kastle/issues/397)) ([ba69b27](https://github.com/forbole/kastle/commit/ba69b272625bcb28e4e8c459167c81e848221a8a))
+
+## [2.61.1](https://github.com/forbole/kastle/compare/v2.61.0...v2.61.1) (2026-10-14)
+
+
+### Features
+
+* dotK integration (read-only + transfer) ([#381](https://github.com/forbole/kastle/issues/381)) ([28abb23](https://github.com/forbole/kastle/commit/28abb2395ab13fe122882451b791c7e0636e5223))
+
+### Bug Fixes
+
+* bridge + swap activity feed ([#394](https://github.com/forbole/kastle/issues/394)) ([8b1d070](https://github.com/forbole/kastle/commit/8b1d070a77e8fcf22f674fc907e69e4462f750ff))
+* **send:** mention dotK and KNS in the send-address caption ([#395](https://github.com/forbole/kastle/issues/395)) ([1e0816e](https://github.com/forbole/kastle/commit/1e0816e029a7e68fad5dda4fb1645c247709a8c2))
 
 ## [2.61.0](https://github.com/forbole/kastle/compare/v2.60.1...v2.61.0) (2026-10-05)
 
@@ -64,7 +197,6 @@ ZKas support is experimental and available on ZKas Mainnet only when Experimenta
 * **commit-reveal:** broadcast the whole reveal batch and pre-flight it before the commit ([#340](https://github.com/forbole/kastle/issues/340)) ([eb254ad](https://github.com/forbole/kastle/commit/eb254ad774b1b5fa28c0d58a3a9d010c3cc6ff8b))
 * **commit-reveal:** forget spends the mempool dropped, refcount shared subscriptions, cleanup pass ([#342](https://github.com/forbole/kastle/issues/342)) ([5458724](https://github.com/forbole/kastle/commit/54587246516176a859e0cb0fdea822fe19f6e4ff))
 * **send:** pass the priority fee, fail closed on dApp batches, surface fragmentation ([#339](https://github.com/forbole/kastle/issues/339)) ([4a47878](https://github.com/forbole/kastle/commit/4a47878f165c9ca1ce2219009ca892c3c5b5b87b))
-
 
 ## [2.60.0](https://github.com/forbole/kastle/compare/v2.59.8...v2.60.0) (2026-09-03)
 

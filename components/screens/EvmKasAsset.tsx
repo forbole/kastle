@@ -1,50 +1,92 @@
 import Header from "@/components/GeneralHeader.tsx";
 import { useNavigate } from "react-router-dom";
-import { twMerge } from "tailwind-merge";
 import React, { useState } from "react";
+import AssetTabs, { AssetTab } from "@/components/AssetTabs";
 import EvmKasInfo from "@/components//evm-kas-asset/EvmKasInfo";
 import { useParams } from "react-router-dom";
-import EvmKasHistory from "../evm-kas-asset/EvmKasHistory";
-import { getChainTokenSymbol } from "@/lib/layer2";
+import { getChainImage, getChainTokenSymbol } from "@/lib/layer2";
+import kasIcon from "@/assets/images/network-logos/kaspa.svg";
+import useEvmAddress from "@/hooks/evm/useEvmAddress";
+import { useEvmHistory } from "@/hooks/evm/useEvmHistory";
+import useKaspaPrice from "@/hooks/useKaspaPrice";
+import { HistoryList } from "@/ui/popup/history/HistoryList";
+import { historyDetailExtras } from "@/ui/popup/history/detailExtras";
+import useEvmKasBalance from "@/hooks/evm/useEvmKasBalance";
+import useWalletManager from "@/hooks/wallet/useWalletManager";
+import AssetSendButton from "@/components/AssetSendButton";
 
 export default function EvmKasAsset() {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<"history" | "info">("history");
+  const [activeTab, setActiveTab] = useState<AssetTab>("history");
   const { chainId } = useParams<{ chainId: `0x${string}` }>();
+  const symbol = getChainTokenSymbol(chainId ?? "0x0");
+  const { wallet, isWalletSettingsLoading } = useWalletManager();
+  const { data: balance } = useEvmKasBalance(chainId);
+  const evmAddress = useEvmAddress();
+  // The L2 coin is bridged KAS: priced as EvmKasInfo prices it.
+  const { kaspaPrice } = useKaspaPrice();
+  const history = useEvmHistory({
+    chainId,
+    address: evmAddress,
+    addressPending: isWalletSettingsLoading,
+    source: { family: "evm-native" },
+    usdPrice: kaspaPrice,
+  });
+  // As in the send asset picker: Ledger cannot send EVM KAS. A wallet that has
+  // not loaded yet is not known to be non-Ledger.
+  const canSend =
+    !!chainId &&
+    !isWalletSettingsLoading &&
+    !!wallet &&
+    wallet.type !== "ledger" &&
+    (balance?.balance ?? "0") !== "0";
+  const toDashboard = () => navigate("/dashboard");
+  // As EvmKasInfo shows it: the KAS mark on its L2's badge.
+  const rowExtras = {
+    logo: kasIcon,
+    chainBadge: getChainImage(chainId ?? "0x0"),
+    txCount: 1,
+    isSymbolHidden: true,
+  };
 
   return (
-    <div className="flex h-full flex-col px-4 py-6">
+    <div className="flex h-full flex-col px-4 pb-4 pt-6">
       <Header
-        title={getChainTokenSymbol(chainId ?? "0x0")}
-        onBack={() => navigate("/dashboard")}
-        onClose={() => navigate("/dashboard")}
+        variant="asset"
+        title={symbol}
+        onBack={toDashboard}
+        onClose={toDashboard}
       />
 
-      <nav className="flex gap-x-1 rounded-xl bg-daintree-800 p-1">
-        <button
-          type="button"
-          className={twMerge(
-            "inline-flex flex-grow items-center justify-center gap-x-2 rounded-lg px-4 py-3 text-center text-sm font-medium text-[#E5E7EB] focus:outline-none disabled:pointer-events-none disabled:opacity-50",
-            activeTab === "history" ? "bg-daintree-700" : "bg-transparent",
-          )}
-          onClick={() => setActiveTab("history")}
-        >
-          History
-        </button>
-        <button
-          type="button"
-          className={twMerge(
-            "inline-flex flex-grow items-center justify-center gap-x-2 rounded-lg px-4 py-3 text-center text-sm font-medium text-[#E5E7EB] focus:outline-none disabled:pointer-events-none disabled:opacity-50",
-            activeTab === "info" ? "bg-daintree-700" : "bg-transparent",
-          )}
-          onClick={() => setActiveTab("info")}
-        >
-          Token info
-        </button>
-      </nav>
+      <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <AssetTabs active={activeTab} onChange={setActiveTab} />
 
-      {activeTab === "info" && <EvmKasInfo chainId={chainId! ?? "0x0"} />}
-      {activeTab === "history" && <EvmKasHistory chainId={chainId ?? "0x0"} />}
+        {activeTab === "info" && <EvmKasInfo chainId={chainId! ?? "0x0"} />}
+        {activeTab === "history" && (
+          <div className="mt-4 flex flex-col">
+            <HistoryList
+              key={`${chainId}:${evmAddress}`}
+              records={history.records}
+              isLoading={history.isLoading}
+              isLoadingMore={history.isFetchingMore}
+              error={history.error}
+              hasMore={history.hasMore}
+              onLoadMore={history.loadMore}
+              onRetry={history.retry}
+              unavailableMessage={history.unavailable?.reason}
+              getRowExtras={() => rowExtras}
+              getDetailExtras={historyDetailExtras}
+            />
+          </div>
+        )}
+      </div>
+
+      {canSend && (
+        <AssetSendButton
+          ticker={symbol}
+          onClick={() => navigate(`/evm-kas/send/${chainId}`)}
+        />
+      )}
     </div>
   );
 }

@@ -12,6 +12,8 @@ import { reopenPopup } from "@/lib/service/handlers/reopenPopup.ts";
 import { keyringCheckPassword } from "@/lib/service/handlers/keyring-check-password.ts";
 import { keyringChangePassword } from "@/lib/service/handlers/keyring-change-password.ts";
 import { kaspaSignTransactionHandler } from "./handlers/kaspa/kaspa-sign-transaction";
+import { kaspaSignInputDigestHandler } from "./handlers/kaspa/kaspa-sign-input-digest";
+import { kaspaSignBraidDepositHandler } from "./handlers/kaspa/kaspa-sign-braid-deposit";
 import { kaspaSignMessageHandler } from "./handlers/kaspa/kaspa-sign-message.ts";
 import { kaspaGetPublicKeysHandler } from "./handlers/kaspa/kaspa-get-public-keys.ts";
 import { ErrorMessage } from "./handlers/message.ts";
@@ -82,6 +84,8 @@ export class ExtensionService {
       [Method.REOPEN_POPUP]: reopenPopup,
 
       [Method.KASPA_SIGN_TRANSACTION]: kaspaSignTransactionHandler,
+      [Method.KASPA_SIGN_INPUT_DIGEST]: kaspaSignInputDigestHandler,
+      [Method.KASPA_SIGN_BRAID_DEPOSIT]: kaspaSignBraidDepositHandler,
       [Method.KASPA_SIGN_MESSAGE]: kaspaSignMessageHandler,
       [Method.KASPA_GET_PUBLIC_KEYS]: kaspaGetPublicKeysHandler,
 

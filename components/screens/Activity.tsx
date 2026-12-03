@@ -1,5 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import useSWR from "swr";
+import { RefreshCw } from "lucide-react";
 import { twMerge } from "tailwind-merge";
 import GeneralHeader from "@/components/GeneralHeader";
 import BottomNav from "@/components/BottomNav";
@@ -15,12 +17,21 @@ import {
   ZEALOUS_SWAP_IGRA_IMAGE_URL,
   ZEALOUS_SWAP_IMAGE_URL,
 } from "@/hooks/evm/provider/useZealousSwap";
+import { useSettings } from "@/hooks/useSettings";
+import useWalletManager from "@/hooks/wallet/useWalletManager";
 import {
   ActivityItem,
   PillStatus,
+  kcc20UsdPrices,
+  sameSpots,
   toActivityItem,
 } from "@/lib/activity/adapters";
 import { rowsForPage, type ActivityPageType } from "@/lib/activity/mappers";
+import { fetchStandardMarketPrice } from "@/lib/kcc20/providers/kascov";
+import { fetchKronMarkets } from "@/lib/kcc20/swap";
+import { useKcc20CachedPrices } from "@/lib/kcc20/useKcc20Price";
+import useKcc20Tokens from "@/lib/kcc20/useKcc20Tokens";
+import { useFeatureFlags } from "@/hooks/useFeatureFlags";
 import type { BridgeHistoryDegradation } from "@/lib/bridge/kat-bridge-history";
 import type { IgraDepositDegradation } from "@/lib/bridge/igra-deposit-history";
 import type { KurveRegistryDegradation } from "@/lib/bridge/kat-registry";
@@ -67,6 +78,19 @@ const SWAP_SOURCE_MESSAGE: Record<SwapHistoryDegradation, string> = {
     "Only recent swaps are shown — this wallet's history is too long to read in full.",
   swap_history_legs_unresolved:
     "Some swap amounts couldn't be confirmed — parts of these transactions couldn't be read.",
+  // KCC-20 swaps are a third upstream (kascov, Kaspa L1), so their gaps name
+  // KCC-20 and never borrow the EVM chains' copy.
+  swap_history_kcc20_unavailable:
+    "Couldn't load KCC-20 swaps — some KCC-20 swaps may be missing. Other swaps are shown. Refresh to retry.",
+  // Not a failure: the rows shown are real, older ones are past the page bound.
+  swap_history_kcc20_partial:
+    "Only recent KCC-20 swaps are shown — this wallet's KCC-20 history is too long to read in full.",
+  // Rows were read but left out: kascov could not attribute the token amount to this wallet.
+  swap_history_kcc20_unattributed:
+    "Some KCC-20 swaps aren't shown — their amount couldn't be attributed to this wallet.",
+  // A Braid check whose transaction read failed: unknown, so the row may be missing.
+  swap_history_kcc20_braid_unread:
+    "Some KCC-20 swaps may be missing — a transaction couldn't be read to check it. Refresh to retry.",
 };
 
 const EMPTY_COPY: Record<ActivityPageType, [string, string]> = {
@@ -82,14 +106,83 @@ const PILL_CLASS: Record<PillStatus, string> = {
 
 const openUrl = (url: string) => browser.tabs.create({ url });
 
+// Dismissed warning codes per page. Codes, not copy, so a NEW failure (a code
+// never dismissed) always shows; a refresh repeating a dismissed one stays hidden.
+const DISMISSED_KEY = "activity-warnings-dismissed";
+type Dismissed = Record<ActivityPageType, string[]>;
+const NONE_DISMISSED: Dismissed = { swap: [], bridge: [] };
+type Warning = { code: string; message: string };
+
+async function readDismissed(): Promise<Dismissed> {
+  try {
+    const stored = (await browser.storage.local.get(DISMISSED_KEY))[
+      DISMISSED_KEY
+    ] as Partial<Dismissed> | undefined;
+    const codes = (v: unknown) =>
+      Array.isArray(v)
+        ? v.filter((c): c is string => typeof c === "string")
+        : [];
+    return { swap: codes(stored?.swap), bridge: codes(stored?.bridge) };
+  } catch {
+    // Unreadable storage hides nothing.
+    return NONE_DISMISSED;
+  }
+}
+
 const toList = <T,>(value: T | T[] | null): T[] =>
   !value ? [] : Array.isArray(value) ? value : [value];
 
+/** kascov's spot for each "<covenantId>:<decimals>"; a failed read stays unanswered. */
+async function fetchStandardSpots([, ...pairs]: string[]) {
+  const spots = new Map<string, number | null>();
+  await Promise.all(
+    pairs.map(async (pair) => {
+      const [id, decimals] = pair.split(":");
+      const spot = await fetchStandardMarketPrice(id, Number(decimals)).catch(
+        () => undefined,
+      );
+      if (spot !== undefined) spots.set(id, spot);
+    }),
+  );
+  return spots;
+}
+
 /** Symbol → logo/price, as mobile's useTokenLogoMap / useTokenPriceMap. */
-function useTokenMaps() {
+function useTokenMaps(isMainnet: boolean) {
   const { kaspaPrice } = useKaspaPrice();
   const { data: kasplex } = useZealousSwapTokensMetadata();
   const { data: igra } = useZealousSwapIgraTokensMetadata();
+  // Same key and gate as useKcc20Price, so the dashboard rows' KRON download is shared.
+  const { data: kron } = useSWR(
+    isMainnet ? "kronMarkets" : null,
+    fetchKronMarkets,
+    { refreshInterval: 60_000 },
+  );
+  // The dashboard's token list (shared SWR entry), so a held token is priced
+  // from the same family's source as its dashboard row.
+  // Gated on the kill switch as the dashboard is: flag off means no request.
+  const { account } = useWalletManager();
+  const { isKcc20Enabled } = useFeatureFlags();
+  const { data: tokens } = useKcc20Tokens(
+    isMainnet && isKcc20Enabled ? account?.address : undefined,
+  );
+  // Standard tokens with a scale, as useKcc20Price asks kascov for them.
+  const spotPairs = useMemo(
+    () =>
+      (tokens ?? []).flatMap((t) =>
+        t.family === "kcc20-standard" && t.meta?.decimals !== undefined
+          ? [`${t.covenantId.toLowerCase()}:${t.meta.decimals}`]
+          : [],
+      ),
+    [tokens],
+  );
+  const { data: spots } = useSWR(
+    isMainnet && spotPairs.length ? ["kascovMarkets", ...spotPairs] : null,
+    fetchStandardSpots,
+    { refreshInterval: 60_000, compare: sameSpots },
+  );
+  const [settings] = useSettings();
+  const cached = useKcc20CachedPrices(settings?.networkId);
   return useMemo(() => {
     const logos = new Map<string, string>();
     const prices = new Map<string, number>();
@@ -108,11 +201,20 @@ function useTokenMaps() {
       logos.set(kas, kaspaIcon);
       if (kaspaPrice > 0) prices.set(kas, kaspaPrice);
     }
+    // KCC-20 by covenant id (the dashboard row's price), never by ticker: a
+    // ticker can collide with a KRC-20 symbol. The adapter looks KCC-20 legs up by id.
+    const kcc20 = kcc20UsdPrices(tokens ?? [], {
+      markets: kron,
+      spots,
+      kaspaPrice,
+      cached,
+    });
+    for (const [id, usd] of kcc20) prices.set(id, usd);
     return {
       logoFor: (symbol: string) => logos.get(symbol.toUpperCase()),
       priceFor: (symbol: string) => prices.get(symbol.toUpperCase()),
     };
-  }, [kasplex, igra, kaspaPrice]);
+  }, [kasplex, igra, kron, tokens, spots, cached, kaspaPrice]);
 }
 
 function TokenIcon({ src, className }: { src?: string; className: string }) {
@@ -301,26 +403,105 @@ export default function Activity() {
     params.get("type") === "bridge" ? "bridge" : "swap";
   const { networkId } = useRpcClientStateful();
   const isMainnet = (networkId ?? NetworkType.Mainnet) === NetworkType.Mainnet;
-  const feed = useActivityFeed(isMainnet);
-  const { logoFor, priceFor } = useTokenMaps();
+  const feed = useActivityFeed(isMainnet, pageType);
+  const { logoFor, priceFor } = useTokenMaps(isMainnet);
   const [openId, setOpenId] = useState<string>();
 
-  const rows = feed.rows ? rowsForPage(feed.rows, pageType) : null;
-  // In-flight bridges pin to the top; the stable sort keeps newest-first below.
-  const items = rows
-    ?.map((row) => toActivityItem(row, { logoFor, priceFor }))
-    .sort((a, b) => Number(b.isInProgress) - Number(a.isInProgress));
+  // Rebuilt only when the rows or the token maps change, not on every
+  // render (opening a sheet, a dismissal).
+  const items = useMemo(
+    () =>
+      feed.rows
+        ? rowsForPage(feed.rows, pageType)
+            .map((row) => toActivityItem(row, { logoFor, priceFor }))
+            // In-flight bridges pin to the top; the stable sort keeps newest-first below.
+            .sort((a, b) => Number(b.isInProgress) - Number(a.isInProgress))
+        : undefined,
+    [feed.rows, pageType, logoFor, priceFor],
+  );
   const open = items?.find((i) => i.id === openId);
 
+  const [dismissed, setDismissed] = useState<Dismissed>();
+  useEffect(() => {
+    void readDismissed().then(setDismissed);
+  }, []);
+
   const warnings = (
-    pageType === "bridge"
-      ? [feed.bridgeSource, feed.depositSource, feed.kurveSource].map((t) =>
-          t ? BRIDGE_SOURCE_MESSAGE[t] : undefined,
+    (pageType === "bridge"
+      ? [feed.bridgeSource, feed.depositSource, feed.kurveSource].map((code) =>
+          code ? { code, message: BRIDGE_SOURCE_MESSAGE[code] } : undefined,
         )
-      : toList(feed.swapSource).map((t) => SWAP_SOURCE_MESSAGE[t])
-  ).filter((m): m is string => !!m);
+      : toList(feed.swapSource).map((code) => ({
+          code,
+          message: SWAP_SOURCE_MESSAGE[code],
+        }))) as (Warning | undefined)[]
+  ).filter(
+    (w): w is Warning =>
+      !!w?.message && !!dismissed && !dismissed[pageType].includes(w.code),
+  );
+
+  // A source that recovered drops its dismissal, so a later failure with the
+  // same code is shown again. Only an answered, error-free read prunes:
+  // `undefined` (unanswered), stored rows or an error with no code prove nothing.
+  const pageSources =
+    pageType === "bridge"
+      ? [feed.bridgeSource, feed.depositSource, feed.kurveSource]
+      : [feed.swapSource];
+  const answered =
+    feed.rows != null &&
+    !feed.isStale &&
+    !feed.error &&
+    pageSources.every((s) => s !== undefined);
+  const liveCodes = pageSources.flatMap((s) => toList(s ?? null)) as string[];
+  const liveKey = answered ? liveCodes.join(",") : undefined;
+  useEffect(() => {
+    if (liveKey === undefined || !dismissed) return;
+    const live = liveKey.split(",");
+    const keep = (codes: string[]) => codes.filter((c) => live.includes(c));
+    if (keep(dismissed[pageType]).length === dismissed[pageType].length) return;
+    setDismissed((d) => d && { ...d, [pageType]: keep(d[pageType]) });
+    void (async () => {
+      try {
+        const stored = await readDismissed();
+        await browser.storage.local.set({
+          [DISMISSED_KEY]: { ...stored, [pageType]: keep(stored[pageType]) },
+        });
+      } catch {
+        // The session already behaves; storage catches up next time.
+      }
+    })();
+  }, [liveKey, dismissed, pageType]);
+
+  const dismissWarnings = async () => {
+    const codes = warnings.map((w) => w.code);
+    // Hide now; a failed write still hides the panel for this session.
+    setDismissed((d) => d && { ...d, [pageType]: [...d[pageType], ...codes] });
+    try {
+      const stored = await readDismissed();
+      await browser.storage.local.set({
+        [DISMISSED_KEY]: {
+          ...stored,
+          [pageType]: [...new Set([...stored[pageType], ...codes])],
+        },
+      });
+    } catch {
+      // Session-only dismissal.
+    }
+  };
 
   const [emptyTitle, emptyBody] = EMPTY_COPY[pageType];
+  const retry = (
+    <div className="flex flex-col items-center gap-3 py-10 text-center">
+      <p className="text-sm text-daintree-400">{"Couldn't load activity."}</p>
+      <button
+        type="button"
+        onClick={feed.refresh}
+        className="rounded-full bg-icy-blue-400 px-4 py-2 text-sm font-semibold text-white"
+      >
+        Retry
+      </button>
+    </div>
+  );
 
   return (
     <div className="flex h-full flex-col">
@@ -340,11 +521,10 @@ export default function Activity() {
             // Sits over GeneralHeader's empty right slot, like ActivityHeaderButton.
             className="absolute right-4 top-4 rounded-lg p-3 text-white hover:bg-daintree-800 disabled:opacity-50"
           >
-            <i
-              className={twMerge(
-                "hn hn-refresh flex text-xl",
-                feed.isRefreshing && "animate-spin",
-              )}
+            <RefreshCw
+              size={20}
+              strokeWidth={1.5}
+              className={feed.isRefreshing ? "animate-spin" : undefined}
             />
           </button>
         )}
@@ -357,29 +537,36 @@ export default function Activity() {
         ) : (
           <>
             {warnings.length > 0 && (
-              <div className="flex flex-col gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2">
-                {warnings.map((m) => (
-                  <p key={m} className="text-xs text-amber-300">
-                    {m}
-                  </p>
-                ))}
+              <div className="flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 py-0 pl-3 pr-0">
+                <div className="flex flex-1 flex-col gap-1 py-2">
+                  {warnings.map((w) => (
+                    <p key={w.code} className="text-xs text-amber-300">
+                      {w.message}
+                    </p>
+                  ))}
+                </div>
+                {/* Figma's _button-icon-small (16 px icon, radius 8): an invisible
+                    44×44 hit box centred inside the panel (py-0, no negative
+                    margin, so nothing paints past the border); the 32 px span
+                    carries the hover fill and the inset focus ring. */}
+                <button
+                  type="button"
+                  aria-label="Dismiss"
+                  onClick={dismissWarnings}
+                  className="group flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center text-amber-300 focus:outline-none"
+                >
+                  <span className="flex size-8 items-center justify-center rounded-md group-hover:bg-amber-500/10 group-focus-visible:ring-2 group-focus-visible:ring-inset group-focus-visible:ring-amber-400 group-active:bg-amber-500/20">
+                    <i className="hn hn-times text-[16px]" />
+                  </span>
+                </button>
               </div>
             )}
 
+            {/* Stored rows over a failed live read: they may be out of date. */}
+            {items !== undefined && feed.error && feed.isStale && retry}
             {items === undefined ? (
               feed.error ? (
-                <div className="flex flex-col items-center gap-3 py-10 text-center">
-                  <p className="text-sm text-daintree-400">
-                    {"Couldn't load activity."}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={feed.refresh}
-                    className="rounded-full bg-icy-blue-400 px-4 py-2 text-sm font-semibold text-white"
-                  >
-                    Retry
-                  </button>
-                </div>
+                retry
               ) : (
                 Array.from({ length: 5 }, (_, i) => (
                   <div

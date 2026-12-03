@@ -11,10 +11,15 @@ import {
   Gavel,
   Lock,
   Pencil,
+  Search,
   Settings,
 } from "lucide-react";
 import BottomNav from "@/components/BottomNav";
-import { formatCurrency, symbolForCurrencyCode } from "@/lib/utils.ts";
+import {
+  formatCurrency,
+  formatHoldingUsd,
+  symbolForCurrencyCode,
+} from "@/lib/utils.ts";
 import { twMerge } from "tailwind-merge";
 import BackupWarning from "@/components/dashboard/BackupWarning";
 import useKeyring from "@/hooks/useKeyring.ts";
@@ -30,6 +35,7 @@ import usePortfolioPerformance from "@/hooks/usePortfolioPerformance";
 import HoverTooltip from "../HoverTooltip";
 import KNSText from "@/components/dashboard/KNSText.tsx";
 import AddressesMenu from "../dashboard/AddressesMenu";
+import ManageAssetsMenu from "@/ui/popup/dashboard/ManageAssetsMenu";
 
 export default function Dashboard() {
   const { keyringLock } = useKeyring();
@@ -53,7 +59,7 @@ export default function Dashboard() {
       : segments[0]?.segment;
 
   const showBalance = !settings?.hideBalances;
-  const totalBalanceFormatted = formatCurrency(
+  const totalBalanceFormatted = formatHoldingUsd(
     totalBalanceCurrency,
     currencyCode,
   );
@@ -112,6 +118,14 @@ export default function Dashboard() {
           </div>
 
           <div className="flex">
+            <button
+              type="button"
+              aria-label="Search assets"
+              className="flex size-[46px] items-center justify-center text-white"
+              onClick={() => navigate("/asset-search")}
+            >
+              <Search size={20} />
+            </button>
             <button
               className="flex size-[46px] items-center justify-center text-white"
               onClick={() => navigate("/settings")}
@@ -346,6 +360,13 @@ export default function Dashboard() {
                   {tab}
                 </span>
               ))}
+              {/* Right end of the tab row: the dropdown anchors to this edge */}
+              <div className="ml-auto">
+                <ManageAssetsMenu
+                  isVisible={activeTab === "Assets"}
+                  onManageAssets={() => navigate("/manage-assets")}
+                />
+              </div>
             </div>
 
             {/* Tab Content */}

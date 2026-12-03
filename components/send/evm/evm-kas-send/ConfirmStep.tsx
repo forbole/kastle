@@ -15,7 +15,8 @@ import useCurrencyValue from "@/hooks/useCurrencyValue.ts";
 import useEvmAddress from "@/hooks/evm/useEvmAddress";
 import useFeeEstimate from "@/hooks/evm/useFeeEstimate";
 import useAnalytics from "@/hooks/useAnalytics.ts";
-import { formatEther, parseEther } from "viem";
+import { BaseError, formatEther, parseEther } from "viem";
+import { buildDiagnosticReport, DiagnosticReport } from "@/lib/diagnostics";
 import {
   ALL_SUPPORTED_EVM_L2_CHAINS,
   getChainName,
@@ -24,6 +25,7 @@ import {
 import { createPublicClient, http, hexToNumber } from "viem";
 import { formatToken } from "@/lib/utils.ts";
 import { sendEvmTransaction } from "@/lib/ethereum/transaction";
+import useInsRecipientCheck from "@/hooks/ins/useInsRecipientCheck";
 
 export const ConfirmStep = ({
   chainId,
@@ -36,7 +38,7 @@ export const ConfirmStep = ({
   chainId: `0x${string}`;
   onNext: () => void;
   onBack: () => void;
-  onFail: () => void;
+  onFail: (report?: DiagnosticReport | null) => void;
   setOutTxs: (value: string[] | undefined) => void;
   walletSigner?: IWalletWithGetAddress;
 }) => {
@@ -48,7 +50,12 @@ export const ConfirmStep = ({
 
   const { wallet } = useWalletManager();
   const { watch } = useFormContext<EvmKasSendForm>();
-  const { address: toAddress, amount } = watch();
+  const form = watch();
+  const { address: toAddress, amount, domain } = form;
+  const { check: insCheck, verify: verifyRecipient } = useInsRecipientCheck(
+    chainId,
+    form,
+  );
 
   const payload =
     evmAddress && toAddress && amount
@@ -93,6 +100,9 @@ export const ConfirmStep = ({
     try {
       setIsSigning(true);
 
+      // The name may have been re-pointed since the Details step resolved it.
+      if (!(await verifyRecipient())) return;
+
       const fromAddress = await signer.getAddress();
       const gas = await ethClient.estimateGas({
         account: fromAddress,
@@ -122,7 +132,22 @@ export const ConfirmStep = ({
     } catch (e) {
       captureException(e);
       console.error(e);
-      onFail();
+      onFail(
+        buildDiagnosticReport("evm-kas-send", e, () => ({
+          // the node's JSON-RPC code, wherever viem wrapped it
+          code:
+            e instanceof BaseError
+              ? (
+                  e.walk(
+                    (c) => typeof (c as { code?: unknown }).code === "number",
+                  ) as { code?: number } | null
+                )?.code
+              : undefined,
+          extensionVersion: browser.runtime.getManifest().version,
+          chainId,
+          walletType: wallet?.type,
+        })),
+      );
     } finally {
       setIsSigning(false);
     }
@@ -170,8 +195,19 @@ export const ConfirmStep = ({
             </span>
           </div>
           <span className="break-all text-xs text-daintree-400">
-            {toAddress}
+            {domain ? `${domain} → ${toAddress}` : toAddress}
           </span>
+          {insCheck && (
+            <span
+              className={twMerge(
+                "text-xs text-daintree-400",
+                insCheck.status === "verified" && "text-teal-500",
+                insCheck.status === "blocked" && "text-red-500",
+              )}
+            >
+              {insCheck.message}
+            </span>
+          )}
         </div>
 
         <ul className="flex flex-col rounded-lg bg-daintree-800">

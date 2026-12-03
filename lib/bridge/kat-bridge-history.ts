@@ -26,6 +26,11 @@ import {
   attachKatObservedFees,
   type KatObservedFees,
 } from "@/lib/bridge/kat-observed-fees";
+import { KAT_IGRA_FEE_COLLECTOR_BRIDGE_ADDRESS } from "@/lib/bridge/fee-collector";
+import {
+  mergeLocalIgraExits,
+  paysTo,
+} from "@/lib/bridge/igra-exit-local-history";
 
 /** Kaspa L1's id in KAT's chain table for this endpoint (0 elsewhere — see kat-registry). */
 export const KAT_L1_CHAIN_ID = 1;
@@ -106,6 +111,7 @@ const warnedTruncated = new Set<string>();
 /** Test seam — a fresh process starts empty, so only tests need this. */
 export function clearKatBridgeHistoryWarnings(): void {
   warnedTruncated.clear();
+  collectorHeld = null;
 }
 
 /**
@@ -118,10 +124,11 @@ export function clearKatBridgeHistoryWarnings(): void {
 async function fetchWalletSide(
   param: "fromL1Wallet" | "fromL2Wallet",
   wallet: string,
+  maxPages = MAX_PAGES,
 ): Promise<{ txs: KatBridgeTx[]; ok: boolean; truncated: boolean }> {
   const txs: KatBridgeTx[] = [];
   let total: number | null = null;
-  for (let page = 0; page < MAX_PAGES; page++) {
+  for (let page = 0; page < maxPages; page++) {
     const payload = await requestJson(
       `${KAT_BRIDGE_API}/bridge-history?${param}=${encodeURIComponent(wallet)}` +
         `&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`,
@@ -158,10 +165,63 @@ async function fetchWalletSide(
   return { txs, ok: true, truncated: true };
 }
 
+/** Last full read of the collector side, and when it ran. */
+let collectorHeld: {
+  side: { txs: KatBridgeTx[]; ok: true; truncated: boolean };
+  at: number;
+} | null = null;
+/** Backstop: a full collector read at least this often. */
+const COLLECTOR_FULL_TTL_MS = 10 * 60_000;
+
+/**
+ * The collector side is every Kastle user's Igra exits (4 pages), so the
+ * 10 s poll re-read 400 rows to learn about the newest few. Once a full read
+ * is held, page 0 is spliced onto it — unless page 0 no longer overlaps the
+ * held rows (more than a page landed), one of this wallet's held rows is
+ * still PENDING outside page 0 (its status could only move there), or the
+ * backstop lapsed. Any of those pays for the full read, as before.
+ */
+async function fetchCollectorSide(kaspaAddress: string) {
+  const held = collectorHeld;
+  if (held && Date.now() - held.at < COLLECTOR_FULL_TTL_MS) {
+    const head = await fetchWalletSide(
+      "fromL2Wallet",
+      KAT_IGRA_FEE_COLLECTOR_BRIDGE_ADDRESS,
+      1,
+    );
+    if (!head.ok) return head;
+    const headIds = new Set(head.txs.map((tx) => tx.id));
+    const older = held.side.txs.filter((tx) => !headIds.has(tx.id));
+    const overlaps = older.length < held.side.txs.length;
+    const ownPendingOutside = older.some(
+      (tx) => tx.status === "PENDING" && paysTo(tx, kaspaAddress),
+    );
+    if (overlaps && !ownPendingOutside) {
+      const side = { ...held.side, txs: [...head.txs, ...older] };
+      collectorHeld = { side, at: held.at };
+      return side;
+    }
+  }
+  const side = await fetchWalletSide(
+    "fromL2Wallet",
+    KAT_IGRA_FEE_COLLECTOR_BRIDGE_ADDRESS,
+  );
+  if (side.ok) collectorHeld = { side: { ...side, ok: true }, at: Date.now() };
+  return side;
+}
+
 /**
  * Full KAT history for an account: deposits from the Kaspa address, exits from
- * the EVM address. A missing address is "nothing to ask", never a degradation.
- * Never throws.
+ * the EVM address, plus exits the user routed through the Igra fee collector.
+ * A missing address is "nothing to ask", never a degradation. Never throws.
+ *
+ * The third query exists because the Igra exit (Bridge.tsx, "igra-kas") calls
+ * bridgeToL1 on KAT_IGRA_FEE_COLLECTOR_BRIDGE_ADDRESS, not on the KasBridge, so
+ * KAT records those exits with `fromWallet` = the collector (verified live: the
+ * user's own fromL2Wallet query returns only the old direct exits). The
+ * collector side is every Kastle user's exits, so only rows paying out to this
+ * account's Kaspa address are kept. Needs both addresses: the Kaspa one to
+ * filter on, the EVM one because without it there is no Igra account to exit.
  */
 export async function fetchKatBridgeHistory({
   kaspaAddress,
@@ -170,10 +230,30 @@ export async function fetchKatBridgeHistory({
   kaspaAddress?: string | null;
   evmAddress?: string | null;
 }): Promise<{ txs: KatBridgeTx[]; degraded: BridgeHistoryDegradation | null }> {
-  const [deposits, exits] = await Promise.all([
+  const [deposits, exits, collectorExits] = await Promise.all([
     kaspaAddress ? fetchWalletSide("fromL1Wallet", kaspaAddress) : null,
     evmAddress ? fetchWalletSide("fromL2Wallet", evmAddress) : null,
+    kaspaAddress && evmAddress ? fetchCollectorSide(kaspaAddress) : null,
   ]);
+  // Deliberately absent from `degraded`, failed or truncated alike: the
+  // collector's history is shared by all users (258 rows on 2026-10-14), so a
+  // read that fails or hits MAX_PAGES says nothing about THIS wallet's exits,
+  // and a banner keyed to global volume would sooner or later show for
+  // everyone, permanently. A failed read keeps the direct-exit rows as they
+  // were before this query existed. Only the newest MAX_PAGES * PAGE_SIZE
+  // collector rows are read (KAT has no toWallet filter — unknown params are a
+  // 400), so every match is persisted locally (igra-exit-local-history.ts) and
+  // stays in the feed once older rows fall past that window. Accepted
+  // ceiling: a fresh install or restored wallet only recovers exits still
+  // within the newest MAX_PAGES * PAGE_SIZE collector rows.
+  const freshCollectorExits =
+    collectorExits?.ok && kaspaAddress
+      ? collectorExits.txs.filter((tx) => paysTo(tx, kaspaAddress))
+      : [];
+  const ownCollectorExits =
+    kaspaAddress && evmAddress
+      ? await mergeLocalIgraExits(kaspaAddress, freshCollectorExits)
+      : [];
 
   const depositsFailed = deposits !== null && !deposits.ok;
   const exitsFailed = exits !== null && !exits.ok;
@@ -198,10 +278,14 @@ export async function fetchKatBridgeHistory({
                 ? "bridge_history_exits_partial"
                 : null;
 
-  // The two sides are disjoint by construction, but id is the only universally
+  // The sides are disjoint by construction, but id is the only universally
   // present identifier (l2TxHash is null on Igra deposits) — dedupe on it.
   const byId = new Map<string, KatBridgeTx>();
-  for (const tx of [...(deposits?.txs ?? []), ...(exits?.txs ?? [])]) {
+  for (const tx of [
+    ...(deposits?.txs ?? []),
+    ...(exits?.txs ?? []),
+    ...ownCollectorExits,
+  ]) {
     byId.set(tx.id, tx);
   }
   // Fees are not in the API response — they are on chain, and this is the only

@@ -5,7 +5,10 @@ import {
   ActivityRowDescriptor,
   ActivityStatusToken,
 } from "@/lib/activity/types";
-import { formatUsdAmount } from "@/lib/utils";
+import { formatFiatAmount } from "@/lib/utils";
+import { fmtAmount } from "@/lib/activity/format";
+
+export { fmtAmount };
 import {
   IGRA_DEPOSIT_ACTIVITY_TYPE,
   KURVE_BRIDGE_ACTIVITY_TYPE,
@@ -13,7 +16,16 @@ import {
 } from "@/lib/activity/mappers";
 import { swapVenueName, toProviderId } from "@/lib/activity/swap-history";
 import { ALL_SWAP_PROVIDERS } from "@/lib/evm/swap/constants";
+import { L1_PROVIDERS } from "@/hooks/swap/l1Providers";
+import { BRAID_KASTLE_FEE_BPS, BRAID_PROVIDER } from "@/lib/braid/constants";
 import { igraMainnet, kasplexMainnet } from "@/lib/layer2";
+import { NetworkType } from "@/contexts/SettingsContext";
+import { kcc20TxLinks } from "@/components/screens/Settings";
+import type { Kcc20Token } from "@/lib/kcc20";
+import {
+  type Kcc20PriceSources,
+  resolveKcc20Price,
+} from "@/lib/kcc20/useKcc20Price";
 
 // Ported from kastle-mobile lib/activity/adapters.tsx: descriptor → display
 // item. Mobile hands the item to its ported kastle-ui components; here it is
@@ -21,9 +33,11 @@ import { igraMainnet, kasplexMainnet } from "@/lib/layer2";
 // Dropped with the local exit log (see hooks/useActivityFeed.ts): the
 // bridge_exit type, refund rows and the exit-only "expected payout" line.
 
-const SWAP_PROVIDER_BY_ID = new Map(
-  ALL_SWAP_PROVIDERS.map((p) => [toProviderId(p.name), p]),
-);
+// EVM routers by name; Kaspa L1 venues (KCC-20 rows) by their id.
+const SWAP_PROVIDER_BY_ID = new Map<string, { name: string; image?: string }>([
+  ...ALL_SWAP_PROVIDERS.map((p) => [toProviderId(p.name), p] as const),
+  ...L1_PROVIDERS.map((p) => [p.id, p] as const),
+]);
 
 export type PillStatus = "success" | "failed" | "pending";
 
@@ -94,23 +108,38 @@ export interface AdapterDeps {
   priceFor: (symbol: string) => number | undefined;
 }
 
+// Built once (same output as toLocale*String with these options): a new
+// formatter per row was most of the Activity render's cost.
+const DATE = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+});
+const DATE_YEAR = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+const TIME = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const RATE = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
+
 export function formatDateTime(timestampMs: number): string {
   const d = new Date(timestampMs);
-  const date = d.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: d.getFullYear() !== new Date().getFullYear() ? "numeric" : undefined,
-  });
-  const time = d.toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  return `${date}｜${time}`;
+  // Intl.DateTimeFormat.format throws RangeError on an invalid date where
+  // toLocale*String printed "Invalid Date"; Igra rows carry an unvalidated
+  // REST timestamp, so keep the old harmless text instead of a render crash.
+  if (Number.isNaN(d.getTime())) return "Invalid Date｜Invalid Date";
+  const date = (
+    d.getFullYear() !== new Date().getFullYear() ? DATE_YEAR : DATE
+  ).format(d);
+  return `${date}｜${TIME.format(d)}`;
 }
 
 const isBridgeRow = (row: ActivityRowDescriptor) =>
   row.type !== SWAP_ACTIVITY_TYPE;
-const isInProgress = (row: ActivityRowDescriptor) =>
+export const isInProgress = (row: ActivityRowDescriptor) =>
   row.status === "pending" || row.status === "submitted";
 
 // The list row's title must never read "Swapped"/"Bridged" when the status
@@ -122,11 +151,18 @@ export function rowTitle(row: ActivityRowDescriptor): string {
   return isInProgress(row) ? "Bridging" : "Bridged";
 }
 
+/** A leg's symbol: its amount's, or a named KCC-20 token leg whose amount was not read. */
+const fromSymbolOf = (row: ActivityRowDescriptor) =>
+  symbolText(row.sent?.symbol ?? row.meta?.fromSymbol);
+const toSymbolOf = (row: ActivityRowDescriptor) =>
+  symbolText(row.received?.symbol ?? row.meta?.toSymbol);
+
 function sheetTitle(row: ActivityRowDescriptor): string {
   if (row.type === SWAP_ACTIVITY_TYPE) {
-    return row.sent?.symbol && row.received?.symbol
-      ? `Swap ${row.sent.symbol} → ${row.received.symbol}`
-      : "Swap";
+    const from = fromSymbolOf(row);
+    const to = toSymbolOf(row);
+    // One unread side keeps the other's name; "-" as the leg rows render it.
+    return from || to ? `Swap ${from ?? "-"} → ${to ?? "-"}` : "Swap";
   }
   if (row.type === KURVE_BRIDGE_ACTIVITY_TYPE) {
     return row.meta?.route === "l1-to-l2"
@@ -142,23 +178,6 @@ function sheetTitle(row: ActivityRowDescriptor): string {
   const dir =
     row.meta?.route === "l1-to-l2" ? `Kaspa → ${l2}` : `${l2} → Kaspa`;
   return asset ? `Bridge ${asset} (${dir})` : `Bridge (${dir})`;
-}
-
-/** Dashboard parity with mobile's formatNumber: at most 3 fraction digits. */
-export function fmtAmount(value: string): string {
-  if (!value) return value;
-  const n = Number(value);
-  if (!Number.isFinite(n)) return value;
-  // A true non-zero amount under 0.001 (e.g. 0.0004 KAS) would round to a false
-  // "0" at 3dp. Show up to 8 decimals instead (>= 5 significant for anything
-  // down to 0.00001), bounded so a 36-decimal raw value never prints in full.
-  if (n !== 0 && Math.abs(n) < 0.001) {
-    const tiny = new Intl.NumberFormat("en-US", {
-      maximumFractionDigits: 8,
-    }).format(n);
-    return Number(tiny) === 0 ? `${n < 0 ? "-" : ""}<0.00000001` : tiny;
-  }
-  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 }).format(n);
 }
 
 /** "<num> <SYM>" fee strings: cap like amounts, but never print a false 0. */
@@ -179,6 +198,12 @@ function amountText(amount: ActivityAmount | undefined): string | undefined {
   return sym ? `${fmtAmount(amount.value)} ${sym}` : fmtAmount(amount.value);
 }
 
+/**
+ * The line every leg with an amount but no price shows, on every row alike:
+ * never "$0", never a silently missing line beside priced neighbours.
+ */
+export const PRICE_UNAVAILABLE = "Price unavailable";
+
 export function usdText(
   amount: ActivityAmount | undefined,
   priceFor: AdapterDeps["priceFor"],
@@ -186,9 +211,74 @@ export function usdText(
   if (!amount) return "";
   const price = priceFor(amount.symbol);
   const value = Number(amount.value);
-  if (!price || !Number.isFinite(value)) return "";
+  if (!Number.isFinite(value)) return "";
+  if (!price || !(price > 0)) return PRICE_UNAVAILABLE;
   const usd = value * price;
-  return `≈ ${formatUsdAmount(usd)} USD`;
+  return `≈ ${formatFiatAmount(usd)} USD`;
+}
+
+/**
+ * The price a row's legs are valued at. A KCC-20 swap (Kaspa L1) prices its
+ * KAS leg by symbol and its token leg by the covenant id the record carries,
+ * never by ticker: "KPEPE" or "PEPE" on the KRC-20 / ERC-20 lists is another
+ * issuance (77,000 KPEPE once read $1,374.61 off Igra's ERC-20 KPEPE while
+ * the dashboard valued the holding at $0.27). Every other row by symbol.
+ */
+export function legPriceFor(
+  row: ActivityRowDescriptor,
+  deps: AdapterDeps,
+): AdapterDeps["priceFor"] {
+  if (row.type !== SWAP_ACTIVITY_TYPE || row.meta?.l2Chain !== "Kaspa")
+    return deps.priceFor;
+  // Rows recorded before tokenId existed still end in it.
+  const tokenId =
+    row.meta?.tokenId ?? /^swap:kcc20:.*:([0-9a-f]{64})$/.exec(row.id)?.[1];
+  return (symbol) =>
+    symbol.toUpperCase() === "KAS"
+      ? deps.priceFor(symbol)
+      : tokenId
+        ? deps.priceFor(tokenId)
+        : undefined;
+}
+
+/**
+ * USD per whole KCC-20 token by upper-case covenant id, the key
+ * legPriceFor looks up. A held token resolves as its dashboard row does,
+ * so both show one number; a token no longer held falls back to its KRON market.
+ * No KRC-20 namesake prices a KCC-20 token.
+ */
+export function kcc20UsdPrices(
+  tokens: readonly Kcc20Token[],
+  {
+    spots,
+    cached,
+    ...sources
+  }: Omit<Kcc20PriceSources, "spot" | "cached"> & {
+    /** kascov's answered spots by lower-case covenant id; a token not answered is absent. */
+    spots?: ReadonlyMap<string, number | null>;
+    cached?: Record<string, number>;
+  },
+): Map<string, number> {
+  const { markets, kaspaPrice } = sources;
+  const prices = new Map<string, number>();
+  // The KAS price reads 0 until it loads: unknown, not worthless.
+  if (!(kaspaPrice > 0)) return prices;
+  // Curve last, so it wins as in kcc20PriceKas.
+  for (const m of [...(markets?.graduated ?? []), ...(markets ?? [])]) {
+    if (m.priceKas && m.priceKas > 0)
+      prices.set(m.covenantId.toUpperCase(), m.priceKas * kaspaPrice);
+  }
+  for (const token of tokens) {
+    const { priceKas } = resolveKcc20Price(token, {
+      ...sources,
+      spot: spots?.get(token.covenantId.toLowerCase()),
+      cached: cached?.[token.covenantId],
+    });
+    const key = token.covenantId.toUpperCase();
+    if (priceKas && priceKas > 0) prices.set(key, priceKas * kaspaPrice);
+    else prices.delete(key);
+  }
+  return prices;
 }
 
 function rateText(row: ActivityRowDescriptor): string | null {
@@ -198,9 +288,7 @@ function rateText(row: ActivityRowDescriptor): string | null {
   const sent = Number(row.sent!.value);
   const received = Number(row.received!.value);
   if (!(sent > 0) || !(received > 0)) return null;
-  const rate = new Intl.NumberFormat("en-US", {
-    maximumFractionDigits: 6,
-  }).format(received / sent);
+  const rate = RATE.format(received / sent);
   return `1 ${from} ≈ ${rate} ${to}`;
 }
 
@@ -218,6 +306,13 @@ function feeRows(row: ActivityRowDescriptor): DetailRow[] {
     rows.push({ label: "Kastle fee", value: fmtFee(row.meta.kastleFee) });
   } else if (row.meta?.kastleFeeUnobserved) {
     rows.push({ label: "Kastle fee", value: "-" });
+  } else if (
+    row.meta?.providerId === BRAID_PROVIDER.id &&
+    BRAID_KASTLE_FEE_BPS === 0
+  ) {
+    // Braid quotes go out with no integrator block (lib/braid/constants.ts),
+    // so Kastle took nothing: say so rather than hide the row.
+    rows.push({ label: "Kastle fee", value: "0 KAS" });
   }
   return rows;
 }
@@ -257,7 +352,9 @@ export function buildDetails(row: ActivityRowDescriptor): DetailRow[] {
       : undefined;
     const providerName =
       provider?.name ??
-      (row.meta?.providerId ? swapVenueName(row.meta.providerId) : null);
+      (row.meta?.providerId ? swapVenueName(row.meta.providerId) : null) ??
+      // A Kaspa L1 swap whose venue nothing names is still a swap: say so.
+      (row.meta?.l2Chain === "Kaspa" ? "Unknown" : null);
     if (providerName) {
       details.push({
         label: "Provider",
@@ -267,12 +364,18 @@ export function buildDetails(row: ActivityRowDescriptor): DetailRow[] {
     }
     // Mobile opened every swap on the Igra explorer; a Kasplex swap belongs on
     // Kasplex's.
-    const explorer = (
-      row.meta?.l2Chain === "Kasplex" ? kasplexMainnet : igraMainnet
-    ).blockExplorers.default.url;
+    // A KCC-20 swap is an L1 covenant transaction: kascov decodes its token
+    // actions, the Kaspa explorer would show a plain KAS move.
+    const explorer =
+      row.meta?.l2Chain === "Kaspa"
+        ? kcc20TxLinks[NetworkType.Mainnet]
+        : `${(row.meta?.l2Chain === "Kasplex" ? kasplexMainnet : igraMainnet).blockExplorers.default.url}/tx/`;
     const txHash = row.meta?.txHash;
     details.push(
-      linkRow("Transaction", txHash ? `${explorer}/tx/${txHash}` : undefined),
+      linkRow(
+        "Transaction",
+        explorer && txHash ? `${explorer}${txHash}` : undefined,
+      ),
     );
     return details;
   }
@@ -297,6 +400,12 @@ export function buildDetails(row: ActivityRowDescriptor): DetailRow[] {
   return details;
 }
 
+const CHAIN_LOGOS: Record<string, string | undefined> = {
+  Kaspa: kaspaIcon,
+  Kasplex: kasplexMainnet.icon,
+  Igra: igraMainnet.icon,
+};
+
 export function toActivityItem(
   row: ActivityRowDescriptor,
   deps: AdapterDeps,
@@ -306,13 +415,15 @@ export function toActivityItem(
   const swap = !bridge;
   const inProgress = bridge && isInProgress(row);
   const settled = row.status === "completed";
-  const l2Logo =
-    row.type === KURVE_BRIDGE_ACTIVITY_TYPE || row.meta?.l2Chain === "Kasplex"
+  // KCC-20 swaps settle on Kaspa L1 (l2Chain "Kaspa"); an absent key is a
+  // locally-recorded swap and keeps the Igra fallback.
+  const chainLogo =
+    row.type === KURVE_BRIDGE_ACTIVITY_TYPE
       ? kasplexMainnet.icon
-      : igraMainnet.icon;
+      : (CHAIN_LOGOS[row.meta?.l2Chain ?? "Igra"] ?? igraMainnet.icon);
   const intoL2 = row.meta?.route === "l1-to-l2";
-  const fromAsset = symbolText(row.sent?.symbol);
-  const toAsset = symbolText(row.received?.symbol);
+  const fromAsset = fromSymbolOf(row);
+  const toAsset = toSymbolOf(row);
   const fromImage = fromAsset ? deps.logoFor(fromAsset) : undefined;
   const toImage = toAsset ? deps.logoFor(toAsset) : undefined;
 
@@ -330,6 +441,8 @@ export function toActivityItem(
   const swapCredit = swap && !!row.received && row.status !== "failed";
   // Only a delivered amount is a credit; an outlay is never signed "+".
   const signed = !!amountLeg && (bridge ? settled : swapCredit);
+  // One lookup for every leg, so the list row and the sheet state one number.
+  const priceFor = legPriceFor(row, deps);
 
   return {
     id: row.id,
@@ -337,12 +450,12 @@ export function toActivityItem(
     dateTime,
     fromImage,
     toImage,
-    chainImage: l2Logo,
+    chainImage: chainLogo,
     amountNumber: amountLeg
       ? `${signed ? "+" : ""}${fmtAmount(amountLeg.value)}`
       : "-",
     amountSymbol: amountLeg ? symbolText(amountLeg.symbol) : undefined,
-    amountUsd: usdText(amountLeg, deps.priceFor),
+    amountUsd: usdText(amountLeg, priceFor),
     tone: signed && !inProgress ? "credit" : "neutral",
     isInProgress: inProgress,
     sheet: {
@@ -354,27 +467,51 @@ export function toActivityItem(
         fromImage,
         toImage,
         // A swap stays on one chain; a bridge is L1 on one side.
-        fromChainImage: swap ? l2Logo : intoL2 ? kaspaIcon : l2Logo,
-        toChainImage: swap ? l2Logo : intoL2 ? l2Logo : kaspaIcon,
+        fromChainImage: swap ? chainLogo : intoL2 ? kaspaIcon : chainLogo,
+        toChainImage: swap ? chainLogo : intoL2 ? chainLogo : kaspaIcon,
         sentLabel: swap ? "Paid" : "Sent",
         sentAmount: amountText(row.sent) ?? "-",
-        sentUsd: usdText(row.sent, deps.priceFor),
+        sentUsd: usdText(row.sent, priceFor),
         receivedLabel:
-          row.received && ((bridge && !settled) || (swap && isInProgress(row)))
+          (bridge && row.received && !settled) || (swap && isInProgress(row))
             ? "You'll receive"
             : "Received",
-        // No received leg: omit the line, except on a settled bridge, where a
-        // missing line would read as a broken sheet.
+        // No received leg: a swap still draws the line (its unread leg is
+        // "Amount unavailable"; a failed one delivered nothing), as does a
+        // settled bridge. Only an unsettled bridge omits it.
         ...(row.received
           ? {
               receivedAmount: amountText(row.received),
-              receivedUsd: usdText(row.received, deps.priceFor),
+              // No price from any source: "Price unavailable", never $0.
+              receivedUsd: usdText(row.received, priceFor),
             }
-          : bridge && settled
-            ? { receivedAmount: "Amount unavailable" }
-            : {}),
+          : swap
+            ? {
+                receivedAmount:
+                  row.status === "failed" ? "-" : "Amount unavailable",
+              }
+            : settled
+              ? { receivedAmount: "Amount unavailable" }
+              : {}),
       },
       details: buildDetails(row),
     },
   };
+}
+
+/**
+ * SWR `compare` for any Map-valued entry (spots, money reads, Braid settles).
+ * SWR's default dequal/lite treats any two Maps as equal, which would discard
+ * every refreshed read; compare entries instead, each by identity.
+ */
+export function sameSpots<V>(
+  a: ReadonlyMap<string, V> | undefined,
+  b: ReadonlyMap<string, V> | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const [key, value] of a) {
+    if (!b.has(key) || !Object.is(b.get(key), value)) return false;
+  }
+  return true;
 }

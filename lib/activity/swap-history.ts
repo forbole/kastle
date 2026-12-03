@@ -5,6 +5,7 @@ import {
 } from "@/lib/evm/swap/constants";
 import { igraMainnet, kasplexMainnet } from "@/lib/layer2";
 import type { SwapActivityRecord } from "@/lib/activity/mappers";
+import type { Kcc20SwapHealth } from "@/lib/activity/kcc20-swap-history";
 
 /**
  * Swap history from the per-chain Blockscout explorers (etherscan-compatible v1
@@ -239,6 +240,22 @@ const EXACT_INPUT_SELECTORS: ReadonlySet<string> = new Set([
   "0x18cbafe5", // swapExactTokensForETH(uint256,uint256,address[],address,uint256) — ABI only
 ]);
 
+/**
+ * Every entrypoint this module counts as a swap — the EXACT_INPUT_SELECTORS
+ * set plus the exact-output and Launchpad selectors documented beside it. A
+ * `to` match on an entry address is not enough on its own: the Igra swap
+ * FeeCollector also hosts non-swap functions, observed on Igra mainnet —
+ * 0x09cae2c8 (address token, address recipient; value 0, one ERC-20 Transfer
+ * collector → user, no pair Sync/Swap) and 0xd9f66db1 — fee sweeps/claims
+ * with no input leg, which rendered as swaps with an empty "sent" amount.
+ */
+const SWAP_SELECTORS: ReadonlySet<string> = new Set([
+  ...EXACT_INPUT_SELECTORS,
+  "0xfb3bdb41", // swapETHForExactTokens(uint256,address[],address,uint256)
+  "0xed9772b6", // sellTokens(uint256,uint256) — Launchpad
+  "0x3610724e", // buyTokens(uint256) — Launchpad
+]);
+
 /** First four calldata bytes, or "" when the explorer gave neither field. */
 function selectorOf(tx: ExplorerTx): string {
   return (tx.input ?? tx.methodId ?? "").slice(0, 10).toLowerCase();
@@ -462,6 +479,9 @@ export function buildSwapRecords({
     if (!hash) continue;
     const provider = providerByEntry.get(tx.to?.toLowerCase() ?? "");
     if (!provider) continue; // plain send / unrelated contract call
+    // Selector, not legs, decides: a reverted swap moved nothing and still
+    // gets its failed row; a collector sweep that moved tokens gets none.
+    if (!SWAP_SELECTORS.has(selectorOf(tx))) continue;
 
     const legs = transfersByHash.get(hash) ?? [];
     const sentLeg = legs.find((t) => t.from?.toLowerCase() === owner);
@@ -667,7 +687,12 @@ export type SwapHistoryDegradation =
   | "swap_history_igra_unavailable"
   | "swap_history_kasplex_unavailable"
   | "swap_history_partial"
-  | "swap_history_legs_unresolved";
+  | "swap_history_legs_unresolved"
+  // KCC-20 swaps (Kaspa L1, read from kascov) — see kcc20-swap-history.ts.
+  | "swap_history_kcc20_unavailable"
+  | "swap_history_kcc20_partial"
+  | "swap_history_kcc20_unattributed"
+  | "swap_history_kcc20_braid_unread";
 
 export interface SwapHistoryResult {
   chainId: number;
@@ -845,6 +870,8 @@ export function swapReceiptProbes(input: {
     const to = tx.to?.toLowerCase() ?? "";
     const provider = providerByEntry.get(to);
     if (!hash || !provider) continue;
+    // Mirrors buildSwapRecords, so probes and rows never disagree.
+    if (!SWAP_SELECTORS.has(selectorOf(tx))) continue;
     // A reverted swap retained nothing and paid nothing out — the call rolled
     // back, fee, unwrap and all.
     if (tx.isError === "1" || tx.txreceipt_status === "0") continue;
@@ -1371,6 +1398,54 @@ export function mergeSwapHistories(results: SwapHistoryResult[]): {
     degraded.push("swap_history_legs_unresolved");
   }
   return { swaps, degraded };
+}
+
+/** What the KCC-20 family contributed: its rows, its health, and what it dropped. */
+export interface Kcc20SwapFamily {
+  swaps: SwapActivityRecord[];
+  health: Kcc20SwapHealth;
+  /** Trades left out because no token amount could be attributed. */
+  unattributed: number;
+  /** Braid candidates whose transaction could not be read (fetchBraidTxids). */
+  braidUnread?: number;
+}
+
+/**
+ * Folds the KCC-20 family into the EVM merge, on the same contract as
+ * mergeSwapHistories: rows are kept, every gap is reported, and the KCC-20
+ * tokens never borrow the EVM chains' copy. Families are independent — an
+ * unreachable kascov leaves the EVM rows and their tokens untouched, and an
+ * unreachable EVM side never hides a KCC-20 row. A row that is not a well-formed
+ * record is skipped and counted, never fatal to the rest.
+ */
+export function mergeKcc20SwapHistory(
+  evm: { swaps: SwapHistoryRecord[]; degraded: SwapHistoryDegradation[] },
+  kcc20: Kcc20SwapFamily | null,
+): { swaps: SwapHistoryRecord[]; degraded: SwapHistoryDegradation[] } {
+  if (!kcc20) return evm;
+  const degraded = [...evm.degraded];
+  let unattributed = kcc20.unattributed;
+  const rows: SwapHistoryRecord[] = [];
+  for (const s of kcc20.swaps) {
+    try {
+      if (
+        typeof s.id === "string" &&
+        Number.isFinite(s.timestampMs) &&
+        s.fromSymbol &&
+        s.toSymbol
+      )
+        rows.push(s);
+      else unattributed++;
+    } catch {
+      unattributed++;
+    }
+  }
+  if (kcc20.health === "unreachable")
+    degraded.push("swap_history_kcc20_unavailable");
+  if (kcc20.health === "truncated") degraded.push("swap_history_kcc20_partial");
+  if (unattributed > 0) degraded.push("swap_history_kcc20_unattributed");
+  if (kcc20.braidUnread) degraded.push("swap_history_kcc20_braid_unread");
+  return { swaps: [...evm.swaps, ...rows], degraded };
 }
 
 /** Chains whose swap history the feed reads, in feed order. */

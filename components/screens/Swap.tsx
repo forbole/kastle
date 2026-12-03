@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { memo, useCallback, useMemo, useState } from "react";
 import useSWR from "swr";
 import {
   Address,
@@ -31,8 +31,17 @@ import {
   AmountInput,
   formatAmount,
   formatUsd,
+  rpcErrorCode,
 } from "@/components/swap-bridge/ui";
+import { buildDiagnosticReport, DiagnosticReport } from "@/lib/diagnostics";
 import BottomNav, { ActivityHeaderButton } from "@/components/BottomNav";
+import SwapFamilyTabs, {
+  hasFamilyRow,
+  type SwapFamilyTab,
+  type SwapProviderTab,
+  inFamily,
+  visibleTabs,
+} from "@/components/screens/asset-selector/SwapFamilyTabs";
 import { NetworkType } from "@/contexts/SettingsContext";
 import useSwitchNetwork from "@/hooks/useSwitchNetwork";
 import useEvmAddress from "@/hooks/evm/useEvmAddress";
@@ -68,6 +77,7 @@ import {
 } from "@/lib/evm/swap/swapExecutor";
 import {
   computeSwapKastleFee,
+  kronKastleFeeTerms,
   swapMinReceived,
   swapPathAmountIn,
 } from "@/lib/swap-bridge-quote";
@@ -76,10 +86,70 @@ import {
   SwapFeeFootnote,
   SwapFeeSummary,
 } from "@/components/swap-bridge/swap-fee-summary";
+import kaspaIcon from "@/assets/images/network-logos/kaspa.svg";
+import { useFeatureFlags } from "@/hooks/useFeatureFlags.ts";
+import useKaspaBalance from "@/hooks/wallet/useKaspaBalance";
+import useKaspaHotWalletSigner from "@/hooks/wallet/useKaspaHotWalletSigner";
+import useKcc20Tokens from "@/lib/kcc20/useKcc20Tokens";
+import { useSettings } from "@/hooks/useSettings";
+import {
+  hiddenTokensKey,
+  swapRowHideId,
+  useVisibleTokens,
+} from "@/lib/hidden-tokens";
+import { useKcc20Price } from "@/lib/kcc20/useKcc20Price";
+import { decimalsError, Kcc20Family } from "@/lib/kcc20";
+import { useBraidListing, useBraidRoutable } from "@/hooks/swap/braidListing";
+import {
+  L1Leg,
+  L1ProviderId,
+  L1_PROVIDERS,
+  isL1Enabled,
+  l1SettlingLabel,
+  kronListing,
+  useL1Provider,
+} from "@/hooks/swap/l1Providers";
+import type { L1SwapHandlers } from "@/hooks/swap/l1Types";
+import {
+  L1FeeRows,
+  L1ProviderRows,
+  L1WalletRows,
+} from "@/components/swap-bridge/l1Rows";
+import { useBraidSwap } from "@/hooks/swap/useBraidSwap";
+import { useKassealSwap } from "@/hooks/swap/useKassealSwap";
+import { useKassealListing } from "@/hooks/swap/kassealListing";
+import { useKaspaRocketSwap } from "@/hooks/swap/useKaspaRocketSwap";
+import {
+  useKaspaRocketCatalogue,
+  useKaspaRocketListing,
+} from "@/hooks/swap/kasparocketListing";
+import useKassealTokens from "@/lib/kasseal/useKassealTokens";
+import { kassealQuoteClient, kassealTradeDeps } from "@/lib/kasseal/build";
+import { KCC20_LEDGER_UNSUPPORTED_MESSAGE } from "@/lib/wallet/sign-script";
+import { restApis } from "@/components/screens/Settings";
+import {
+  assertKronVerified,
+  buildKronSwap,
+  fetchKronMarkets,
+  kronErrorCopy,
+  submitKronSwap,
+} from "@/lib/kcc20/swap";
 
-type ChainKey = "kasplex" | "igra";
+// A closed sheet must not redraw its rows on every Swap render.
+const SwapTokenSheet = memo(TokenSheet);
+
+type EvmChainKey = "kasplex" | "igra";
+// "kaspa" is L1: KAS and KCC-20 tokens traded on their KRON bonding curve.
+type ChainKey = EvmChainKey | "kaspa";
 const CHAINS = { kasplex: kasplexMainnet, igra: igraMainnet };
+// The hex chain id useErc20Assets keys its rows by, so swap rows hide by
+// the same erc20:<chain>:<addr> id the dashboard writes.
+const CHAIN_HEX: Record<string, string> = {
+  kasplex: numberToHex(kasplexMainnet.id),
+  igra: numberToHex(igraMainnet.id),
+};
 const NATIVE = "native";
+const KAS_DECIMALS = 8;
 const WKAS_ABI = parseAbi([
   "function deposit() payable",
   "function withdraw(uint256 wad)",
@@ -103,8 +173,27 @@ const SWAP_PROXY_ABI = [
   },
 ] as const;
 
-/** `rawBalance` is the numeric balance (formatted `balance` is for display). */
-type SwapToken = SheetToken & { decimals: number; rawBalance?: number };
+/**
+ * `rawBalance` is the numeric balance (formatted `balance` is for display).
+ * `family` is set on a KCC-20 row: the pieces its balance counts.
+ */
+type SwapToken = SheetToken & {
+  decimals: number;
+  rawBalance?: number;
+  family?: Kcc20Family;
+  /** Set on a row only that provider lists (KaspaRocket's catalogue). */
+  onlyOn?: SwapProviderTab;
+};
+
+const swapHideId = (t: SwapToken) => swapRowHideId(t, CHAIN_HEX[t.chain]);
+
+/** A Kaspa L1 row as the provider list reads it; undefined off L1. */
+const toL1Leg = (t?: SwapToken): L1Leg | undefined =>
+  t?.chain !== "kaspa"
+    ? undefined
+    : t.address
+      ? { type: "KCC20", covenantId: t.address }
+      : { type: "KAS" };
 type ProviderQuote = {
   provider: SwapProvider;
   feeBps?: bigint;
@@ -145,18 +234,49 @@ const TOOLTIPS = {
 const NETWORK_FEE_ERROR = "Oh, you need more for the network fees";
 
 export default function Swap() {
-  const { networkId } = useRpcClientStateful();
+  const { networkId, rpcClient } = useRpcClientStateful();
   const isMainnet = (networkId ?? NetworkType.Mainnet) === NetworkType.Mainnet;
   const { switchKaspaNetwork } = useSwitchNetwork();
   const [mainnetPromptDismissed, setMainnetPromptDismissed] = useState(false);
-  const { wallet } = useWalletManager();
+  const { wallet, account } = useWalletManager();
   const evmAddress = useEvmAddress();
   const signer = useEvmHotWalletSigner();
   const { kaspaPrice } = useKaspaPrice();
   const { emitSwapCompleted } = useAnalytics();
+  const kaspaSigner = useKaspaHotWalletSigner();
+  const kasBalance = useKaspaBalance(account?.address);
+  const flags = useFeatureFlags();
+  const { isKcc20Enabled } = flags;
+  // Ledger cannot sign v1 covenant transactions.
+  const kronEnabled = isKcc20Enabled && isMainnet && wallet?.type !== "ledger";
+  const { data: kronMarkets } = useSWR(
+    kronEnabled ? "kronMarkets" : null,
+    fetchKronMarkets,
+    { refreshInterval: 60_000 },
+  );
+  const { data: kcc20Tokens } = useKcc20Tokens(
+    kronEnabled ? account?.address : undefined,
+  );
+  // Braid routes the tokens that left their curve; one SWR entry feeds both.
+  const braidNetwork = kronEnabled ? networkId : undefined;
+  const braidListing = useBraidListing(braidNetwork);
+  const braidRoutable = useBraidRoutable(braidNetwork);
+  // Off: no listing, so Kasseal routes nothing and is never the default.
+  const kassealOn = kronEnabled && flags.isKassealEnabled;
+  const kassealRoutable = useKassealListing(kassealOn);
+  const { data: kassealTokens } = useKassealTokens(undefined, kassealOn);
+  // KaspaRocket's catalogue tokens with a pool: picker rows only. Routing
+  // still asks useKaspaRocketListing below, as before.
+  const kaspaRocketOn = kronEnabled && flags.isKaspaRocketEnabled;
+  const kaspaRocketCatalogue = useKaspaRocketCatalogue(
+    networkId,
+    kaspaRocketOn,
+  );
 
   const [chainKey, setChainKey] = useState<ChainKey>("igra");
-  const chain = CHAINS[chainKey];
+  const isKron = chainKey === "kaspa";
+  // The EVM hooks below always run; on Kaspa L1 their results go unused.
+  const chain = CHAINS[isKron ? "igra" : chainKey];
   const chainHex = numberToHex(chain.id) as Hex;
   const client = useMemo(
     () =>
@@ -202,7 +322,7 @@ export default function Swap() {
           a.address.toLowerCase() === address.toLowerCase(),
       )?.image;
     const list: SwapToken[] = [];
-    for (const key of ["kasplex", "igra"] as ChainKey[]) {
+    for (const key of ["kasplex", "igra"] as EvmChainKey[]) {
       const c = CHAINS[key];
       const hex = numberToHex(c.id) as Hex;
       const native = nativeBalances?.[hex]?.balance;
@@ -266,8 +386,142 @@ export default function Swap() {
           rawBalance: erc20Raw(hex, wrapped),
         });
     }
+    if (kronEnabled) {
+      list.push({
+        key: `kaspa:${NATIVE}`,
+        chain: "kaspa",
+        symbol: "KAS",
+        decimals: KAS_DECIMALS,
+        image: kaspaIcon,
+        chainImage: kaspaIcon,
+        balance:
+          kasBalance === undefined ? undefined : formatAmount(kasBalance, 8),
+        rawBalance: kasBalance,
+      });
+      // `address` carries the covenant id. Registry display fields; the
+      // quote refuses a token whose entry does not verify.
+      for (const m of kronMarkets ?? []) {
+        // KRON sells legacy pieces only, so a standard row for the same
+        // covenant must not count towards the displayed balance.
+        const legacyRows = kcc20Tokens?.filter(
+          (t) => t.covenantId === m.covenantId && t.family === "kron-legacy",
+        );
+        const raw =
+          legacyRows && legacyRows.length > 0
+            ? Number(
+                formatUnits(
+                  legacyRows.reduce((s, t) => s + t.spendable, 0n),
+                  m.entry.decimals,
+                ),
+              )
+            : undefined;
+        list.push({
+          key: `kaspa:${m.covenantId}`,
+          chain: "kaspa",
+          symbol: m.entry.symbol,
+          address: m.covenantId,
+          decimals: m.entry.decimals,
+          image: m.entry.logoURI,
+          chainImage: kaspaIcon,
+          balance: raw === undefined ? undefined : formatAmount(raw, 8),
+          rawBalance: raw,
+          family: "kron-legacy",
+        });
+      }
+      // Braid decides whether a graduated token trades; the registry, what
+      // it is called. A curve row for the same covenant wins.
+      const listed = new Set(kronMarkets?.map((m) => m.covenantId));
+      const graduates = new Map(
+        kronMarkets?.graduated.map((g) => [g.covenantId, g.entry] as const),
+      );
+      for (const b of braidListing ?? []) {
+        if (listed.has(b.covenantId)) continue;
+        const grad =
+          b.family === "kron-legacy" ? graduates.get(b.covenantId) : undefined;
+        const held = kcc20Tokens?.filter(
+          (t) => t.covenantId === b.covenantId && t.family === b.family,
+        );
+        // Braid's built-in KRON pools carry no decimals: only a held row of
+        // the same family supplies them. With neither, the row is left out,
+        // and the covenant stays unlisted so a later list may still add it.
+        const decimals =
+          grad?.decimals ??
+          b.decimals ??
+          held?.find((t) => t.meta)?.meta?.decimals;
+        if (decimals == null) continue;
+        listed.add(b.covenantId);
+        const raw =
+          held && held.length > 0
+            ? Number(
+                formatUnits(
+                  held.reduce((s, t) => s + t.spendable, 0n),
+                  decimals,
+                ),
+              )
+            : undefined;
+        list.push({
+          key: `kaspa:${b.covenantId}`,
+          chain: "kaspa",
+          symbol: grad?.symbol ?? b.symbol,
+          address: b.covenantId,
+          decimals,
+          image: grad?.logoURI ?? b.logo,
+          chainImage: kaspaIcon,
+          balance: raw === undefined ? undefined : formatAmount(raw, 8),
+          rawBalance: raw,
+          family: b.family,
+        });
+      }
+      // KaspaRocket's catalogue page adds the pooled tokens no list above
+      // has; a KRON or Braid row for the same covenant wins. Its family is
+      // the held one, so the sell balance counts the right pieces.
+      for (const r of kaspaRocketCatalogue ?? []) {
+        if (listed.has(r.tokenId)) continue;
+        listed.add(r.tokenId);
+        const held = kcc20Tokens?.filter((t) => t.covenantId === r.tokenId);
+        const family =
+          held?.find((t) => t.spendable > 0n)?.family ??
+          held?.[0]?.family ??
+          "kcc20-standard";
+        const mine = held?.filter((t) => t.family === family);
+        const raw =
+          mine && mine.length > 0
+            ? Number(
+                formatUnits(
+                  mine.reduce((s, t) => s + t.spendable, 0n),
+                  r.decimals,
+                ),
+              )
+            : undefined;
+        list.push({
+          key: `kaspa:${r.tokenId}`,
+          chain: "kaspa",
+          symbol: r.ticker,
+          address: r.tokenId,
+          decimals: r.decimals,
+          image: r.image,
+          chainImage: kaspaIcon,
+          balance: raw === undefined ? undefined : formatAmount(raw, 8),
+          rawBalance: raw,
+          family,
+          onlyOn: "kasparocket",
+        });
+      }
+    }
     return list;
-  }, [zealousKasplex, zealousIgra, assets, nativeBalances, erc20Balances]);
+  }, [
+    zealousKasplex,
+    zealousIgra,
+    assets,
+    nativeBalances,
+    erc20Balances,
+    kronEnabled,
+    kronMarkets,
+    braidListing,
+    kaspaRocketCatalogue,
+    kcc20Tokens,
+    kasBalance,
+  ]);
 
   const [tokenInKey, setTokenInKey] = useState<string | undefined>(
     `igra:${NATIVE}`,
@@ -277,6 +531,45 @@ export default function Swap() {
   );
   const tokenIn = tokens.find((t) => t.key === tokenInKey);
   const tokenOut = tokens.find((t) => t.key === tokenOutKey);
+  // The L1 provider: KRON for a curve token, Braid for one only it lists.
+  const l1In = toL1Leg(tokenIn);
+  const l1Out = toL1Leg(tokenOut);
+  // KaspaRocket routes on held tokens and the picked one; its catalogue
+  // (useKaspaRocketCatalogue above) only adds picker rows.
+  const kaspaRocketHeld = useMemo(
+    () => (kcc20Tokens ?? []).map((t) => t.covenantId),
+    [kcc20Tokens],
+  );
+  const kaspaRocketRoutable = useKaspaRocketListing(
+    networkId,
+    kaspaRocketOn,
+    kaspaRocketHeld,
+    (l1In?.type === "KCC20"
+      ? l1In
+      : l1Out?.type === "KCC20"
+        ? l1Out
+        : undefined
+    )?.covenantId,
+  );
+  const l1Listings = useMemo(
+    () => ({
+      kasseal: kassealRoutable,
+      kron: kronListing(kronMarkets),
+      braid: braidRoutable,
+      kasparocket: kaspaRocketRoutable,
+    }),
+    [kassealRoutable, kronMarkets, braidRoutable, kaspaRocketRoutable],
+  );
+  const [l1ProviderId, setL1ProviderId] = useL1Provider(
+    l1In,
+    l1Out,
+    networkId,
+    l1Listings,
+  );
+  const l1Supporting = L1_PROVIDERS.filter(
+    (p) =>
+      isL1Enabled(p, flags) && p.supports(l1In, l1Out, networkId, l1Listings),
+  );
   const [amount, setAmount] = useState("");
   const [slippage, setSlippage] = useState(SLIPPAGES[0]);
   const [customSlippageInput, setCustomSlippageInput] = useState("");
@@ -285,6 +578,8 @@ export default function Swap() {
     "in" | "out" | "provider" | "slippage" | "fee"
   >();
   const [submitting, setSubmitting] = useState(false);
+  // the last failed submit's "Copy logs"; null: scrubbing failed, no control
+  const [report, setReport] = useState<DiagnosticReport | null>();
 
   const isNativeIn = !tokenIn?.address;
   const isNativeOut = !tokenOut?.address;
@@ -311,7 +606,7 @@ export default function Swap() {
 
   // Balance of the input token plus native, for the network-fee check.
   const { data: balances } = useSWR(
-    evmAddress && tokenIn
+    !isKron && evmAddress && tokenIn
       ? ["swapBalances", chainHex, tokenIn.key, evmAddress]
       : null,
     async () => {
@@ -331,7 +626,7 @@ export default function Swap() {
 
   const samePair = !!tokenIn && tokenIn.key === tokenOut?.key;
   const { data: quotes, isLoading: quotesLoading } = useSWR(
-    isMainnet && tokenOut && rawIn > 0n && !samePair && !isWrapPair
+    !isKron && isMainnet && tokenOut && rawIn > 0n && !samePair && !isWrapPair
       ? ["swapQuotes", chainHex, routeIn, routeOut, rawIn.toString()]
       : null,
     () =>
@@ -410,6 +705,125 @@ export default function Swap() {
     best ??
     supported[0];
 
+  // Sell balance: the row's own family only (a curve row: legacy pieces),
+  // summed across rows (one per commitment).
+  const kronHeld = kcc20Tokens
+    ?.filter(
+      (t) => t.covenantId === tokenIn?.address && t.family === tokenIn?.family,
+    )
+    .reduce((s, t) => s + t.spendable, 0n);
+  const kronBalanceIn = isNativeIn
+    ? kasBalance === undefined
+      ? undefined
+      : BigInt(Math.round(kasBalance * 10 ** KAS_DECIMALS))
+    : kcc20Tokens && (kronHeld ?? 0n);
+  const braidSwap = useBraidSwap({
+    enabled: isKron && l1ProviderId === "braid",
+    isMainnet,
+    tokenIn,
+    tokenOut,
+    rawIn,
+    balanceIn: kronBalanceIn,
+    slippage,
+    publicKey: account?.publicKeys?.[0],
+    isLedger: wallet?.type === "ledger",
+    sign: kaspaSigner?.signBraidDeposit,
+    onSubmitted: () => setAmount(""),
+  });
+  const kassealSide = isNativeIn ? "buy" : "sell";
+  const kassealSwap = useKassealSwap({
+    side: kassealSide,
+    // Only the chosen provider quotes: no token, no request.
+    token:
+      isKron && l1ProviderId === "kasseal"
+        ? kassealTokens?.find(
+            (t) => t.covenantId === (isNativeIn ? tokenOut : tokenIn)?.address,
+          )
+        : undefined,
+    amountUnits: rawIn,
+    address: account?.address,
+    network: networkId ?? NetworkType.Mainnet,
+    wallet:
+      kassealSide === "buy"
+        ? { kasSompi: kronBalanceIn }
+        : { tokenUnits: kronBalanceIn },
+    slippage,
+    quoteClient: kassealQuoteClient,
+    trade: kassealTradeDeps({
+      network: networkId ?? NetworkType.Mainnet,
+      covenantId: (isNativeIn ? tokenOut : tokenIn)?.address,
+      side: kassealSide,
+      amountIn: rawIn,
+      slippage,
+      trader: account?.address,
+    }),
+    signer: kaspaSigner,
+  });
+  const kaspaRocketToken = isNativeIn ? tokenOut : tokenIn;
+  const kaspaRocketSwap = useKaspaRocketSwap({
+    on: flags.isKaspaRocketEnabled,
+    // Only the chosen provider quotes: inactive, no request.
+    active: isKron && l1ProviderId === "kasparocket",
+    side: kassealSide,
+    tokenId: kaspaRocketToken?.address,
+    tokenDecimals: kaspaRocketToken?.decimals,
+    amountUnits: rawIn,
+    address: account?.address,
+    publicKey: account?.publicKeys?.[0],
+    network: networkId ?? NetworkType.Mainnet,
+    balanceIn: kronBalanceIn,
+    slippage,
+    signer: kaspaSigner,
+  });
+  // Every L1 provider but KRON hands the screen this one contract; such a
+  // pair never reads KRON's quote: the row names the venue it shows.
+  const l1Handlers: Partial<Record<L1ProviderId, L1SwapHandlers>> = {
+    kasseal: kassealSwap,
+    braid: braidSwap,
+    kasparocket: kaspaRocketSwap,
+  };
+  const l1 = isKron ? l1Handlers[l1ProviderId] : undefined;
+  const l1NetworkFee = l1?.feeLines.find((l) => l.name === "Network");
+  // KRON: KAS -> token is a curve buy, token -> KAS a sell; token <-> token has no route.
+  const kronMarket =
+    isKron && !l1
+      ? kronMarkets?.find(
+          (m) => m.covenantId === (isNativeIn ? tokenOut : tokenIn)?.address,
+        )
+      : undefined;
+  const kronSide = isNativeIn ? "buy" : "sell";
+  const kronPair = !!kronMarket && isNativeIn !== isNativeOut;
+  // Built with no minOut only to quote and size the network fee; confirm
+  // rebuilds against the live curve with the slippage floor.
+  const {
+    data: kronBuilt,
+    error: kronError,
+    isLoading: kronLoading,
+  } = useSWR(
+    kronMarket && kronPair && rawIn > 0n && account && rpcClient
+      ? [
+          "kronSwap",
+          kronMarket.covenantId,
+          kronSide,
+          rawIn.toString(),
+          account.address,
+        ]
+      : null,
+    async () => {
+      await assertKronVerified(kronMarket!, restApis[NetworkType.Mainnet]);
+      return buildKronSwap({
+        rpc: rpcClient!,
+        market: kronMarket!,
+        side: kronSide,
+        amountIn: rawIn,
+        minOut: 0n,
+        address: account!.address,
+      });
+    },
+    { refreshInterval: 15_000 },
+  );
+  const kronQuote = kronError ? undefined : kronBuilt?.quote;
+
   const gas = isWrapPair
     ? isUnwrap
       ? SWAP_GAS_ESTIMATES.UNWRAP
@@ -422,22 +836,49 @@ export default function Swap() {
       (isNativeIn ? 0n : SWAP_GAS_ESTIMATES.APPROVAL);
   const { data: networkFeeWei } = useFeeEstimateByGas(gas, chainHex);
 
+  // KCC-20 tokens have no price feed: their USD rows stay hidden.
   const { price: erc20PriceIn } = useErc20Price(
     chainHex,
-    tokenIn?.address as Address | undefined,
+    isKron ? undefined : (tokenIn?.address as Address | undefined),
   );
   const { price: erc20PriceOut } = useErc20Price(
     chainHex,
-    tokenOut?.address as Address | undefined,
+    isKron ? undefined : (tokenOut?.address as Address | undefined),
   );
-  const priceIn = isNativeIn ? kaspaPrice : erc20PriceIn;
-  const priceOut = isNativeOut ? kaspaPrice : erc20PriceOut;
+  // A Braid pair's KCC-20 leg is priced as its dashboard row is. With no
+  // such leg the standard family without meta fetches nothing.
+  const l1Token = l1 ? (isNativeIn ? tokenOut : tokenIn) : undefined;
+  const { priceUsd: l1TokenPrice } = useKcc20Price({
+    covenantId: l1Token?.address ?? "",
+    family: l1Token?.family ?? "kcc20-standard",
+    meta: l1Token && {
+      symbol: l1Token.symbol,
+      name: l1Token.symbol,
+      decimals: l1Token.decimals,
+    },
+  });
+  const priceIn = isNativeIn
+    ? kaspaPrice
+    : l1
+      ? (l1TokenPrice ?? 0)
+      : erc20PriceIn;
+  const priceOut = isNativeOut
+    ? kaspaPrice
+    : l1
+      ? (l1TokenPrice ?? 0)
+      : erc20PriceOut;
 
   const amountNum = Number(amount) || 0;
+  // What the user receives, before slippage.
+  const netOut = isKron
+    ? l1
+      ? l1.quote?.amountOut
+      : kronQuote?.amountOut
+    : selected?.netAmountOut;
   const outNum = isWrapPair
     ? amountNum
-    : selected?.netAmountOut !== undefined && tokenOut
-      ? Number(formatUnits(selected.netAmountOut, tokenOut.decimals))
+    : netOut !== undefined && tokenOut
+      ? Number(formatUnits(netOut, tokenOut.decimals))
       : undefined;
   const usdIn = amountNum * priceIn;
   const usdOut = (outNum ?? 0) * priceOut;
@@ -453,7 +894,7 @@ export default function Swap() {
     !!selected?.provider.proxyAddress &&
     selected.netAmountOut === undefined;
 
-  const { kastleFeeBps, kastleFeeSymbol, kastleFee } = computeSwapKastleFee({
+  const evmFee = computeSwapKastleFee({
     viaFeeCollector,
     feeBps,
     partnerFeeBps,
@@ -465,13 +906,67 @@ export default function Swap() {
     tokenOutDecimals: tokenOut?.decimals ?? 18,
     tokenOutSymbol: tokenOut?.symbol,
   });
+  // KRON's fee is a KAS output on the swap tx itself. A floored KRON fee is
+  // stated as the 0.2 KAS minimum, never as the floor divided by the amount
+  // ("20%" at 1 KAS, "6.67%" at 3 KAS).
+  const kronFeeTerms =
+    !l1 && isKron && kronQuote ? kronKastleFeeTerms(kronQuote) : undefined;
+  const kastleFeeMinimum =
+    kronFeeTerms?.minimum !== undefined
+      ? `${formatAmount(Number(formatUnits(kronFeeTerms.minimum, KAS_DECIMALS)))} KAS`
+      : undefined;
+  const { kastleFeeBps, kastleFeeSymbol, kastleFee } = l1
+    ? {
+        kastleFeeBps: l1.kastleFeeBps,
+        kastleFeeSymbol: "KAS",
+        kastleFee: l1.feeLines.find((l) => l.name === "Kastle")?.amount ?? 0,
+      }
+    : isKron
+      ? {
+          kastleFeeBps: kronFeeTerms?.bps ?? 0,
+          kastleFeeSymbol: "KAS",
+          kastleFee: kronQuote
+            ? Number(formatUnits(kronQuote.kastleFee, KAS_DECIMALS))
+            : 0,
+        }
+      : evmFee;
 
   const error = (() => {
+    // Ledger cannot sign a Braid deposit input either.
+    if (l1 && wallet?.type === "ledger")
+      return KCC20_LEDGER_UNSUPPORTED_MESSAGE;
     if (wallet?.type === "ledger")
       return "Ledger doesn’t support swap currently.";
     if (!isMainnet) return "Swap is only available on mainnet.";
+    // parseUnits rounds excess decimals: "0.6" of a 0-decimal token would swap 1.
+    if (isKron && tokenIn) {
+      const tooPrecise = decimalsError(
+        amount,
+        tokenIn.decimals,
+        tokenIn.symbol,
+      );
+      if (tooPrecise) return tooPrecise;
+    }
     if (rawIn === 0n || !tokenOut) return undefined;
     if (samePair) return "Unsupported token pair";
+    if (isKron) {
+      // A Braid pair is never judged by KRON's market. A pair still
+      // settling is the confirm button's to say.
+      if (l1) return l1.pending ? undefined : l1.extraErrorMessage;
+      if (!kronPair) return "Unsupported token pair";
+      // A buy spends the curve fee and network fee on top of the amount in.
+      const kronSpend = isNativeIn
+        ? rawIn + (kronQuote?.curveFee ?? 0n) + (kronBuilt?.fee ?? 0n)
+        : rawIn;
+      if (kronBalanceIn !== undefined && kronSpend > kronBalanceIn)
+        return "Oh, you don't have enough funds";
+      if (kronError)
+        return kronErrorCopy(
+          kronError,
+          "Unable to get a quote. Please try again.",
+        );
+      return undefined;
+    }
     if (balances && rawIn > balances.input)
       return "Oh, you don't have enough funds";
     if (balances && networkFeeWei !== undefined) {
@@ -484,17 +979,101 @@ export default function Swap() {
     return undefined;
   })();
 
-  const pickToken = (side: "in" | "out", t: SheetToken) => {
-    const setThis = side === "in" ? setTokenInKey : setTokenOutKey;
-    const setOther = side === "in" ? setTokenOutKey : setTokenInKey;
-    if (t.chain !== chainKey) {
-      // Both legs live on one chain: switching chain resets the other side.
-      setChainKey(t.chain as ChainKey);
-      setOther(side === "in" ? undefined : `${t.chain}:${NATIVE}`);
-    }
-    setThis(t.key);
-    setProviderName(undefined);
-  };
+  const pickToken = useCallback(
+    (side: "in" | "out", t: SheetToken) => {
+      const setThis = side === "in" ? setTokenInKey : setTokenOutKey;
+      const setOther = side === "in" ? setTokenOutKey : setTokenInKey;
+      if (t.chain !== chainKey) {
+        // Both legs live on one chain: switching chain resets the other side.
+        setChainKey(t.chain as ChainKey);
+        setOther(side === "in" ? undefined : `${t.chain}:${NATIVE}`);
+      }
+      setThis(t.key);
+      setProviderName(undefined);
+    },
+    [chainKey, setProviderName],
+  );
+
+  const [familyPick, setFamily] = useState<SwapFamilyTab>("all");
+  // Provider tabs: the same gates and routable sets the L1 providers use.
+  const familyTabs = useMemo(
+    () =>
+      visibleTabs({
+        kasseal: kassealOn,
+        kasparocket: kaspaRocketOn,
+      }),
+    [kassealOn, kaspaRocketOn],
+  );
+  // The KaspaRocket tab also shows its catalogue rows; routing does not read
+  // this, only l1Listings.
+  const coverage = useMemo(
+    () => ({
+      kasseal: kassealRoutable,
+      kasparocket:
+        kaspaRocketCatalogue && kaspaRocketCatalogue.length > 0
+          ? new Set([
+              ...(kaspaRocketRoutable ?? []),
+              ...kaspaRocketCatalogue.map((r) => r.tokenId),
+            ])
+          : kaspaRocketRoutable,
+    }),
+    [kassealRoutable, kaspaRocketRoutable, kaspaRocketCatalogue],
+  );
+  // A provider switched off mid-session takes its tab with it: back to All.
+  const family = familyTabs.some((t) => t.key === familyPick)
+    ? familyPick
+    : "all";
+  // Each side's rows, rebuilt only when the list or a picked key changes.
+  // Tokens hidden on the dashboard leave both sheets (display only: the pair
+  // still resolves from `tokens`). Native rows have no hide id and stay.
+  const [settings] = useSettings();
+  const { items: shownTokens = tokens } = useVisibleTokens(
+    hiddenTokensKey(settings?.networkId, account?.address),
+    tokens,
+    swapHideId,
+  );
+  const sideTokens = useMemo(
+    () => ({
+      in: shownTokens
+        .filter((t) => (t.rawBalance ?? 0) > 0)
+        .map((t) => ({ ...t, disabled: t.key === tokenOutKey })),
+      out: shownTokens.map((t) => ({ ...t, disabled: t.key === tokenInKey })),
+    }),
+    [shownTokens, tokenInKey, tokenOutKey],
+  );
+  const sheets = useMemo(
+    () =>
+      (["in", "out"] as const).map((side) => ({
+        side,
+        tokens: sideTokens[side].filter((t) => inFamily(t, family, coverage)),
+        tabs: chainKey === "kaspa" && (
+          <SwapFamilyTabs
+            tabs={familyTabs}
+            value={family}
+            onChange={setFamily}
+            empty={!hasFamilyRow(sideTokens[side], family, coverage)}
+          />
+        ),
+        onSelect: (t: SheetToken) => pickToken(side, t),
+      })),
+    [sideTokens, family, familyTabs, coverage, chainKey, pickToken],
+  );
+  const closeSheet = useCallback(() => setSheet(undefined), []);
+  const sheetChains = useMemo(
+    () => [
+      { key: "kasplex", label: "Kasplex", image: CHAINS.kasplex.icon },
+      { key: "igra", label: "Igra", image: CHAINS.igra.icon },
+      ...(kronEnabled
+        ? [{ key: "kaspa", label: "Kaspa", image: kaspaIcon }]
+        : []),
+    ],
+    [kronEnabled],
+  );
+  const onSheetChain = useCallback((k: string) => {
+    setChainKey(k as ChainKey);
+    setTokenInKey(`${k}:${NATIVE}`);
+    setTokenOutKey(undefined);
+  }, []);
 
   const flip = () => {
     if (!tokenOutKey) return;
@@ -530,6 +1109,7 @@ export default function Swap() {
         }),
       });
     setSubmitting(true);
+    setReport(undefined);
     try {
       const account = toAccount({
         address: evmAddress,
@@ -606,35 +1186,107 @@ export default function Swap() {
       console.error(e);
       toast.error("Swap failed. Please try again.");
       trackSwap("failed");
+      setReport(
+        buildDiagnosticReport("swap", e, () => ({
+          code: rpcErrorCode(e),
+          chainId: chain.id,
+          provider: provider?.name ?? "wrap",
+          extensionVersion: browser.runtime.getManifest().version,
+          walletType: wallet?.type,
+        })),
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
-  const loading = !isWrapPair && quotesLoading && supported.length === 0;
+  const onConfirmKron = async () => {
+    if (!kronMarket || !kronQuote || !kaspaSigner || !rpcClient || !account)
+      return;
+    const trackSwap = (status: "success" | "failed") =>
+      emitSwapCompleted({
+        status,
+        chainId: "l1",
+        from: tokenIn?.address ?? null,
+        to: tokenOut?.address ?? null,
+        router: "kron",
+        sender: account.address,
+        value_native: amountNum,
+        native_asset: tokenIn?.symbol ?? "",
+        ...(usdIn > 0 && { value_usd: usdIn }),
+        ...(kastleFee > 0 && { fee_amount: kastleFee, fee_asset: "KAS" }),
+      });
+    setSubmitting(true);
+    setReport(undefined);
+    try {
+      await assertKronVerified(kronMarket, restApis[NetworkType.Mainnet]);
+      // Re-quoted against the live curve; refuses below the slippage floor.
+      // A rebuild keeps the reviewed minOut: a fresh head that misses it
+      // fails as price-moved, never a wider slippage.
+      const minOut = swapMinReceived(kronQuote.amountOut, slippage);
+      const build = (
+        reuseOutpoint?: { transactionId: string; index: number },
+        direct?: boolean,
+      ) =>
+        buildKronSwap({
+          rpc: rpcClient,
+          market: kronMarket,
+          side: kronSide,
+          amountIn: rawIn,
+          minOut,
+          address: account.address,
+          reuseOutpoint,
+          direct,
+        });
+      const built = await build();
+      toast.info(`Swapping ${tokenIn?.symbol} for ${tokenOut?.symbol}`);
+      await submitKronSwap(kaspaSigner, built, rpcClient, kronMarket, build);
+      toast.success("Swapped successfully!");
+      trackSwap("success");
+      setAmount("");
+    } catch (e) {
+      console.error(e);
+      toast.error(kronErrorCopy(e, "Swap failed. Please try again."));
+      trackSwap("failed");
+      setReport(
+        buildDiagnosticReport("kron-swap", e, {
+          extensionVersion: browser.runtime.getManifest().version,
+          walletType: wallet?.type,
+        }),
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const loading = isKron
+    ? l1
+      ? l1.isLoading && !l1.quote
+      : kronLoading && !kronQuote
+    : !isWrapPair && quotesLoading && supported.length === 0;
+  // Braid's network fee: "at most" on a sell, inside the rate on a buy.
+  const kronNetworkFee = l1
+    ? l1NetworkFee?.display
+    : kronBuilt && !kronError
+      ? `${formatAmount(Number(formatUnits(kronBuilt.fee, KAS_DECIMALS)))} KAS`
+      : undefined;
+  // Braid's quote carries its own floor: the minimum signed into the deposit.
+  const minOut = l1
+    ? l1.minOut
+    : netOut !== undefined
+      ? swapMinReceived(netOut, slippage)
+      : undefined;
   const minReceived = isWrapPair
     ? formatAmount(amountNum)
-    : selected?.netAmountOut !== undefined && tokenOut
-      ? formatAmount(
-          Number(
-            formatUnits(
-              swapMinReceived(selected.netAmountOut, slippage),
-              tokenOut.decimals,
-            ),
-          ),
-        )
+    : minOut !== undefined && tokenOut
+      ? formatAmount(Number(formatUnits(minOut, tokenOut.decimals)))
       : undefined;
   // Hidden when the output token has no price, rather than showing $0.00.
   // Wrap/unwrap is 1:1 with KAS, so value it at the native price.
   const minReceivedUsd = isWrapPair
     ? amountNum * kaspaPrice || undefined
-    : selected?.netAmountOut !== undefined && tokenOut && priceOut > 0
-      ? Number(
-          formatUnits(
-            swapMinReceived(selected.netAmountOut, slippage),
-            tokenOut.decimals,
-          ),
-        ) * priceOut
+    : minOut !== undefined && tokenOut && priceOut > 0
+      ? Number(formatUnits(minOut, tokenOut.decimals)) * priceOut
       : undefined;
 
   return (
@@ -670,7 +1322,8 @@ export default function Swap() {
           symbol={tokenIn?.symbol ?? ""}
           tokenImage={tokenIn?.image}
           chainImage={tokenIn?.chainImage}
-          usd={`$${formatUsd(usdIn)}`}
+          // Nothing typed, or no price: no fiat line. "$0" would claim a value.
+          usd={usdIn > 0 ? formatUsd(usdIn) : undefined}
           onFlip={flip}
           flipDisabled={!tokenOutKey}
         />
@@ -689,7 +1342,7 @@ export default function Swap() {
                     ~ {minReceived} {tokenOut.symbol}
                     {minReceivedUsd !== undefined && (
                       <span className="text-xs text-daintree-400">
-                        (≈ ${formatUsd(minReceivedUsd)} USD)
+                        (≈ {formatUsd(minReceivedUsd)} USD)
                       </span>
                     )}
                   </span>
@@ -712,7 +1365,13 @@ export default function Swap() {
                 noChevron
                 infoOpensRow
               >
-                {networkFeeWei === undefined ? (
+                {isKron ? (
+                  loading ? (
+                    <Skeleton />
+                  ) : (
+                    (kronNetworkFee ?? "-")
+                  )
+                ) : networkFeeWei === undefined ? (
                   <Skeleton />
                 ) : (
                   `${formatAmount(Number(formatEther(networkFeeWei)))} ${nativeSymbol}`
@@ -720,6 +1379,32 @@ export default function Swap() {
               </QuoteRow>
               {isWrapPair ? (
                 <QuoteRow label="Type">{isWrap ? "Wrap" : "Unwrap"}</QuoteRow>
+              ) : isKron ? (
+                <QuoteRow
+                  label="Provider"
+                  tooltip={TOOLTIPS.provider}
+                  // A choice only where more than one provider routes the pair.
+                  onClick={
+                    l1Supporting.length > 1
+                      ? () => setSheet("provider")
+                      : undefined
+                  }
+                >
+                  {L1_PROVIDERS.filter((p) => p.id === l1ProviderId).map(
+                    (p) => (
+                      <React.Fragment key={p.id}>
+                        {p.image && (
+                          <img
+                            src={p.image}
+                            alt=""
+                            className="size-[26px] rounded-full"
+                          />
+                        )}
+                        {p.name}
+                      </React.Fragment>
+                    ),
+                  )}
+                </QuoteRow>
               ) : (
                 <QuoteRow
                   label="Provider"
@@ -758,71 +1443,89 @@ export default function Swap() {
                   </QuoteRow>
                 </>
               )}
+              {l1?.advisory.map((w) => (
+                <p
+                  key={w}
+                  className="flex items-center gap-2 border-t border-daintree-700 px-4 py-3 text-xs font-medium text-daintree-400"
+                >
+                  <i className="hn hn-info-circle text-base" />
+                  {w}
+                </p>
+              ))}
               <SwapFeeFootnote
                 kastleFee={kastleFee}
                 kastleFeeBps={kastleFeeBps}
+                kastleFeeMinimum={kastleFeeMinimum}
               />
             </div>
           )}
       </div>
       <ConfirmButton
         error={error}
+        report={l1 ? l1.report : report}
+        warning={l1?.routeWarning}
         balance={
-          balances && tokenIn
-            ? `${formatAmount(
-                Number(formatUnits(balances.input, tokenIn.decimals)),
-              )} ${tokenIn.symbol}`
-            : undefined
+          isKron
+            ? kronBalanceIn !== undefined && tokenIn
+              ? `${formatAmount(
+                  Number(formatUnits(kronBalanceIn, tokenIn.decimals)),
+                )} ${tokenIn.symbol}`
+              : undefined
+            : balances && tokenIn
+              ? `${formatAmount(
+                  Number(formatUnits(balances.input, tokenIn.decimals)),
+                )} ${tokenIn.symbol}`
+              : undefined
         }
         onMax={
-          balances && tokenIn
-            ? isNativeIn
-              ? networkFeeWei !== undefined
-                ? () =>
-                    setAmount(
-                      formatUnits(
-                        balances.native > networkFeeWei
-                          ? balances.native - networkFeeWei
-                          : 0n,
-                        tokenIn.decimals,
-                      ),
-                    )
-                : undefined
-              : () => setAmount(formatUnits(balances.input, tokenIn.decimals))
-            : undefined
+          isKron
+            ? // KAS Max would need the network and curve fees held back.
+              !isNativeIn && kronBalanceIn !== undefined && tokenIn
+              ? () => setAmount(formatUnits(kronBalanceIn, tokenIn.decimals))
+              : undefined
+            : balances && tokenIn
+              ? isNativeIn
+                ? networkFeeWei !== undefined
+                  ? () =>
+                      setAmount(
+                        formatUnits(
+                          balances.native > networkFeeWei
+                            ? balances.native - networkFeeWei
+                            : 0n,
+                          tokenIn.decimals,
+                        ),
+                      )
+                  : undefined
+                : () => setAmount(formatUnits(balances.input, tokenIn.decimals))
+              : undefined
         }
         disabled={
-          !!error || (!isWrapPair && !selected?.path) || rawIn === 0n || !signer
+          !!error ||
+          rawIn === 0n ||
+          (l1
+            ? !l1.quote || !kaspaSigner || l1.pending
+            : isKron
+              ? !kronQuote || !kaspaSigner
+              : (!isWrapPair && !selected?.path) || !signer)
         }
-        loading={submitting}
-        onClick={onConfirm}
+        loading={submitting || !!l1?.isSigning}
+        label={l1?.pending ? l1SettlingLabel(l1ProviderId) : undefined}
+        onClick={l1 ? l1.onConfirm : isKron ? onConfirmKron : onConfirm}
       />
       <BottomNav />
       <TermsGate kind="Swap" />
 
-      {(["in", "out"] as const).map((side) => (
-        <TokenSheet
-          key={side}
-          open={sheet === side}
-          onClose={() => setSheet(undefined)}
-          chains={[
-            { key: "kasplex", label: "Kasplex", image: CHAINS.kasplex.icon },
-            { key: "igra", label: "Igra", image: CHAINS.igra.icon },
-          ]}
+      {sheets.map((s) => (
+        <SwapTokenSheet
+          key={s.side}
+          open={sheet === s.side}
+          onClose={closeSheet}
+          chains={sheetChains}
           chain={chainKey}
-          onChain={(k) => {
-            setChainKey(k as ChainKey);
-            setTokenInKey(`${k}:${NATIVE}`);
-            setTokenOutKey(undefined);
-          }}
-          tokens={
-            side === "in"
-              ? tokens
-                  .filter((t) => (t.rawBalance ?? 0) > 0)
-                  .map((t) => ({ ...t, disabled: t.key === tokenOutKey }))
-              : tokens.map((t) => ({ ...t, disabled: t.key === tokenInKey }))
-          }
-          onSelect={(t) => pickToken(side, t)}
+          onChain={onSheetChain}
+          tokens={s.tokens}
+          tabs={s.tabs}
+          onSelect={s.onSelect}
           recentKey="local:swap_recent_tokens"
         />
       ))}
@@ -853,7 +1556,24 @@ export default function Swap() {
         onClose={() => setSheet(undefined)}
         tall
       >
-        {(quotes ?? []).map((q) => {
+        {isKron && (
+          <L1ProviderRows
+            providers={L1_PROVIDERS}
+            flags={flags}
+            supporting={l1Supporting}
+            currentId={l1ProviderId}
+            rate={
+              outNum !== undefined && amountNum > 0
+                ? `1 ${tokenIn?.symbol} ≈ ${formatAmount(outNum / amountNum)} ${tokenOut?.symbol}`
+                : undefined
+            }
+            onPick={(id) => {
+              setL1ProviderId(id);
+              setSheet(undefined);
+            }}
+          />
+        )}
+        {(isKron ? [] : (quotes ?? [])).map((q) => {
           const rate =
             q.netAmountOut !== undefined && tokenOut && amountNum > 0
               ? Number(formatUnits(q.netAmountOut, tokenOut.decimals)) /
@@ -942,18 +1662,42 @@ export default function Swap() {
         onClose={() => setSheet(undefined)}
       >
         {/* "Swap fees" row (in the design) is hidden until the quote carries DEX fee data. */}
-        <FeeRow
-          label="Network fees"
-          value={
-            networkFeeWei !== undefined
-              ? `${formatAmount(Number(formatEther(networkFeeWei)))} ${nativeSymbol}`
-              : "-"
-          }
-        />
+        {l1 ? (
+          <>
+            <L1FeeRows lines={l1.feeLines} />
+            <L1WalletRows
+              totalDebit={l1.totalDebit}
+              creditLines={l1.creditLines}
+            />
+          </>
+        ) : (
+          <FeeRow
+            label="Network fees"
+            value={
+              isKron
+                ? (kronNetworkFee ?? "-")
+                : networkFeeWei !== undefined
+                  ? `${formatAmount(Number(formatEther(networkFeeWei)))} ${nativeSymbol}`
+                  : "-"
+            }
+          />
+        )}
+        {isKron && kronQuote && (
+          <FeeRow
+            label="Curve fees"
+            value={`${formatAmount(Number(formatUnits(kronQuote.curveFee, KAS_DECIMALS)))} KAS`}
+            note={
+              kronSide === "buy"
+                ? "Creator and platform fees, paid on top of the amount"
+                : "Creator and platform fees, taken from the KAS you receive"
+            }
+          />
+        )}
         <SwapFeeSummary
           kastleFee={kastleFee}
           kastleFeeSymbol={kastleFeeSymbol}
           kastleFeeBps={kastleFeeBps}
+          kastleFeeMinimum={kastleFeeMinimum}
         />
       </BottomSheet>
     </div>

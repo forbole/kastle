@@ -1,11 +1,13 @@
 import { isKeyringInitialized } from "@/api/background/keyring-status";
 import { ApiRequestWithHost, RPC_ERRORS } from "@/api/message";
 import { ApiUtils } from "@/api/background/utils";
-import { Address, createTransactions } from "@/wasm/core/kaspa";
+import { Address, kaspaToSompi, createTransactions } from "@/wasm/core/kaspa";
 import { SignTxPayloadSchema } from "./utils";
-
-import { parseKaspaSendRequest } from "@/lib/kaspa-send-request";
-export { sendSompiPayloadSchema } from "@/lib/kaspa-send-request";
+import {
+  SEND_KASPA_MANY_METHOD,
+  sendKaspaManyPayloadSchema,
+  sendSompiPayloadSchema,
+} from "@/lib/kaspa-send-request";
 
 const ADDRESS_PREFIX_MAP = {
   mainnet: "kaspa",
@@ -44,27 +46,42 @@ export async function sendSompiHandler(
     return;
   }
 
-  let parsed: ReturnType<typeof parseKaspaSendRequest>;
-  try {
-    parsed = parseKaspaSendRequest(message.payload);
-  } catch (error) {
+  const isMany =
+    typeof message.payload === "object" &&
+    message.payload !== null &&
+    "outputs" in message.payload;
+  const result = isMany
+    ? sendKaspaManyPayloadSchema.safeParse(message.payload)
+    : sendSompiPayloadSchema.safeParse(message.payload);
+  if (!result.success) {
     sendResponse(
-      ApiUtils.createApiResponse(message.id, null, `Invalid payload: ${error}`),
+      ApiUtils.createApiResponse(
+        message.id,
+        null,
+        `Invalid payload: ${result.error.message}`,
+      ),
     );
     return;
   }
 
+  // Validate every recipient address and its network prefix
+  const parsed = result.data;
+  const recipients =
+    "outputs" in parsed
+      ? parsed.outputs
+      : [{ address: parsed.toAddress, amount: parsed.sompi }];
+
   const networkId = (await ApiUtils.getSettings()).networkId;
-  for (const output of parsed.outputs) {
+  for (const { address } of recipients) {
     if (
-      !Address.validate(output.address) ||
-      new Address(output.address).prefix !== ADDRESS_PREFIX_MAP[networkId]
+      !Address.validate(address) ||
+      new Address(address).prefix !== ADDRESS_PREFIX_MAP[networkId]
     ) {
       sendResponse(
         ApiUtils.createApiResponse(
           message.id,
           null,
-          "Invalid output address or network",
+          isMany ? "Invalid output address or network" : "Invalid toAddress",
         ),
       );
       return;
@@ -101,9 +118,9 @@ export async function sendSompiHandler(
     // Create transaction and open signAndBroadcastTx popup
     const { transactions: pendingTxs } = await createTransactions({
       entries,
-      outputs: parsed.outputs.map((output) => ({
-        address: output.address,
-        amount: BigInt(output.amount),
+      outputs: recipients.map(({ address, amount }) => ({
+        address,
+        amount: BigInt(amount),
       })),
       priorityFee: BigInt(parsed.options.priorityFee),
       changeAddress: sender.address,
@@ -133,7 +150,7 @@ export async function sendSompiHandler(
     const pendingTx = pendingTxs[0];
 
     // Open sign and broadcast popup
-    const result = SignTxPayloadSchema.parse({
+    const result = SignTxPayloadSchema.safeParse({
       networkId,
       txJson: pendingTx.transaction.serializeToSafeJSON(),
     });
@@ -141,7 +158,8 @@ export async function sendSompiHandler(
     const url = new URL(browser.runtime.getURL("/popup.html"));
     url.hash = "/sign-and-broadcast-tx";
     url.searchParams.set("requestId", message.id);
-    url.searchParams.set("payload", JSON.stringify(result));
+    url.searchParams.set("payload", JSON.stringify(result.data));
+    if (isMany) url.searchParams.set("method", SEND_KASPA_MANY_METHOD);
 
     // Open the popup and wait for the response
     const response = await ApiUtils.openPopupAndListenForResponse(

@@ -6,17 +6,17 @@ import { useFormContext } from "react-hook-form";
 import { Erc20SendForm } from "./Erc20Send";
 import { twMerge } from "tailwind-merge";
 import spinner from "@/assets/images/spinner.svg";
-import { useSettings } from "@/hooks/useSettings";
-import {
-  isAddress,
-  formatEther,
-  erc20Abi,
-  encodeFunctionData,
-  parseUnits,
-} from "viem";
+import { isAddress, formatEther } from "viem";
 import kasIcon from "@/assets/images/network-logos/kaspa.svg";
 import useFeeEstimate from "@/hooks/evm/useFeeEstimate";
-import { formatToken, truncToDecimals } from "@/lib/utils";
+import { formatToken, formatTokenAmount } from "@/lib/utils";
+import {
+  ERC20_EXCEEDS_BALANCE,
+  erc20AmountFormatError,
+  erc20ExceedsBalance,
+  erc20MaxAmount,
+  erc20TransferData,
+} from "./transfer";
 import useCurrencyValue from "@/hooks/useCurrencyValue";
 import Layer2AssetImage from "@/components/Layer2AssetImage";
 import {
@@ -26,7 +26,7 @@ import {
 } from "@/lib/layer2";
 import useEvmAddress from "@/hooks/evm/useEvmAddress";
 import { useIns } from "@/hooks/ins/useIns";
-import { lookupInsNameOnChain } from "@/lib/ins/insRegistry";
+import { lookupInsNameOnChain, toInsLabel } from "@/lib/ins/insRegistry";
 import useErc20Balance from "@/hooks/evm/useErc20Balance";
 import { Erc20Asset } from "@/contexts/EvmAssets";
 import useEvmKasBalance from "@/hooks/evm/useEvmKasBalance";
@@ -44,7 +44,6 @@ export default function DetailsStep({
   onNext: () => void;
   onBack: () => void;
 }) {
-  const [settings] = useSettings();
   const navigate = useNavigate();
   const {
     register,
@@ -66,22 +65,18 @@ export default function DetailsStep({
 
   const { userInput, address, domain, amount } = watch();
 
-  const payload =
+  const transferData =
     isAddress(address ?? "") && evmAddress
-      ? {
-          account: evmAddress,
-          to: asset.address,
-          data: encodeFunctionData({
-            abi: erc20Abi,
-            functionName: "transfer",
-            args: [
-              address as `0x${string}`,
-              amount
-                ? parseUnits(amount, asset.decimals)
-                : (balanceInfo?.rawBalance ?? 0n),
-            ],
-          }),
-        }
+      ? erc20TransferData(
+          address as `0x${string}`,
+          amount,
+          asset.decimals,
+          balanceInfo?.rawBalance,
+        )
+      : undefined;
+  const payload =
+    transferData && evmAddress
+      ? { account: evmAddress, to: asset.address, data: transferData }
       : undefined;
 
   const { data: estimatedFee } = useFeeEstimate(asset.chainId, payload);
@@ -101,7 +96,7 @@ export default function DetailsStep({
   };
 
   const { price } = useErc20Price(asset.chainId, asset.address);
-  const { amount: tokenCurrency } = useCurrencyValue(price);
+  const { amount: tokenCurrency, code: currencyCode } = useCurrencyValue(price);
 
   const addressValidator = async (value: string | undefined) => {
     const genericErrorMessage = `Invalid EVM address${insEnabled ? " or INS domain" : ""}`;
@@ -112,6 +107,8 @@ export default function DetailsStep({
     const seq = ++resolutionSeq.current;
     setValue("address", undefined);
     setValue("domain", undefined);
+    setValue("resolvedFor", undefined);
+    setValue("resolvedAt", undefined);
     setInsNotice(undefined);
 
     if (!value) return undefined;
@@ -131,7 +128,7 @@ export default function DetailsStep({
         // ...but the destination is only ever the on-chain owner. resolve()
         // is a routing pointer that transferFrom never updates, so it keeps
         // returning the previous owner after a transfer.
-        const onChain = await lookupInsNameOnChain(value);
+        const onChain = await lookupInsNameOnChain(value, asset.chainId);
 
         // A newer keystroke superseded this run -- let that one own the form.
         if (seq !== resolutionSeq.current) return genericErrorMessage;
@@ -140,6 +137,10 @@ export default function DetailsStep({
 
         setValue("address", onChain.address);
         setValue("domain", value);
+        // The Confirm step refuses this address once it is stale or no longer
+        // matches the input it came from.
+        setValue("resolvedFor", toInsLabel(value));
+        setValue("resolvedAt", Date.now());
 
         if (
           record?.address &&
@@ -167,14 +168,24 @@ export default function DetailsStep({
   const gasSymbol = getChainTokenSymbol(asset.chainId);
 
   const amountValidator = async (value: string | undefined) => {
+    const formatError = erc20AmountFormatError(value);
+    if (formatError) return formatError;
+
     const amountNumber = parseFloat(value ?? "0");
 
-    if (amountNumber < 0 || amountNumber > currentBalance) {
+    if (amountNumber < 0) {
       return "Oh, you don’t have enough funds";
     }
 
-    if (amountNumber > currentBalance) {
-      return "Oh, you don't have enough funds to cover the estimated fees";
+    if (
+      erc20ExceedsBalance(
+        value ?? "",
+        asset.decimals,
+        balanceInfo?.rawBalance ?? 0n,
+        currentBalance,
+      )
+    ) {
+      return ERC20_EXCEEDS_BALANCE;
     }
 
     const kasBalance = kasBalanceInfo?.rawBalance ?? 0n;
@@ -198,10 +209,9 @@ export default function DetailsStep({
       return;
     }
 
-    const maxAmount = currentBalance;
     setValue(
       "amount",
-      maxAmount > 0 ? truncToDecimals(maxAmount, 8).toString() : "0",
+      erc20MaxAmount(balanceInfo?.rawBalance, currentBalance, asset.decimals),
       {
         shouldValidate: true,
       },
@@ -217,7 +227,7 @@ export default function DetailsStep({
     } else {
       setValue("amountFiat", undefined);
     }
-  }, [amount, estimatedFee]);
+  }, [amount, estimatedFee, tokenCurrency]);
 
   useEffect(() => {
     trigger("userInput");
@@ -299,7 +309,7 @@ export default function DetailsStep({
           <div className="flex items-center gap-3 text-sm">
             <span className="font-semibold">Balance</span>
             <span className="flex-grow">
-              {formatToken(balance ?? 0)} {asset.symbol}
+              {formatTokenAmount(balance ?? 0)} {asset.symbol}
             </span>
             <button
               className="inline-flex items-center gap-x-2 rounded border border-transparent bg-icy-blue-400 px-3 py-2 text-sm text-white disabled:pointer-events-none disabled:opacity-50"
@@ -365,10 +375,10 @@ export default function DetailsStep({
               >
                 <span
                   className={twMerge(
-                    `fi fi-${settings?.currency.slice(0, 2).toLocaleLowerCase()} fis rounded-full`,
+                    `fi fi-${currencyCode.slice(0, 2).toLocaleLowerCase()} fis rounded-full`,
                   )}
                 ></span>
-                {settings?.currency}
+                {currencyCode}
               </span>
               <input
                 {...register("amountFiat", {

@@ -1,28 +1,52 @@
-import kasIcon from "@/assets/images/network-logos/kaspa.svg";
 import {
-  formatCurrency,
-  formatToken,
+  formatHoldingUsd,
+  formatTokenAmount,
   formatTokenPrice,
   symbolForCurrencyCode,
+  textEllipsis,
 } from "@/lib/utils.ts";
-import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { applyDecimal } from "@/lib/krc20.ts";
 import { TokenItem } from "@/hooks/kasplex/useTokenListByAddress";
 import useCurrencyValue from "@/hooks/useCurrencyValue.ts";
 import { useTokenInfo } from "@/hooks/kasplex/useTokenInfo";
-import Layer2AssetImage from "../Layer2AssetImage";
 import { useKrc20Prices } from "@/hooks/kasplex/useKrc20Prices";
 import useKrc20Logo from "@/hooks/kasplex/useKrc20Logo";
+import { formatUnits } from "viem";
+import { Kcc20Token } from "@/lib/kcc20";
+import { useFeatureFlags } from "@/hooks/useFeatureFlags.ts";
+import useWalletManager from "@/hooks/wallet/useWalletManager";
+import {
+  formatKcc20Amount,
+  formatKcc20Balance,
+  KCC20_LABELS,
+} from "@/ui/popup/kcc20/labels";
+import { useKcc20Price, useKrc20FilledToken } from "@/lib/kcc20/useKcc20Price";
+import TokenRow from "@/ui/popup/dashboard/TokenRow";
+
+/** Dashboard search: an empty query matches; otherwise any label contains it, case-insensitively. */
+export const matchesQuery = (
+  query: string,
+  ...labels: (string | undefined)[]
+) => {
+  const q = query.trim().toLowerCase();
+  return !q || labels.some((l) => l?.toLowerCase().includes(q));
+};
+
+export const ROW =
+  "flex w-full items-center gap-3 rounded-xl border border-daintree-700 bg-daintree-800 p-3 text-left hover:border-white";
 
 type TokenListItemProps = {
   token: TokenItem;
+  query?: string;
 };
 
-export default function TokenListItem({ token }: TokenListItemProps) {
+export default function TokenListItem({
+  token,
+  query = "",
+}: TokenListItemProps) {
   const navigate = useNavigate();
   const [settings] = useSettings();
-  const [imageUrl, setImageUrl] = useState(kasIcon);
   const { data: tokenInfoResponse } = useTokenInfo(token.id);
   const { price } = useKrc20Prices(token.id);
   const { logo } = useKrc20Logo(token.id);
@@ -40,41 +64,131 @@ export default function TokenListItem({ token }: TokenListItemProps) {
   const { amount: totalBalanceCurrency, code: currencyCode } =
     useCurrencyValue(fiatBalance);
 
-  useEffect(() => {
-    if (logo) {
-      setImageUrl(logo);
-    }
-  }, [logo]);
-
   const tokenInfo = tokenInfoResponse?.result?.[0];
   const tokenName =
     tokenInfo?.mod === "mint" ? tokenInfo?.tick : tokenInfo?.name;
 
+  // The displayed name only resolves here, so the row filters itself.
+  if (!matchesQuery(query, tokenName, token.id)) return null;
+
+  const body = (
+    <TokenRow
+      logo={logo}
+      ticker={tokenName}
+      price={formatTokenPrice(tokenPriceCurrency, tokenPriceCurrencyCode)}
+      balance={showBalance ? formatTokenAmount(balanceNumber) : "*****"}
+      fiat={`≈ ${
+        showBalance
+          ? formatHoldingUsd(totalBalanceCurrency, currencyCode)
+          : `${symbolForCurrencyCode(currencyCode)}*****`
+      }`}
+    />
+  );
+
   return (
     <div
-      className="flex cursor-pointer items-center gap-3 rounded-xl border border-daintree-700 bg-daintree-800 p-3 hover:border-white"
+      className={`${ROW} cursor-pointer`}
       onClick={() => navigate(`/token-asset/${token.id}`)}
     >
-      <Layer2AssetImage tokenImage={imageUrl} chainImage={kasIcon} />
-      <div className="flex flex-grow flex-col gap-1">
-        <div className="flex items-start justify-between text-base text-white">
-          <div className="flex flex-col gap-1">
-            <span>{tokenName}</span>
-          </div>
-          <span>{showBalance ? formatToken(balanceNumber) : "*****"}</span>
-        </div>
-        <div className="flex items-center justify-between text-sm text-daintree-400">
-          <span>
-            {formatTokenPrice(tokenPriceCurrency, tokenPriceCurrencyCode)}
-          </span>
-          <span>
-            ≈{" "}
-            {showBalance
-              ? formatCurrency(totalBalanceCurrency, currencyCode)
-              : `${symbolForCurrencyCode(currencyCode)}*****`}
-          </span>
-        </div>
-      </div>
+      {body}
     </div>
+  );
+}
+
+const COMPACT = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 2,
+});
+
+// The overflow fallback of formatKcc20Amount: same scale rule, compact digits.
+// None when it would not be shorter, or would round a holding down to "0".
+function compactKcc20Amount(amount: bigint, decimals?: number) {
+  const full = formatKcc20Amount(amount, decimals);
+  const short =
+    decimals === undefined
+      ? `${COMPACT.format(amount)} ${KCC20_LABELS.baseUnits}`
+      : COMPACT.format(Number(formatUnits(amount, decimals)));
+  if (short.length >= full.length || (short === "0" && amount !== 0n)) return;
+  return short;
+}
+
+export function Kcc20TokenListItem({ token: scanned }: { token: Kcc20Token }) {
+  const navigate = useNavigate();
+  const [settings] = useSettings();
+  const { isKcc20Enabled } = useFeatureFlags();
+  // Display only: empty fields filled from the KRC-20 namesake.
+  const token = useKrc20FilledToken(scanned);
+  const { meta } = token;
+  const { wallet } = useWalletManager();
+  // Same guard as the kcc20 routes; the detail page decides whether Send shows.
+  const canOpen = isKcc20Enabled && wallet?.type !== "ledger";
+  const showBalance = !settings?.hideBalances;
+  const { priceUsd } = useKcc20Price(token);
+  // No verified decimals, no whole-token balance to value.
+  const valueUsd =
+    priceUsd === undefined || meta?.decimals === undefined
+      ? undefined
+      : Number(formatUnits(token.amount, meta.decimals)) * priceUsd;
+  const { amount: fiatPrice, code: currencyCode } = useCurrencyValue(
+    priceUsd ?? 0,
+  );
+  const { amount: fiatValue } = useCurrencyValue(valueUsd ?? 0);
+
+  // Without decimals the scale is unknown: grouped base units, never a guess.
+  const balance = showBalance ? formatKcc20Balance(token) : "*****";
+  const compact = showBalance
+    ? compactKcc20Amount(token.amount, meta?.decimals)
+    : undefined;
+  const compactBalance = compact;
+  // An unpriced token shows no fiat at all: no placeholder, never $0.
+  const fiat =
+    valueUsd === undefined
+      ? undefined
+      : `≈ ${
+          showBalance
+            ? formatHoldingUsd(fiatValue, currencyCode)
+            : `${symbolForCurrencyCode(currencyCode)}*****`
+        }`;
+
+  const ticker =
+    // A nameless token falls back to its short id.
+    (meta?.symbol ?? token.tick) || (
+      <span className="font-mono">{textEllipsis(token.covenantId)}</span>
+    );
+  const row = (
+    <TokenRow
+      logo={meta?.logoURI}
+      ticker={ticker}
+      price={
+        priceUsd === undefined
+          ? undefined
+          : formatTokenPrice(fiatPrice, currencyCode)
+      }
+      balance={balance}
+      compactBalance={compactBalance}
+      // kascov held cells back when truncated: the balance may be short.
+      fiat={
+        token.truncated
+          ? [fiat, KCC20_LABELS.notAllChecked].filter(Boolean).join(" · ")
+          : fiat
+      }
+    />
+  );
+
+  return (
+    <button
+      type="button"
+      className={`${ROW} ${canOpen ? "cursor-pointer" : "cursor-default"}`}
+      disabled={!canOpen}
+      onClick={() =>
+        navigate(
+          `/kcc20/${token.covenantId}${
+            token.extensionCommitment ? `?ext=${token.extensionCommitment}` : ""
+          }`,
+        )
+      }
+    >
+      {row}
+    </button>
   );
 }

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import useSWR from "swr";
+import { useNavigate } from "react-router-dom";
 import {
   Hex,
   PublicClient,
@@ -28,7 +29,9 @@ import {
   TokenSheet,
   formatAmount,
   formatUsd,
+  rpcErrorCode,
 } from "@/components/swap-bridge/ui";
+import { buildDiagnosticReport, DiagnosticReport } from "@/lib/diagnostics";
 import BottomNav, { ActivityHeaderButton } from "@/components/BottomNav";
 import kaspaIcon from "@/assets/images/network-logos/kaspa.svg";
 import { NetworkType } from "@/contexts/SettingsContext";
@@ -38,6 +41,8 @@ import useFeeEstimateByGas from "@/hooks/evm/useFeeEstimateByGas";
 import { useKasFeeEstimate } from "@/hooks/useKasFeeEstimate";
 import useKaspaPrice from "@/hooks/useKaspaPrice";
 import useAnalytics from "@/hooks/useAnalytics";
+import { useKcc20Migration } from "@/hooks/useKcc20Migration";
+import { migrationRowUrl } from "@/lib/kcc20/migration";
 import useEvmHotWalletSigner from "@/hooks/wallet/useEvmHotWalletSigner";
 import useKaspaBalance from "@/hooks/wallet/useKaspaBalance";
 import useKaspaHotWalletSigner from "@/hooks/wallet/useKaspaHotWalletSigner";
@@ -135,6 +140,13 @@ export default function Bridge() {
   const kaspaSigner = useKaspaHotWalletSigner();
   const { kaspaPrice } = useKaspaPrice();
   const { emitBridgeCompleted } = useAnalytics();
+  const navigate = useNavigate();
+  // The migrate row shows only for a wallet holding a payload-listed KRC-20.
+  const migration = useKcc20Migration({
+    address: account?.address,
+    isMainnet,
+  });
+  const migrationUrl = migrationRowUrl(migration);
 
   const evmChains = {
     kasplex: isMainnet ? kasplexMainnet : kasplexTestnet,
@@ -153,6 +165,8 @@ export default function Bridge() {
   const [sheet, setSheet] = useState<"token" | "to" | "provider" | "fee">();
   const [sheetChain, setSheetChain] = useState<BridgeChain>(route.from);
   const [submitting, setSubmitting] = useState(false);
+  // the last failed submit's "Copy logs"; null: scrubbing failed, no control
+  const [report, setReport] = useState<DiagnosticReport | null>();
 
   const kaspaBalance = useKaspaBalance(account?.address);
   const { data: kasplexBalance } = useEvmKasBalance(hexOf("kasplex"));
@@ -488,6 +502,7 @@ export default function Bridge() {
       ...(kaspaPrice > 0 && { value_usd: amountNum * kaspaPrice }),
     };
     setSubmitting(true);
+    setReport(undefined);
     toast.info(
       `Bridging ${fromSymbol} on ${CHAIN_LABEL[route.from]} to ${CHAIN_LABEL[route.to]}`,
     );
@@ -510,6 +525,14 @@ export default function Bridge() {
             : "Bridge failed. Please try again."),
       );
       emitBridgeCompleted({ ...tracked, status: "failed" });
+      setReport(
+        buildDiagnosticReport("bridge", e, () => ({
+          direction,
+          code: rpcErrorCode(e),
+          extensionVersion: browser.runtime.getManifest().version,
+          walletType: wallet?.type,
+        })),
+      );
     } finally {
       setSubmitting(false);
     }
@@ -583,7 +606,12 @@ export default function Bridge() {
           onChange={setAmount}
           symbol={fromSymbol}
           chainImage={chainImage(route.from)}
-          usd={`$${formatUsd(amountNum * kaspaPrice)}`}
+          // Nothing typed, or no KAS price yet: no fiat line, never "$0".
+          usd={
+            amountNum * kaspaPrice > 0
+              ? formatUsd(amountNum * kaspaPrice)
+              : undefined
+          }
           onFlip={() => {
             setDirection(reverse);
             setAmount("");
@@ -602,9 +630,12 @@ export default function Bridge() {
                 ) : (
                   <span className="flex flex-col items-end">
                     ~ {formatAmount(Math.max(received, 0))} {toSymbol}
-                    <span className="text-xs text-daintree-400">
-                      (≈ ${formatUsd(Math.max(received, 0) * kaspaPrice)} USD)
-                    </span>
+                    {/* No KAS price yet: no line, never "$0.00". */}
+                    {kaspaPrice > 0 && (
+                      <span className="text-xs text-daintree-400">
+                        (≈ {formatUsd(Math.max(received, 0) * kaspaPrice)} USD)
+                      </span>
+                    )}
                   </span>
                 )}
               </QuoteRow>
@@ -645,9 +676,29 @@ export default function Bridge() {
               )}
             </div>
           )}
+
+        {/* KRC-20 → KCC-20 migration runs on Kat Bridge, signed through window.kastle. */}
+        {migrationUrl && (
+          <button
+            type="button"
+            className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-daintree-700 bg-daintree-800 px-4 py-3 text-left text-sm"
+            onClick={() => navigate("/migration-guide")}
+          >
+            <span className="flex min-w-0 flex-col">
+              <span className="font-medium text-white">
+                Migrate tokens to KCC-20
+              </span>
+              <span className="text-xs text-daintree-400">
+                How to move on KAT Bridge
+              </span>
+            </span>
+            <i className="hn hn-angle-right text-xs text-white" />
+          </button>
+        )}
       </div>
       <ConfirmButton
         error={error}
+        report={report}
         balance={
           balance === undefined
             ? undefined

@@ -57,6 +57,8 @@ export const KASPLEX_API_URLS = {
   [NetworkType.Mainnet]: "https://api.kasplex.org/v1",
   [NetworkType.TestnetT10]: "https://tn10api.kasplex.org/v1",
 };
+export { KASSEAL_API_URLS } from "@/lib/kasseal/urls";
+
 export const KNS_API_URLS = {
   [NetworkType.Mainnet]: "https://api.knsdomains.org/mainnet",
   [NetworkType.TestnetT10]: "https://api.knsdomains.org/tn10",

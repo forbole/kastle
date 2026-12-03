@@ -2,6 +2,19 @@ import { defineConfig } from "wxt"; // See https://wxt.dev/api/config.html
 import { nodePolyfills } from "vite-plugin-node-polyfills";
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+
+// The Kasseal SDK's web entry fetches its WASM from
+// `<page origin>/kaspa/web/kaspa_bg.wasm` and its export map hides the file,
+// so it cannot be imported as a URL. Copy it from the installed package at
+// build time so the shipped bytes always match the SDK version.
+const kassealWasm = join(
+  dirname(
+    createRequire(import.meta.url).resolve("@kassealhq/sdk/package.json"),
+  ),
+  "dist/kaspa/web/kaspa_bg.wasm",
+);
 
 // Store builds run in GitHub Actions (publish.yml), where CI is set. Every
 // other build is a local/QA build and gets the commit stamped into
@@ -33,6 +46,20 @@ export default defineConfig({
   manifest: {
     ...(versionName && { version_name: versionName }),
     permissions: ["storage", "alarms", "clipboardRead"],
+    // The KRON sequencer's CORS is locked to KRON's own site, so a plain web
+    // page gets a CORS failure, not a response. Declaring host_permissions lets
+    // the extension page / service worker call seq.kron.technology directly —
+    // never from a content script, and never relayed through kstl-scanner
+    // (its rate limits are per IP, so a relay would bucket all users together).
+    host_permissions: [
+      "https://seq.kron.technology/*",
+      // Kasseal's API CORS is locked to Kasseal origins (lib/kasseal).
+      "https://app.kasseal.com/*",
+      "https://testnet.kasseal.com/*",
+      // The Braid router API is called from the extension page / service
+      // worker and its CORS is locked to declared origins, as with KRON above.
+      "https://app.braidswap.com/*",
+    ],
     optional_host_permissions: [
       "https://*/*",
       "http://localhost/*",
@@ -59,10 +86,20 @@ export default defineConfig({
       },
     ],
   },
+  hooks: {
+    "build:publicAssets": (_, files) => {
+      files.push({
+        absoluteSrc: kassealWasm,
+        relativeDest: "kaspa/web/kaspa_bg.wasm",
+      });
+    },
+  },
   runner: {
     startUrls: ["https://forbole.github.io/kastle/"],
   },
   vite: () => ({
+    // Pre-bundling would move the SDK and break its import.meta.url WASM path.
+    optimizeDeps: { exclude: ["@kassealhq/sdk"] },
     build: {
       minify: false,
       commonjsOptions: {

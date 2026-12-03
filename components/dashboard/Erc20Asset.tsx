@@ -4,15 +4,16 @@ import Layer2AssetImage from "../Layer2AssetImage";
 import { getChainImage } from "@/lib/layer2";
 import { useNavigate } from "react-router-dom";
 import {
-  formatCurrency,
+  formatHoldingUsd,
   formatTokenPrice,
   symbolForCurrencyCode,
-  formatToken,
+  formatTokenAmount,
 } from "@/lib/utils.ts";
 import {
   useErc20Image,
   useErc20Price,
 } from "@/hooks/evm/useZealousSwapMetadata";
+import useCurrencyValue from "@/hooks/useCurrencyValue.ts";
 
 export default function Erc20Asset({ asset }: { asset: Erc20Asset }) {
   const navigate = useNavigate();
@@ -28,13 +29,10 @@ export default function Erc20Asset({ asset }: { asset: Erc20Asset }) {
   );
 
   const showBalance = !settings?.hideBalances;
-  const balance = formatToken(data?.balance ?? 0);
+  const balance = formatTokenAmount(data?.balance ?? 0);
 
-  return (
-    <div
-      className="flex cursor-pointer items-center gap-3 rounded-xl border border-daintree-700 bg-daintree-800 p-3 hover:border-white"
-      onClick={() => navigate(`/erc20-asset/${asset.chainId}/${asset.address}`)}
-    >
+  const body = (
+    <>
       <Layer2AssetImage
         tokenImage={asset.image ?? logoUrl}
         chainImage={getChainImage(asset.chainId as `0x${string}`)}
@@ -53,11 +51,20 @@ export default function Erc20Asset({ asset }: { asset: Erc20Asset }) {
           <span>
             ≈{" "}
             {showBalance
-              ? formatCurrency(totalBalanceCurrency, currencyCode)
+              ? formatHoldingUsd(totalBalanceCurrency, currencyCode)
               : `${symbolForCurrencyCode(currencyCode)}*****`}
           </span>
         </div>
       </div>
+    </>
+  );
+
+  return (
+    <div
+      className="flex cursor-pointer items-center gap-3 rounded-xl border border-daintree-700 bg-daintree-800 p-3 hover:border-white"
+      onClick={() => navigate(`/erc20-asset/${asset.chainId}/${asset.address}`)}
+    >
+      {body}
     </div>
   );
 }

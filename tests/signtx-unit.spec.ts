@@ -13,9 +13,14 @@ import init, {
   ScriptBuilder,
   SighashType,
   Transaction,
+  TransactionOutput,
+  CovenantBinding,
+  Hash,
   signMessage,
 } from "@/wasm/core/kaspa";
 import { deserializeTransaction } from "@/lib/kaspa-compat";
+import { applyP2SHFeeAdjustment } from "@/lib/p2sh-fee";
+import { calcRevealInputMass } from "@/lib/kaspaFee";
 import * as Sentry from "@sentry/react";
 import { REDACTED, scrubPayload, sentryScrubHooks } from "@/lib/sentry-scrub";
 
@@ -36,7 +41,10 @@ import {
 } from "@/lib/wallet/sign-script";
 import { SIGN_TYPE, toSignType, deriveKaspaAddress } from "@/lib/kaspa";
 import type { NetworkType } from "@/contexts/SettingsContext";
-import { SignTxPayloadSchema } from "@/api/background/handlers/kaspa/utils";
+import {
+  SignTxPayloadSchema,
+  isCovenantTxJson,
+} from "@/api/background/handlers/kaspa/utils";
 import {
   AccountFactory,
   LegacyAccountFactory,
@@ -856,53 +864,53 @@ test.describe("sighash safety policy (U1)", () => {
 
 // KST-002: Single* with inputIndex >= outputs.length commits no outputs (see
 // the KIP-12 block above), so it is refused like None* rather than warned on.
+// inputCount inputs spending TEST_KEY's P2PK, outputCount outputs back to it
+function mkTx(inputCount: number, outputCount: number): Transaction {
+  const pubX = new PrivateKey(TEST_KEY)
+    .toPublicKey()
+    .toXOnlyPublicKey()
+    .toString();
+  const spk = "0000" + "20" + pubX + "ac";
+  return Transaction.deserializeFromSafeJSON(
+    JSON.stringify({
+      id: "00".repeat(32),
+      version: 0,
+      inputs: Array.from({ length: inputCount }, (_, i) => ({
+        transactionId: (i + 1).toString(16).padStart(2, "0").repeat(32),
+        index: 0,
+        sequence: "0",
+        sigOpCount: 1,
+        computeBudget: 0,
+        signatureScript: "",
+        utxo: {
+          address: null,
+          amount: "100000000",
+          scriptPublicKey: spk,
+          blockDaaScore: "1000",
+          isCoinbase: false,
+        },
+      })),
+      outputs: Array.from({ length: outputCount }, () => ({
+        value: "90000000",
+        scriptPublicKey: spk,
+      })),
+      lockTime: "0",
+      subnetworkId: "00".repeat(20),
+      gas: "0",
+      payload: "",
+    }),
+  );
+}
+
+const signatureScripts = (tx: Transaction): string[] =>
+  JSON.parse(tx.serializeToSafeJSON()).inputs.map(
+    (input: { signatureScript: string }) => input.signatureScript,
+  );
+
 test.describe("Single sighash without a same-index output (KST-002)", () => {
   const SINGLE_TYPES = ["Single", "SingleAnyOneCanPay"] as const;
   const refusal = (signType: string, inputIndex: number) =>
     `signTx: ${signType} input ${inputIndex} has no same-index output; the signature would commit to no outputs`;
-
-  // inputCount inputs spending TEST_KEY's P2PK, outputCount outputs back to it
-  function mkTx(inputCount: number, outputCount: number): Transaction {
-    const pubX = new PrivateKey(TEST_KEY)
-      .toPublicKey()
-      .toXOnlyPublicKey()
-      .toString();
-    const spk = "0000" + "20" + pubX + "ac";
-    return Transaction.deserializeFromSafeJSON(
-      JSON.stringify({
-        id: "00".repeat(32),
-        version: 0,
-        inputs: Array.from({ length: inputCount }, (_, i) => ({
-          transactionId: (i + 1).toString(16).padStart(2, "0").repeat(32),
-          index: 0,
-          sequence: "0",
-          sigOpCount: 1,
-          computeBudget: 0,
-          signatureScript: "",
-          utxo: {
-            address: null,
-            amount: "100000000",
-            scriptPublicKey: spk,
-            blockDaaScore: "1000",
-            isCoinbase: false,
-          },
-        })),
-        outputs: Array.from({ length: outputCount }, () => ({
-          value: "90000000",
-          scriptPublicKey: spk,
-        })),
-        lockTime: "0",
-        subnetworkId: "00".repeat(20),
-        gas: "0",
-        payload: "",
-      }),
-    );
-  }
-
-  const signatureScripts = (tx: Transaction): string[] =>
-    JSON.parse(tx.serializeToSafeJSON()).inputs.map(
-      (input: { signatureScript: string }) => input.signatureScript,
-    );
 
   // [inputCount, outputCount, inputIndex]: the report's shape (attacker input
   // 0, victim inputs 1+, one output), no outputs at all, and the boundary
@@ -1113,6 +1121,35 @@ test.describe("Single sighash without a same-index output (KST-002)", () => {
     ]) {
       expect(hasZeroOutputCommitment(mkTx(3, 1), [option] as any)).toBe(false);
     }
+  });
+});
+
+// M2: covenant (version 1+) transactions can move the user's KCC-20 pieces, so
+// dApp sign requests for one open only once they decode against the wallet's
+// pieces (tests/dapp-covenant-guard-unit.spec.ts drives that path). The
+// kaspa.com fixture is exactly such a tx. Version-0 requests are untouched.
+test.describe("dApp covenant guard (M2)", () => {
+  test("classes v1, malformed and version-less txJson as covenant; v0 not", () => {
+    expect(isCovenantTxJson(loadFixture().txJson)).toBe(true);
+    expect(isCovenantTxJson(JSON.stringify({ version: 1 }))).toBe(true);
+    expect(isCovenantTxJson(JSON.stringify({ version: "0" }))).toBe(true);
+    expect(isCovenantTxJson("{}")).toBe(true);
+    expect(isCovenantTxJson("null")).toBe(true);
+    expect(isCovenantTxJson("not json")).toBe(true);
+    expect(isCovenantTxJson(mkTx(1, 1).serializeToSafeJSON())).toBe(false);
+  });
+
+  test("a v0 tx that passes the guard still signs", async () => {
+    const txJson = mkTx(2, 1).serializeToSafeJSON();
+    expect(isCovenantTxJson(txJson)).toBe(false);
+    const signed = await signTxWithScriptOptions(
+      deserializeTransaction(txJson),
+      [],
+      TEST_KEY,
+    );
+    expect(signatureScripts(signed).every((script) => script !== "")).toBe(
+      true,
+    );
   });
 });
 
@@ -2273,5 +2310,122 @@ test.describe("stale address after switchNetwork (N1)", () => {
       deriveKaspaAddress(undefined, "mainnet" as NetworkType),
     ).toBeUndefined();
     expect(deriveKaspaAddress([], "mainnet" as NetworkType)).toBeUndefined();
+  });
+});
+
+test.describe("P2SH fee adjustment keeps covenant binding (sign-and-broadcast)", () => {
+  const COVENANT_ID = "c0".repeat(32);
+  const REDEEM_SCRIPT = "51".repeat(40);
+  const EXTRA_FEE = calcRevealInputMass(REDEEM_SCRIPT) * 100n;
+  const scripts = [{ inputIndex: 0, scriptHex: REDEEM_SCRIPT }];
+  let userAddress: string;
+  let otherAddress: string;
+
+  // wasm is initialised by the file-level beforeAll, so derive keys here.
+  test.beforeAll(() => {
+    userAddress = new PrivateKey(TEST_KEY)
+      .toPublicKey()
+      .toAddress("testnet-10")
+      .toString();
+    otherAddress = new PrivateKey("22".repeat(32))
+      .toPublicKey()
+      .toAddress("testnet-10")
+      .toString();
+  });
+
+  // One P2SH input; outputs are set by the caller as TransactionOutput objects.
+  function p2shTx(outputs: TransactionOutput[]): Transaction {
+    const tx = Transaction.deserializeFromSafeJSON(
+      JSON.stringify({
+        id: "00".repeat(32),
+        version: 1,
+        inputs: [
+          {
+            transactionId: "01".repeat(32),
+            index: 0,
+            sequence: "0",
+            sigOpCount: 1,
+            computeBudget: 0,
+            signatureScript: "",
+            utxo: {
+              address: null,
+              amount: "600000000",
+              scriptPublicKey: "0000aa20" + "ab".repeat(32) + "87",
+              blockDaaScore: "1000",
+              isCoinbase: false,
+            },
+          },
+        ],
+        outputs: [],
+        lockTime: "0",
+        subnetworkId: "00".repeat(20),
+        gas: "0",
+        payload: "",
+      }),
+    );
+    tx.outputs = outputs;
+    return tx;
+  }
+
+  test("rebuilt change output keeps its covenant binding", () => {
+    const tx = p2shTx([
+      new TransactionOutput(1000n, payToAddressScript(otherAddress), undefined),
+      new TransactionOutput(
+        500000000n,
+        payToAddressScript(userAddress),
+        new CovenantBinding(0, new Hash(COVENANT_ID)),
+      ),
+    ]);
+
+    expect(applyP2SHFeeAdjustment(tx, scripts, userAddress)).toBe(true);
+    expect(tx.outputs[1].value).toBe(500000000n - EXTRA_FEE);
+    // The regression this test exists for: the reduced change output must
+    // stay bound to the covenant.
+    expect(JSON.parse(tx.serializeToSafeJSON()).outputs[1].covenant).toEqual({
+      authorizingInput: 0,
+      covenantId: COVENANT_ID,
+    });
+  });
+
+  test("outputs without a covenant stay without one", () => {
+    const tx = p2shTx([
+      new TransactionOutput(1000n, payToAddressScript(otherAddress), undefined),
+      new TransactionOutput(
+        500000000n,
+        payToAddressScript(userAddress),
+        undefined,
+      ),
+    ]);
+
+    expect(applyP2SHFeeAdjustment(tx, scripts, userAddress)).toBe(true);
+    expect(tx.outputs[1].value).toBe(500000000n - EXTRA_FEE);
+    for (const o of JSON.parse(tx.serializeToSafeJSON()).outputs) {
+      expect(o.covenant ?? undefined).toBeUndefined();
+    }
+  });
+
+  test("returns false and leaves the tx untouched when no output pays the user", () => {
+    const tx = p2shTx([
+      new TransactionOutput(1000n, payToAddressScript(otherAddress), undefined),
+    ]);
+    const before = tx.serializeToSafeJSON();
+
+    expect(applyP2SHFeeAdjustment(tx, scripts, userAddress)).toBe(false);
+    expect(tx.serializeToSafeJSON()).toBe(before);
+  });
+
+  test("returns false and leaves the tx untouched when change <= extra fee", () => {
+    const tx = p2shTx([
+      new TransactionOutput(1000n, payToAddressScript(otherAddress), undefined),
+      new TransactionOutput(
+        EXTRA_FEE,
+        payToAddressScript(userAddress),
+        undefined,
+      ),
+    ]);
+    const before = tx.serializeToSafeJSON();
+
+    expect(applyP2SHFeeAdjustment(tx, scripts, userAddress)).toBe(false);
+    expect(tx.serializeToSafeJSON()).toBe(before);
   });
 });

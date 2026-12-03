@@ -6,12 +6,16 @@ import { useFormContext } from "react-hook-form";
 import { EvmKasSendForm } from "./EvmKasSend";
 import { twMerge } from "tailwind-merge";
 import spinner from "@/assets/images/spinner.svg";
-import { useSettings } from "@/hooks/useSettings";
 import { isAddress, formatEther, parseEther } from "viem";
 import kasIcon from "@/assets/images/network-logos/kaspa.svg";
 import useEvmKasBalance from "@/hooks/evm/useEvmKasBalance";
 import useFeeEstimate from "@/hooks/evm/useFeeEstimate";
-import { formatToken, truncToDecimals } from "@/lib/utils";
+import { formatToken, formatTokenAmount } from "@/lib/utils";
+import {
+  NOT_A_DECIMAL,
+  formatMaxAmount,
+  parseDecimalUnits,
+} from "@/lib/decimalAmount";
 import useKaspaPrice from "@/hooks/useKaspaPrice";
 import useCurrencyValue from "@/hooks/useCurrencyValue";
 import Layer2AssetImage from "@/components/Layer2AssetImage";
@@ -22,7 +26,7 @@ import {
 } from "@/lib/layer2";
 import useEvmAddress from "@/hooks/evm/useEvmAddress";
 import { useIns } from "@/hooks/ins/useIns";
-import { lookupInsNameOnChain } from "@/lib/ins/insRegistry";
+import { lookupInsNameOnChain, toInsLabel } from "@/lib/ins/insRegistry";
 
 export default function DetailsStep({
   chainId,
@@ -33,7 +37,6 @@ export default function DetailsStep({
   onNext: () => void;
   onBack: () => void;
 }) {
-  const [settings] = useSettings();
   const navigate = useNavigate();
   const {
     register,
@@ -80,7 +83,8 @@ export default function DetailsStep({
   };
 
   const { kaspaPrice: tokenPrice } = useKaspaPrice();
-  const { amount: tokenCurrency } = useCurrencyValue(tokenPrice);
+  const { amount: tokenCurrency, code: currencyCode } =
+    useCurrencyValue(tokenPrice);
   const tokenSymbol = getChainTokenSymbol(chainId);
 
   const addressValidator = async (value: string | undefined) => {
@@ -92,6 +96,8 @@ export default function DetailsStep({
     const seq = ++resolutionSeq.current;
     setValue("address", undefined);
     setValue("domain", undefined);
+    setValue("resolvedFor", undefined);
+    setValue("resolvedAt", undefined);
     setInsNotice(undefined);
 
     if (!value) return undefined;
@@ -111,7 +117,7 @@ export default function DetailsStep({
         // ...but the destination is only ever the on-chain owner. resolve()
         // is a routing pointer that transferFrom never updates, so it keeps
         // returning the previous owner after a transfer.
-        const onChain = await lookupInsNameOnChain(value);
+        const onChain = await lookupInsNameOnChain(value, chainId);
 
         // A newer keystroke superseded this run -- let that one own the form.
         if (seq !== resolutionSeq.current) return genericErrorMessage;
@@ -120,6 +126,10 @@ export default function DetailsStep({
 
         setValue("address", onChain.address);
         setValue("domain", value);
+        // The Confirm step refuses this address once it is stale or no longer
+        // matches the input it came from.
+        setValue("resolvedFor", toInsLabel(value));
+        setValue("resolvedAt", Date.now());
 
         if (
           record?.address &&
@@ -145,7 +155,8 @@ export default function DetailsStep({
   };
 
   const amountValidator = async (value: string | undefined) => {
-    const amountNumber = parseEther(value ?? "0");
+    const amountNumber = parseDecimalUnits(value || "0", 18);
+    if (amountNumber === undefined) return NOT_A_DECIMAL;
 
     // Same floor as mobile's L2 KAS send.
     if (amountNumber < parseEther("0.2")) {
@@ -176,13 +187,13 @@ export default function DetailsStep({
       return;
     }
 
-    const maxAmount = parseFloat(
-      formatEther(currentBalance - (estimatedFee ?? 0n)),
-    );
-
+    // Truncated to 8 places in base units, as before, but never via a float:
+    // a dust remainder must read "0.00000002", not "2e-8".
+    const step = 10n ** 10n;
+    const spendable = currentBalance - (estimatedFee ?? 0n);
     setValue(
       "amount",
-      maxAmount > 0 ? truncToDecimals(maxAmount, 8).toString() : "0",
+      formatMaxAmount(spendable > 0n ? (spendable / step) * step : 0n, 18),
       {
         shouldValidate: true,
       },
@@ -198,7 +209,7 @@ export default function DetailsStep({
     } else {
       setValue("amountFiat", undefined);
     }
-  }, [amount, estimatedFee]);
+  }, [amount, estimatedFee, tokenCurrency]);
 
   // Re-validate once the fee round-trip lands so amount + fee > balance fails here.
   useEffect(() => {
@@ -288,7 +299,7 @@ export default function DetailsStep({
           <div className="flex items-center gap-3 text-sm">
             <span className="font-semibold">Balance</span>
             <span className="flex-grow">
-              {formatToken(parseFloat(balance ?? "0"))} {tokenSymbol}
+              {formatTokenAmount(parseFloat(balance ?? "0"))} {tokenSymbol}
             </span>
             <button
               className="inline-flex items-center gap-x-2 rounded border border-transparent bg-icy-blue-400 px-3 py-2 text-sm text-white disabled:pointer-events-none disabled:opacity-50"
@@ -354,10 +365,10 @@ export default function DetailsStep({
               >
                 <span
                   className={twMerge(
-                    `fi fi-${settings?.currency.slice(0, 2).toLocaleLowerCase()} fis rounded-full`,
+                    `fi fi-${currencyCode.slice(0, 2).toLocaleLowerCase()} fis rounded-full`,
                   )}
                 ></span>
-                {settings?.currency}
+                {currencyCode}
               </span>
               <input
                 {...register("amountFiat", {

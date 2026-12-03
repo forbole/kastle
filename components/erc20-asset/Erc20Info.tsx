@@ -1,4 +1,4 @@
-import { formatCurrency } from "@/lib/utils.ts";
+import { formatHoldingUsd } from "@/lib/utils.ts";
 import { textEllipsis } from "@/lib/utils.ts";
 import HoverShowAllCopy from "@/components/HoverShowAllCopy";
 import { Erc20Asset } from "@/contexts/EvmAssets";
@@ -17,7 +17,7 @@ export default function Erc20Info({ asset }: { asset: Erc20Asset }) {
   const { logoUrl } = useErc20Image(asset.chainId, asset.address);
 
   return (
-    <div className="mt-8 flex flex-col items-stretch gap-2">
+    <div className="mt-4 flex flex-col items-stretch gap-2">
       {/* Header card */}
       <div className="flex items-center gap-3 rounded-xl border border-daintree-700 bg-daintree-800 p-3">
         <Layer2AssetImage
@@ -29,7 +29,9 @@ export default function Erc20Info({ asset }: { asset: Erc20Asset }) {
             <span className="capitalize">{asset.symbol}</span>
           </div>
           <div className="flex items-center justify-start text-sm text-daintree-400">
-            <span>≈ {formatCurrency(amountCurrency, amountCurrencyCode)}</span>
+            <span>
+              ≈ {formatHoldingUsd(amountCurrency, amountCurrencyCode)}
+            </span>
           </div>
         </div>
         <div className="rounded-full border border-icy-blue-400 px-1 text-[0.625rem] text-icy-blue-400">

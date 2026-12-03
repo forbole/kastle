@@ -1,3 +1,11 @@
+# KaspaRocket proxy token (secrets.KASPAROCKET_PROXY_TOKEN -> VITE_KASPAROCKET_PROXY_TOKEN)
+# - It is Kastle's app-side token for its own KaspaRocket proxy. Vite inlines it into the
+#   popup bundle, so it is public once shipped. It is NOT the vendor key.
+# - The vendor `kr_live_` key lives only in the proxy. It must never appear in this repo:
+#   not as a repo secret, not as a literal, not in a comment.
+# - If the token is empty (or only whitespace) the build still passes but KaspaRocket ships disabled, whatever the
+#   PostHog flag says. The first step below fails the job instead.
+
 name: Publish Extension
 
 on:
@@ -9,18 +17,33 @@ jobs:
   submit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Fail closed: an empty token does not break the build, it silently builds KaspaRocket off.
+      - name: Require KaspaRocket proxy token
+        env:
+          VITE_KASPAROCKET_PROXY_TOKEN: ${{ secrets.KASPAROCKET_PROXY_TOKEN }}
+        run: |
+          # Trimmed, as rocketConfigured() reads it: a token of only spaces,
+          # tabs or newlines builds KaspaRocket off just as an empty one does.
+          if [ -z "${VITE_KASPAROCKET_PROXY_TOKEN//[[:space:]]/}" ]; then
+            echo "::error::secrets.KASPAROCKET_PROXY_TOKEN is empty or missing: KaspaRocket would ship disabled."
+            exit 1
+          fi
 
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 24
           cache: "npm"
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Zip extensions
         run: npm run zip
+        # Build-time VITE_*: an empty KaspaRocket token builds KaspaRocket off (no row, no request).
+        env:
+          VITE_KASPAROCKET_PROXY_TOKEN: ${{ secrets.KASPAROCKET_PROXY_TOKEN }}
 
       - name: Submit to Chrome Web store
         run: |
@@ -28,6 +51,6 @@ jobs:
 
         env:
           CHROME_EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
-          CHROME_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
-          CHROME_CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
-          CHROME_REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+          CHROME_PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
+          CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL: ${{ secrets.CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL }}
+          CHROME_SERVICE_ACCOUNT_PRIVATE_KEY: ${{ secrets.CHROME_SERVICE_ACCOUNT_PRIVATE_KEY }}

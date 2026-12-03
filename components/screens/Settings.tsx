@@ -13,6 +13,9 @@ import { PostHogWrapperContext } from "@/contexts/PostHogWrapperProvider.tsx";
 
 import packageJson from "../../package.json";
 import CurrencySelection from "@/components/settings/CurrencySelection.tsx";
+import useWalletManager from "@/hooks/wallet/useWalletManager";
+import { useCachedUtxoEntryCount } from "@/hooks/useKasFeeEstimate";
+import { openOptimizeFundsPage } from "@/lib/consolidate";
 import {
   getSelectedWalletNetwork,
   getVisibleWalletNetworks,
@@ -25,6 +28,12 @@ import { hasConfiguredZKasDaemon } from "@/lib/zkas/setup";
 export const explorerTxLinks = {
   [NetworkType.Mainnet]: "https://explorer.kaspa.org/txs/",
   [NetworkType.TestnetT10]: "https://explorer-tn10.kaspa.org/txs/",
+};
+
+// KCC-20 operations open on kascov, which decodes covenant token actions; the
+// Kaspa explorer shows them as plain KAS moves. Mainnet only: no testnet route.
+export const kcc20TxLinks: Partial<Record<NetworkType, string>> = {
+  [NetworkType.Mainnet]: "https://kascov.io/#/mainnet/tx/",
 };
 
 export const explorerAddressLinks = {
@@ -50,6 +59,8 @@ export default function Settings() {
   const navigate = useNavigate();
   const { postHog } = useContext(PostHogWrapperContext);
   const [analyticsEnabled, setAnalyticsEnabled] = useState(true);
+  const { account } = useWalletManager();
+  const utxoEntryCount = useCachedUtxoEntryCount(account?.address);
 
   useEffect(() => {
     if (postHog) {
@@ -264,6 +275,19 @@ export default function Settings() {
             navigate("/connected-apps");
           }}
         />
+
+        {/* Optimize funds */}
+        <SettingItem
+          title="Optimize funds"
+          showChevron
+          onClick={openOptimizeFundsPage}
+        >
+          {utxoEntryCount !== undefined && (
+            <span className="text-daintree-400">
+              {utxoEntryCount.toLocaleString()}
+            </span>
+          )}
+        </SettingItem>
 
         {/* Legacy features */}
         <SettingItem
