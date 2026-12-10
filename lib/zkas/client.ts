@@ -140,6 +140,43 @@ export class ZKasPreSubmitError extends Error {
   }
 }
 
+/** Longest server-requested pause Kastle honours before its one retry. */
+const MAX_RETRY_AFTER_SECONDS = 5;
+
+export function parseRetryAfterSeconds(
+  value: string | null,
+): number | undefined {
+  if (value === null || !/^\d{1,6}$/.test(value.trim())) return undefined;
+  return Number(value.trim());
+}
+
+export class ZKasDaemonHttpError extends Error {
+  readonly status: number;
+  readonly retryAfterSeconds?: number;
+
+  constructor(status: number, retryAfterSeconds?: number) {
+    super(
+      status === 429
+        ? `The ZKas wallet service is limiting requests from your network. Wait ${
+            retryAfterSeconds === undefined
+              ? "about a minute"
+              : `${retryAfterSeconds} second${retryAfterSeconds === 1 ? "" : "s"}`
+          }, then try again.`
+        : status === 503
+          ? "The ZKas wallet service is busy. Try again in a moment."
+          : `ZKas daemon returned HTTP ${status}`,
+    );
+    this.name = "ZKasDaemonHttpError";
+    this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+export type ZKasDeleteOutcome = "deleted" | "absent";
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 function validatedBaseUrl(value: string): string {
   const url = new URL(value);
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
@@ -149,7 +186,17 @@ function validatedBaseUrl(value: string): string {
   if (url.username || url.password || url.search || url.hash) {
     throw new Error("ZKas daemon URL cannot contain credentials or query data");
   }
-  return url.toString().replace(/\/+$/, "");
+  const base = url.toString().replace(/\/+$/, "");
+  if (/\/api$/i.test(new URL(base).pathname)) {
+    throw new Error("Enter the ZKas daemon base URL without /api");
+  }
+  return base;
+}
+
+/** Joins an `/api/...` route onto a daemon base URL that may carry a path. */
+export function zkasDaemonEndpoint(baseUrl: string, path: string): string {
+  if (!path.startsWith("/api/")) throw new Error("Invalid ZKas daemon route");
+  return `${validatedBaseUrl(baseUrl)}${path}`;
 }
 
 export function getZKasDaemonOriginPattern(value: string): string {
@@ -185,6 +232,7 @@ export class ZKasClient {
   private readonly network: ZKasNetwork;
   private readonly fetcher: typeof fetch;
   private readonly guard?: () => Promise<void>;
+  private readonly beforeWatch?: () => Promise<void>;
 
   constructor(config: {
     baseUrl: string;
@@ -192,6 +240,8 @@ export class ZKasClient {
     network: ZKasNetwork;
     fetch?: typeof fetch;
     guard?: () => Promise<void>;
+    /** Runs before a watch registration is sent, and when one already exists. */
+    beforeWatch?: () => Promise<void>;
   }) {
     this.baseUrl = validatedBaseUrl(config.baseUrl);
     if (config.token !== undefined && !/^[0-9a-fA-F]{32}$/.test(config.token)) {
@@ -201,6 +251,78 @@ export class ZKasClient {
     this.network = config.network;
     this.fetcher = config.fetch ?? globalThis.fetch.bind(globalThis);
     this.guard = config.guard;
+    this.beforeWatch = config.beforeWatch;
+  }
+
+  private async fetchOnce<T>(
+    path: string,
+    body: unknown,
+    read: (response: Response) => Promise<T>,
+  ): Promise<T> {
+    const timeoutMs =
+      path === "/api/wallet/prepare"
+        ? 360_000
+        : path === "/api/wallet/submit"
+          ? 90_000
+          : 30_000;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await this.fetcher(
+        zkasDaemonEndpoint(this.baseUrl, path),
+        {
+          method: body === undefined ? "GET" : "POST",
+          headers: {
+            ...(this.token ? { "X-Wallet-Token": this.token } : {}),
+            ...(body === undefined
+              ? {}
+              : { "Content-Type": "application/json" }),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          credentials: "omit",
+          redirect: "error",
+          cache: "no-store",
+          referrerPolicy: "no-referrer",
+          signal: controller.signal,
+        },
+      );
+      return await read(response);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  /**
+   * One HTTP exchange. A 503 carrying `Retry-After` of at most five seconds is
+   * the engine asking for a short pause: wait that long and try exactly once
+   * more. Payment routes never retry, because a repeated submit is not safe.
+   */
+  private async exchange(
+    path: string,
+    body?: unknown,
+    parseJson = true,
+  ): Promise<{ status: number; retryAfter?: number; json?: unknown }> {
+    const retryable =
+      path !== "/api/wallet/prepare" && path !== "/api/wallet/submit";
+    for (let attempt = 0; ; attempt += 1) {
+      if (attempt > 0) await this.guard?.();
+      const result = await this.fetchOnce(path, body, async (response) => ({
+        status: response.status,
+        retryAfter: parseRetryAfterSeconds(response.headers.get("retry-after")),
+        json: response.ok && parseJson ? await response.json() : undefined,
+      }));
+      if (
+        retryable &&
+        attempt === 0 &&
+        result.status === 503 &&
+        result.retryAfter !== undefined &&
+        result.retryAfter <= MAX_RETRY_AFTER_SECONDS
+      ) {
+        await sleep(result.retryAfter * 1000);
+        continue;
+      }
+      return result;
+    }
   }
 
   private async request(
@@ -215,34 +337,44 @@ export class ZKasClient {
     } catch (cause) {
       throw new ZKasPreSubmitError(cause);
     }
-    const timeoutMs =
-      path === "/api/wallet/prepare"
-        ? 360_000
-        : path === "/api/wallet/submit"
-          ? 90_000
-          : 30_000;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const response = await this.fetcher(`${this.baseUrl}${path}`, {
-        method: body === undefined ? "GET" : "POST",
-        headers: {
-          ...(this.token ? { "X-Wallet-Token": this.token } : {}),
-          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        credentials: "omit",
-        redirect: "error",
-        cache: "no-store",
-        referrerPolicy: "no-referrer",
-        signal: controller.signal,
+    if (path === "/api/wallet/prepare" || path === "/api/wallet/submit") {
+      return this.fetchOnce(path, body, async (response) => {
+        if (!response.ok) throw new ZKasDaemonHttpError(response.status);
+        return response.json();
       });
-      if (!response.ok) {
-        throw new Error(`ZKas daemon returned HTTP ${response.status}`);
+    }
+    const result = await this.exchange(path, body);
+    if (result.status < 200 || result.status > 299)
+      throw new ZKasDaemonHttpError(result.status, result.retryAfter);
+    return result.json;
+  }
+
+  /**
+   * Asks the daemon to forget this wallet's viewing key. 404 means it is
+   * already gone. 409 is a concurrent change on the daemon, retried once.
+   * 429 surfaces as a wait message; nothing here loops.
+   */
+  async deleteWallet(fvkHex: string): Promise<ZKasDeleteOutcome> {
+    if (!/^[0-9a-fA-F]{192}$/.test(fvkHex)) {
+      throw new Error("Invalid ZKas viewing key");
+    }
+    if (!this.token) throw new Error("ZKas wallet token is required");
+    for (let attempt = 0; ; attempt += 1) {
+      await this.guard?.();
+      const result = await this.exchange(
+        "/api/wallet/delete",
+        { fvk_hex: fvkHex },
+        false,
+      );
+      if (result.status >= 200 && result.status <= 299) return "deleted";
+      if (result.status === 404) return "absent";
+      if (result.status === 409 && attempt === 0) {
+        await sleep(
+          Math.min(result.retryAfter ?? 1, MAX_RETRY_AFTER_SECONDS) * 1000,
+        );
+        continue;
       }
-      return await response.json();
-    } finally {
-      clearTimeout(timeout);
+      throw new ZKasDaemonHttpError(result.status, result.retryAfter);
     }
   }
 
@@ -275,7 +407,10 @@ export class ZKasClient {
     const status = await this.status();
     const effectiveBirthday = birthday > status.daa_score ? 0 : birthday;
     let address = status.address;
-    if (!status.has_wallet) {
+    if (status.has_wallet) {
+      if (address === expectedAddress) await this.beforeWatch?.();
+    } else {
+      await this.beforeWatch?.();
       const watch = watchSchema.parse(
         await this.request("/api/wallet/watch", {
           fvk_hex: fvkHex,

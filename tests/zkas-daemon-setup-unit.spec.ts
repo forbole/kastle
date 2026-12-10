@@ -74,7 +74,7 @@ test("effective source is stable across migration and changes with either explic
   const legacy = { networkId: "mainnet" } as Settings;
   const migrated = {
     ...legacy,
-    zkasDaemonUrls: { mainnet: "https://zkwd.mooncake.space" },
+    zkasDaemonUrls: { mainnet: "https://wallet.zkas.info/daemon" },
     zkasHistoryIndexUrls: { mainnet: "https://matjam.mooncake.space" },
   } as Settings;
   expect(effectiveZKasSource(legacy)).toEqual(effectiveZKasSource(migrated));

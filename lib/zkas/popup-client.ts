@@ -70,6 +70,55 @@ export async function registerSelectedZKasWallet(
   });
 }
 
+export type ZKasForgetResult = {
+  daemonUrl: string;
+  outcome: "deleted" | "absent" | "rate-limited" | "failed";
+  message?: string;
+};
+
+/**
+ * Deletes the wallet's viewing keys from every daemon it was registered with.
+ * Must run before the wallet secret is cleared. Never throws: the returned
+ * notice is undefined when every daemon confirmed, and otherwise says what
+ * to tell the user. Local removal goes ahead either way.
+ */
+export async function forgetZKasWalletOnDaemons(
+  walletId: string,
+): Promise<string | undefined> {
+  let results: ZKasForgetResult[];
+  try {
+    ({ results } = await internal<{ results: ZKasForgetResult[] }>(
+      Method.ZKAS_DAEMON_FORGET_WALLET,
+      { walletId },
+    ));
+  } catch (cause) {
+    return `Kastle could not ask the ZKas wallet service to delete this wallet's viewing key (${
+      cause instanceof Error ? cause.message : String(cause)
+    }). The wallet was removed from Kastle; the service may still hold its viewing key.`;
+  }
+  return zkasForgetNotice(results);
+}
+
+export function zkasForgetNotice(
+  results: ZKasForgetResult[],
+): string | undefined {
+  const problems = results.filter(
+    (result) =>
+      result.outcome === "rate-limited" || result.outcome === "failed",
+  );
+  if (problems.length === 0) return undefined;
+  const lines = problems.map((result) =>
+    result.outcome === "rate-limited"
+      ? `${result.daemonUrl}: ${result.message ?? "the service is limiting requests from your network. Wait about a minute."}`
+      : `${result.daemonUrl}: ${result.message ?? "the delete request failed."}`,
+  );
+  return `The wallet was removed from Kastle, but its viewing key could not be deleted from ${
+    problems.length === 1
+      ? "this ZKas wallet service"
+      : "these ZKas wallet services"
+  }:\n${lines.join("\n")}\nTo delete it there, import the wallet again later and remove it once more.`;
+}
+
 export async function previewZKasSeed(
   seedHex: string,
 ): Promise<{ network: "mainnet"; address: string }> {

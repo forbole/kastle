@@ -354,6 +354,36 @@ export class ZKasKeyService {
     };
   }
 
+  /**
+   * Viewing key and wallet token for one account of any wallet, read straight
+   * from its secret. Removal uses this to delete the wallet from its daemons
+   * before the secret is cleared, so it does not depend on the selected
+   * account or on Experimental features still being on.
+   */
+  async viewingCredentials(selection: ZKasSelection): Promise<{
+    fullViewingKeyHex: string;
+    walletToken: string;
+  }> {
+    const keyring = ExtensionService.getInstance().getKeyring();
+    if (!keyring.isUnlocked()) throw new Error("Unlock Kastle first");
+    const keyringVersion = keyring.getSessionVersion();
+    const secrets = (await keyring.getValue<WalletSecret[]>("wallets")) ?? [];
+    const source = getZKasSecretSource(secrets, selection);
+    await initZKasSigner(signerAssetUrl);
+    const derived =
+      source.type === "mnemonic"
+        ? await deriveZKasAccount(
+            source.value,
+            selection.accountIndex,
+            selection.network,
+          )
+        : await deriveZKasAccountFromSeed(source.value, selection.network);
+    const fullViewingKeyHex = await derived.signer.fullViewingKeyHex();
+    if (!keyring.isUnlocked() || keyring.getSessionVersion() !== keyringVersion)
+      throw new Error("Kastle lock state changed during the ZKas request");
+    return { fullViewingKeyHex, walletToken: derived.token };
+  }
+
   async sign(
     request: ZKasSignRequest,
   ): Promise<{ index: number; sig: string }[]> {

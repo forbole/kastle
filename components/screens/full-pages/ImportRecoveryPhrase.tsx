@@ -16,6 +16,7 @@ import useStorageState from "@/hooks/useStorageState";
 import { isZKasActive, ZKAS_EXPERIMENTAL_KEY } from "@/lib/wallet-network";
 import { requireZKasDaemonUrl } from "@/lib/zkas/setup";
 import { registerSelectedZKasWallet } from "@/lib/zkas/popup-client";
+import { zkasRegistrationPendingNotice } from "@/lib/zkas/registration-notice";
 import internalToast from "@/components/Toast";
 
 type PhraseLength = 12 | 24;
@@ -123,10 +124,9 @@ export default function ImportRecoveryPhrase() {
           daemonUrl,
           0,
         );
-      } catch {
-        internalToast.info(
-          "Wallet saved; daemon registration pending. Open ZKas settings to configure access before retrying from genesis.",
-          () => navigate("/zkas/settings"),
+      } catch (cause) {
+        internalToast.info(zkasRegistrationPendingNotice(cause), () =>
+          navigate("/zkas/settings"),
         );
       }
     }

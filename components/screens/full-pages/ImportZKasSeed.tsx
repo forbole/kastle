@@ -10,6 +10,7 @@ import {
 import useSwitchNetwork from "@/hooks/useSwitchNetwork";
 import { useSettings } from "@/hooks/useSettings";
 import { requireZKasDaemonUrl } from "@/lib/zkas/setup";
+import { zkasRegistrationPendingNotice } from "@/lib/zkas/registration-notice";
 
 export default function ImportZKasSeed({ onBack }: { onBack: () => void }) {
   const navigate = useNavigate();
@@ -57,10 +58,9 @@ export default function ImportZKasSeed({ onBack }: { onBack: () => void }) {
       try {
         const daemonUrl = requireZKasDaemonUrl(settings, "mainnet");
         await registerSelectedZKasWallet(importedAccount, daemonUrl, 0);
-      } catch {
-        internalToast.info(
-          "Wallet saved; daemon registration pending. Open ZKas settings to configure access before retrying from genesis.",
-          () => navigate("/zkas/settings"),
+      } catch (cause) {
+        internalToast.info(zkasRegistrationPendingNotice(cause), () =>
+          navigate("/zkas/settings"),
         );
       }
       navigate("/accounts-imported");

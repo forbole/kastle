@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import alertImage from "@/assets/images/alert.png";
@@ -23,19 +23,62 @@ export default function RemoveWallet() {
     formState: { isValid },
   } = useForm<RemoveWalletFormValues>({ mode: "all" });
 
+  const [removing, setRemoving] = useState(false);
+  // Set when the wallet left Kastle but a ZKas daemon did not confirm deleting
+  // its viewing key. Shown here, before leaving, so the user cannot miss it.
+  const [daemonResult, setDaemonResult] = useState<{
+    noWallet: boolean;
+    notice: string;
+  }>();
+
   const onClose = () => navigate("/dashboard");
+
+  const leave = async (noWallet: boolean) => {
+    if (noWallet) {
+      await forceOnboarding();
+    } else {
+      navigate("/dashboard");
+    }
+  };
 
   const onSubmit = handleSubmit(async ({ agreedRemove }) => {
     if (agreedRemove && !!walletId) {
-      const { noWallet } = await removeWallet(walletId);
-
-      if (noWallet) {
-        await forceOnboarding();
-      } else {
-        navigate("/dashboard");
+      setRemoving(true);
+      try {
+        const { noWallet, daemonNotice } = await removeWallet(walletId);
+        if (daemonNotice) {
+          setDaemonResult({ noWallet, notice: daemonNotice });
+          return;
+        }
+        await leave(noWallet);
+      } finally {
+        setRemoving(false);
       }
     }
   });
+
+  if (daemonResult) {
+    return (
+      <div className="flex h-full flex-col p-4">
+        <Header title="Remove wallet" showPrevious={false} onClose={onClose} />
+        <div className="flex flex-grow flex-col justify-center gap-6">
+          <div
+            role="alert"
+            className="whitespace-pre-line break-words rounded-lg border border-yellow-800 bg-yellow-800/20 p-4 text-sm text-yellow-200"
+          >
+            {daemonResult.notice}
+          </div>
+          <button
+            type="button"
+            className="mt-auto inline-flex items-center justify-center rounded-full bg-icy-blue-400 p-5 text-sm font-semibold text-white"
+            onClick={() => void leave(daemonResult.noWallet)}
+          >
+            Continue
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full flex-col p-4">
@@ -104,9 +147,9 @@ export default function RemoveWallet() {
             <button
               type="submit"
               className="inline-flex flex-grow items-center justify-center gap-x-2 rounded-full border border-transparent bg-red-500 p-5 text-sm font-semibold text-white hover:bg-red-500 focus:bg-red-800/20 focus:outline-none disabled:pointer-events-none disabled:bg-red-800/30 disabled:text-red-800"
-              disabled={!isValid}
+              disabled={!isValid || removing}
             >
-              Remove wallet
+              {removing ? "Removing…" : "Remove wallet"}
             </button>
           </div>
         </div>

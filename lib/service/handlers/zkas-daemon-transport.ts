@@ -2,8 +2,10 @@ import { z } from "zod";
 import { SETTINGS_KEY, type Settings } from "@/contexts/SettingsContext";
 import {
   ZKasClient,
+  ZKasDaemonHttpError,
   ZKasPreSubmitError,
   probeZKasDaemonBirthday,
+  type ZKasDeleteOutcome,
 } from "@/lib/zkas/client";
 import {
   DaemonBearerStore,
@@ -52,10 +54,95 @@ const historyRequest = z
     expectedAccount: selection.optional(),
   })
   .strict();
+const forgetRequest = z
+  .object({
+    method: z.literal(Method.ZKAS_DAEMON_FORGET_WALLET),
+    walletId: z.string().min(1).max(128),
+  })
+  .strict();
+
+/**
+ * Which daemons each account's viewing key was sent to. Written before every
+ * watch registration, so removing the wallet can ask exactly those daemons
+ * to delete it, and never sends the key anywhere it was not already sent.
+ */
+export const ZKAS_DAEMON_REGISTRATIONS_KEY = "local:zkas-daemon-registrations";
+const registrationSchema = z
+  .object({
+    walletId: z.string().min(1).max(128),
+    accountIndex: z.number().int().nonnegative().safe(),
+    network: z.enum(["mainnet", "testnet"]),
+    daemonUrl: z.string().max(256),
+  })
+  .strict();
+export type ZKasDaemonRegistration = z.infer<typeof registrationSchema>;
+
+function sameRegistration(
+  a: ZKasDaemonRegistration,
+  b: ZKasDaemonRegistration,
+): boolean {
+  return (
+    a.walletId === b.walletId &&
+    a.accountIndex === b.accountIndex &&
+    a.network === b.network &&
+    a.daemonUrl === b.daemonUrl
+  );
+}
+
+class ZKasDaemonRegistrations {
+  private tail: Promise<void> = Promise.resolve();
+
+  async list(): Promise<ZKasDaemonRegistration[]> {
+    await this.tail;
+    return this.read();
+  }
+
+  private async read(): Promise<ZKasDaemonRegistration[]> {
+    const parsed = z
+      .array(registrationSchema)
+      .safeParse(
+        (await storage.getItem<unknown>(ZKAS_DAEMON_REGISTRATIONS_KEY)) ?? [],
+      );
+    return parsed.success ? parsed.data : [];
+  }
+
+  private async mutate(
+    change: (current: ZKasDaemonRegistration[]) => ZKasDaemonRegistration[],
+  ): Promise<void> {
+    const operation = this.tail.then(async () => {
+      const current = await this.read();
+      const next = change(current);
+      if (next !== current)
+        await storage.setItem(ZKAS_DAEMON_REGISTRATIONS_KEY, next);
+    });
+    this.tail = operation.catch(() => undefined);
+    await operation;
+  }
+
+  async add(record: ZKasDaemonRegistration): Promise<void> {
+    const checked = registrationSchema.parse(record);
+    await this.mutate((current) =>
+      current.some((item) => sameRegistration(item, checked))
+        ? current
+        : [...current, checked],
+    );
+  }
+
+  async removeWallet(walletId: string): Promise<void> {
+    await this.mutate((current) =>
+      current.some((item) => item.walletId === walletId)
+        ? current.filter((item) => item.walletId !== walletId)
+        : current,
+    );
+  }
+}
+
+export const zkasDaemonRegistrations = new ZKasDaemonRegistrations();
 
 const routes = new Map([
   ["GET /api/status", 16_384],
   ["POST /api/wallet/watch", 16_384],
+  ["POST /api/wallet/delete", 16_384],
   ["GET /api/wallet/balance", 16_384],
   ["GET /api/wallet/history?limit=30", 524_288],
 ]);
@@ -145,6 +232,7 @@ async function boundedResponse(
   maxBytes: number,
   assertCurrent: () => Promise<void>,
   signal: AbortSignal,
+  emptyBodyAllowed = false,
 ): Promise<Response> {
   assertLive(signal);
   if (response.redirected) throw new Error("ZKas daemon redirected");
@@ -154,8 +242,20 @@ async function boundedResponse(
     (!/^\d+$/.test(statedLength) || Number(statedLength) > maxBytes)
   )
     throw new Error("ZKas daemon response exceeded its limit");
-  if (!response.ok) return new Response(null, { status: response.status });
-  if (!response.body) throw new Error("ZKas daemon response is missing");
+  if (!response.ok) {
+    // Keep only Retry-After: the client needs it for 429 and 503 handling.
+    const retryAfter = response.headers.get("retry-after");
+    return new Response(null, {
+      status: response.status,
+      headers: retryAfter === null ? {} : { "Retry-After": retryAfter },
+    });
+  }
+  if (!response.body) {
+    // A delete may answer 204 with no body; every other route must reply.
+    if (emptyBodyAllowed)
+      return new Response(null, { status: response.status });
+    throw new Error("ZKas daemon response is missing");
+  }
   const reader = response.body.getReader();
   const parts: Uint8Array[] = [];
   let total = 0;
@@ -242,37 +342,42 @@ function fixedFetch(
               })
               .strict()
               .safeParse(parsed).success
-          : path === "/api/wallet/prepare"
+          : path === "/api/wallet/delete"
             ? z
-                .object({
-                  fvk_hex: z.string().regex(/^[0-9a-fA-F]{192}$/),
-                  to: z.string().min(1).max(300),
-                  amount_sompi: z.string().regex(/^[1-9]\d*$/),
-                  fee: z.literal("0"),
-                  memo: z.string().optional(),
-                  allow_partial: z.literal(false),
-                })
+                .object({ fvk_hex: z.string().regex(/^[0-9a-fA-F]{192}$/) })
                 .strict()
                 .safeParse(parsed).success
-            : path === "/api/wallet/submit"
+            : path === "/api/wallet/prepare"
               ? z
                   .object({
-                    session: z.string().regex(/^[0-9a-fA-F]{32}$/),
-                    sigs: z
-                      .array(
-                        z
-                          .object({
-                            index: z.number().int().nonnegative().max(511),
-                            sig: z.string().regex(/^[0-9a-fA-F]{128}$/),
-                          })
-                          .strict(),
-                      )
-                      .min(1)
-                      .max(512),
+                    fvk_hex: z.string().regex(/^[0-9a-fA-F]{192}$/),
+                    to: z.string().min(1).max(300),
+                    amount_sompi: z.string().regex(/^[1-9]\d*$/),
+                    fee: z.literal("0"),
+                    memo: z.string().optional(),
+                    allow_partial: z.literal(false),
                   })
                   .strict()
                   .safeParse(parsed).success
-              : false;
+              : path === "/api/wallet/submit"
+                ? z
+                    .object({
+                      session: z.string().regex(/^[0-9a-fA-F]{32}$/),
+                      sigs: z
+                        .array(
+                          z
+                            .object({
+                              index: z.number().int().nonnegative().max(511),
+                              sig: z.string().regex(/^[0-9a-fA-F]{128}$/),
+                            })
+                            .strict(),
+                        )
+                        .min(1)
+                        .max(512),
+                    })
+                    .strict()
+                    .safeParse(parsed).success
+                : false;
       if (!valid) rejectBeforeFetch("Invalid ZKas daemon payment request");
     } else if (init?.body !== undefined) {
       rejectBeforeFetch("Invalid ZKas daemon request");
@@ -314,7 +419,13 @@ function fixedFetch(
     assertLive(signal);
     if (response.url && response.url !== requested)
       throw new Error("ZKas daemon redirected");
-    return boundedResponse(response, permittedBytes, assertCurrent, signal);
+    return boundedResponse(
+      response,
+      permittedBytes,
+      assertCurrent,
+      signal,
+      path === "/api/wallet/delete",
+    );
   }) as typeof fetch;
 }
 
@@ -430,6 +541,13 @@ async function accountOperation<T>(
             options?.onSubmitFetchAttempt,
           ),
           guard: assertCurrent,
+          beforeWatch: () =>
+            zkasDaemonRegistrations.add({
+              walletId: credentials.walletId,
+              accountIndex: credentials.accountIndex,
+              network: credentials.network,
+              daemonUrl: origin,
+            }),
         });
         const result = await operation(client, credentials, assertCurrent);
         await assertCurrent();
@@ -648,4 +766,76 @@ export async function daemonRecentHistory(
     },
   );
   sendResponse(history);
+}
+
+export type ZKasForgetResult = {
+  daemonUrl: string;
+  outcome: ZKasDeleteOutcome | "rate-limited" | "failed";
+  message?: string;
+};
+
+/**
+ * Deletes a wallet's viewing keys from every daemon they were registered
+ * with. Call it while the wallet secret still exists: the viewing key and the
+ * wallet token are both derived from it. Every daemon is attempted; a failure
+ * is reported in the result and never thrown, so local removal can proceed.
+ */
+export async function forgetWalletOnDaemons(
+  walletId: string,
+): Promise<ZKasForgetResult[]> {
+  const keyring = ExtensionService.getInstance().getKeyring();
+  if (!keyring.isUnlocked()) throw new Error("Unlock Kastle first");
+  const session = keyring.getSessionVersion();
+  const records = (await zkasDaemonRegistrations.list()).filter(
+    (record) => record.walletId === walletId,
+  );
+  const results: ZKasForgetResult[] = [];
+  for (const record of records) {
+    let daemonUrl = record.daemonUrl;
+    try {
+      daemonUrl = canonicalDaemonBearerOrigin(record.daemonUrl);
+      const outcome = await withinDeadline(async (signal) => {
+        const assertCurrent = async () => {
+          assertLive(signal);
+          if (!keyring.isUnlocked() || keyring.getSessionVersion() !== session)
+            throw new Error("Kastle was locked while removing the wallet");
+        };
+        const credentials = await zkasKeyService.viewingCredentials(record);
+        await assertCurrent();
+        return new DaemonBearerStore(keyring).withBearer(
+          daemonUrl,
+          assertCurrent,
+          (bearer) =>
+            new ZKasClient({
+              baseUrl: daemonUrl,
+              network: record.network,
+              token: credentials.walletToken,
+              fetch: fixedFetch(daemonUrl, bearer, assertCurrent, signal),
+              guard: assertCurrent,
+            }).deleteWallet(credentials.fullViewingKeyHex),
+        );
+      });
+      results.push({ daemonUrl, outcome });
+    } catch (cause) {
+      results.push({
+        daemonUrl,
+        outcome:
+          cause instanceof ZKasDaemonHttpError && cause.status === 429
+            ? "rate-limited"
+            : "failed",
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
+  }
+  // The secret is about to go, so these records could never be used again.
+  await zkasDaemonRegistrations.removeWallet(walletId);
+  return results;
+}
+
+export async function daemonForgetWallet(
+  message: Message,
+  sendResponse: (value: unknown) => void,
+): Promise<void> {
+  const request = checked(forgetRequest, message);
+  sendResponse({ results: await forgetWalletOnDaemons(request.walletId) });
 }

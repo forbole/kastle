@@ -6,6 +6,7 @@ import {
   removeWalletAndSecretLocked,
   WalletSecretCleanupError,
 } from "@/lib/wallet-lifecycle";
+import { forgetZKasWalletOnDaemons } from "@/lib/zkas/popup-client";
 
 export default function useWalletEditor() {
   const { walletSettings, setWalletSettings } = useWalletManager();
@@ -45,22 +46,28 @@ export default function useWalletEditor() {
     });
   };
 
-  // Function to remove a wallet
-  const removeWallet = async (walletId: string) => {
+  // Function to remove a wallet. ZKas daemons are asked to delete the
+  // wallet's viewing key first, while the secret it is derived from still
+  // exists. That outcome is reported but never blocks the local removal.
+  const removeWallet = async (
+    walletId: string,
+  ): Promise<{ noWallet: boolean; daemonNotice?: string }> => {
+    const daemonNotice = await forgetZKasWalletOnDaemons(walletId);
     try {
-      return await removeWalletAndSecretLocked(
+      const { noWallet } = await removeWalletAndSecretLocked(
         walletId,
         defaultValue,
         (id) => keyring.removeWalletSecret({ walletId: id }),
         keyring.keyringReset,
       );
+      return { noWallet, daemonNotice };
     } catch (error) {
       internalToast.error(
         error instanceof WalletSecretCleanupError
           ? error.message
           : "Failed to remove wallet",
       );
-      return { noWallet: false };
+      return { noWallet: false, daemonNotice };
     }
   };
 

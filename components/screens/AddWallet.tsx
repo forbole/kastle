@@ -18,6 +18,7 @@ import {
   getZKasDaemonBirthday,
   registerSelectedZKasWallet,
 } from "@/lib/zkas/popup-client";
+import { zkasRegistrationPendingNotice } from "@/lib/zkas/registration-notice";
 
 export default function AddWallet() {
   const { createNewWallet } = useWalletImporter();
@@ -64,9 +65,7 @@ export default function AddWallet() {
       navigate("/dashboard");
     } catch (cause) {
       if (created) {
-        internalToast.error(
-          "Wallet created, but daemon registration failed. Kastle will retry from genesis.",
-        );
+        internalToast.error(zkasRegistrationPendingNotice(cause));
         navigate("/dashboard");
       } else {
         internalToast.error(

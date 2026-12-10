@@ -51,7 +51,7 @@ async function builtTransport() {
                   ? "export const ExtensionService={getInstance:()=>({getKeyring:()=>globalThis.__privateDeps.keyring})};"
                   : args.path === "settings"
                     ? "export const SETTINGS_KEY='local:settings';"
-                    : "export const zkasKeyService={credentials:async()=>globalThis.__privateDeps.credentials(),checkSelection:async()=>globalThis.__privateDeps.checkSelection(),sign:async(input)=>globalThis.__privateDeps.sign(input)};",
+                    : "export const zkasKeyService={credentials:async()=>globalThis.__privateDeps.credentials(),checkSelection:async()=>globalThis.__privateDeps.checkSelection(),sign:async(input)=>globalThis.__privateDeps.sign(input),viewingCredentials:async(selection)=>globalThis.__privateDeps.viewingCredentials(selection)};",
               loader: "js",
             }),
           );
@@ -355,8 +355,12 @@ async function fixture(targetOrigin = origin) {
   let bearerChangedAfterFetch = false;
   let unauthorized = false;
   let oversized = false;
+  // Per-route status override: return a Response to replace the default reply.
+  let override: ((route: string) => Response | undefined) | undefined;
+  const basePath = new URL(targetOrigin).pathname.replace(/\/$/, "");
   const calls: {
     path: string;
+    url: string;
     authorization: string | null;
     token: string | null;
     body?: string;
@@ -376,17 +380,26 @@ async function fixture(targetOrigin = origin) {
         if (!keyring.isUnlocked()) throw new Error("Selected wallet changed");
       },
       sign: async () => [{ index: 0, sig: "e".repeat(128) }],
+      viewingCredentials: async () => ({
+        fullViewingKeyHex: fvk,
+        walletToken: "c".repeat(32),
+      }),
     },
   });
   const originalFetch = globalThis.fetch;
   let useRealFetch = false;
   globalThis.fetch = async (input, init) => {
     if (useRealFetch) return originalFetch(input, init);
-    const path =
+    const fullPath =
       new URL(String(input)).pathname + new URL(String(input)).search;
+    const path =
+      basePath && fullPath.startsWith(`${basePath}/`)
+        ? fullPath.slice(basePath.length)
+        : fullPath;
     const headers = new Headers(init?.headers);
     calls.push({
       path,
+      url: String(input),
       authorization: headers.get("Authorization"),
       token: headers.get("X-Wallet-Token"),
       ...(typeof init?.body === "string" ? { body: init.body } : {}),
@@ -406,6 +419,8 @@ async function fixture(targetOrigin = origin) {
       );
     if (unauthorized) return new Response("", { status: 401 });
     if (oversized) return new Response("x".repeat(524_289), { status: 200 });
+    const replaced = override?.(path);
+    if (replaced) return replaced;
     const response =
       path === "/api/status"
         ? {
@@ -472,6 +487,9 @@ async function fixture(targetOrigin = origin) {
     },
     setOversized: () => {
       oversized = true;
+    },
+    setOverride: (next: (route: string) => Response | undefined) => {
+      override = next;
     },
     useRealFetch: () => {
       useRealFetch = true;
@@ -1133,7 +1151,9 @@ test("malformed named requests, unauthorized and oversized responses fail closed
     await expect(
       flow.invoke(flow.module.daemonBirthday, {
         method: Method.ZKAS_DAEMON_BIRTHDAY,
-        origin: `${origin}/watch`,
+        // A base path is allowed (hosted daemons use one), but a base that
+        // ends in /api would duplicate it and must never reach the network.
+        origin: `${origin}/watch/api`,
         network: "mainnet",
       }),
     ).rejects.toThrow();
@@ -1335,5 +1355,166 @@ test("loopback HTTP enforces the exact Bearer route, status, redirect, and byte 
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),
     );
+  }
+});
+
+const hosted = "https://wallet.zkas.info/daemon";
+const register = {
+  method: Method.ZKAS_DAEMON_REGISTER,
+  expectedAccount: account,
+  expectedOrigin: hosted,
+  birthday: 0,
+};
+const forget = {
+  method: Method.ZKAS_DAEMON_FORGET_WALLET,
+  walletId: account.walletId,
+};
+const countOf = (calls: { path: string }[], path: string) =>
+  calls.filter((call) => call.path === path).length;
+
+test("hosted /daemon base: watch joins under the base path and records the daemon", async () => {
+  const flow = await fixture(hosted);
+  try {
+    expect(await flow.invoke(flow.module.daemonRegister, register)).toEqual({
+      registered: true,
+    });
+    expect(flow.calls.map((call) => call.url)).toEqual([
+      `${hosted}/api/status`,
+      `${hosted}/api/wallet/watch`,
+    ]);
+    expect(flow.calls[1].token).toBe("c".repeat(32));
+    expect(JSON.parse(flow.calls[1].body!)).toMatchObject({ fvk_hex: fvk });
+    expect(flow.values.get(flow.module.ZKAS_DAEMON_REGISTRATIONS_KEY)).toEqual([
+      {
+        walletId: account.walletId,
+        accountIndex: 0,
+        network: "mainnet",
+        daemonUrl: hosted,
+      },
+    ]);
+  } finally {
+    flow.cleanup();
+  }
+});
+
+test("watch 429 surfaces a wait message and is sent exactly once", async () => {
+  const flow = await fixture(hosted);
+  try {
+    flow.setOverride((route) =>
+      route === "/api/wallet/watch"
+        ? new Response(null, { status: 429, headers: { "Retry-After": "60" } })
+        : undefined,
+    );
+    await expect(
+      flow.invoke(flow.module.daemonRegister, register),
+    ).rejects.toThrow(
+      "The ZKas wallet service is limiting requests from your network. Wait 60 seconds, then try again.",
+    );
+    expect(countOf(flow.calls, "/api/wallet/watch")).toBe(1);
+  } finally {
+    flow.cleanup();
+  }
+});
+
+test("watch 503 with Retry-After: 1 is retried once after the delay, then gives up", async () => {
+  const flow = await fixture(hosted);
+  try {
+    let busy = 1;
+    flow.setOverride((route) =>
+      route === "/api/wallet/watch" && busy-- > 0
+        ? new Response(null, { status: 503, headers: { "Retry-After": "1" } })
+        : undefined,
+    );
+    const started = Date.now();
+    expect(await flow.invoke(flow.module.daemonRegister, register)).toEqual({
+      registered: true,
+    });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(950);
+    expect(countOf(flow.calls, "/api/wallet/watch")).toBe(2);
+
+    flow.calls.length = 0;
+    busy = Number.POSITIVE_INFINITY;
+    await expect(
+      flow.invoke(flow.module.daemonRegister, register),
+    ).rejects.toThrow("The ZKas wallet service is busy");
+    expect(countOf(flow.calls, "/api/wallet/watch")).toBe(2);
+
+    flow.calls.length = 0;
+    flow.setOverride((route) =>
+      route === "/api/wallet/watch"
+        ? new Response(null, { status: 503 })
+        : undefined,
+    );
+    await expect(
+      flow.invoke(flow.module.daemonRegister, register),
+    ).rejects.toThrow("The ZKas wallet service is busy");
+    expect(countOf(flow.calls, "/api/wallet/watch")).toBe(1);
+  } finally {
+    flow.cleanup();
+  }
+});
+
+test("remove-wallet delete: status table, and only registered daemons are asked", async () => {
+  const cases: {
+    replies: number[];
+    outcome: string;
+    attempts: number;
+    message?: RegExp;
+  }[] = [
+    { replies: [200], outcome: "deleted", attempts: 1 },
+    { replies: [204], outcome: "deleted", attempts: 1 },
+    { replies: [404], outcome: "absent", attempts: 1 },
+    { replies: [409, 200], outcome: "deleted", attempts: 2 },
+    { replies: [409, 409], outcome: "failed", attempts: 2, message: /409/ },
+    {
+      replies: [429],
+      outcome: "rate-limited",
+      attempts: 1,
+      message: /Wait about a minute/,
+    },
+    { replies: [500], outcome: "failed", attempts: 1, message: /500/ },
+    { replies: [401], outcome: "failed", attempts: 1, message: /401/ },
+  ];
+  for (const item of cases) {
+    const flow = await fixture(hosted);
+    try {
+      // Nothing registered yet: no daemon is sent the viewing key.
+      expect(await flow.invoke(flow.module.daemonForgetWallet, forget)).toEqual(
+        { results: [] },
+      );
+      expect(flow.calls).toHaveLength(0);
+
+      await flow.invoke(flow.module.daemonRegister, register);
+      flow.calls.length = 0;
+      const replies = [...item.replies];
+      flow.setOverride((route) =>
+        route === "/api/wallet/delete"
+          ? new Response(null, { status: replies.shift() ?? 500 })
+          : undefined,
+      );
+      const response = (await flow.invoke(
+        flow.module.daemonForgetWallet,
+        forget,
+      )) as { results: { outcome: string; message?: string }[] };
+      expect(response.results, item.replies.join(",")).toHaveLength(1);
+      expect(response.results[0]).toMatchObject({
+        daemonUrl: hosted,
+        outcome: item.outcome,
+      });
+      if (item.message)
+        expect(response.results[0].message).toMatch(item.message);
+      expect(flow.calls).toHaveLength(item.attempts);
+      for (const call of flow.calls) {
+        expect(call.url).toBe(`${hosted}/api/wallet/delete`);
+        expect(call.token).toBe("c".repeat(32));
+        expect(JSON.parse(call.body!)).toEqual({ fvk_hex: fvk });
+      }
+      // The secret is about to go, so the record goes too.
+      expect(
+        flow.values.get(flow.module.ZKAS_DAEMON_REGISTRATIONS_KEY),
+      ).toEqual([]);
+    } finally {
+      flow.cleanup();
+    }
   }
 });

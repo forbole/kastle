@@ -71,6 +71,8 @@ export default function ZKasSettings() {
       ? "mainnet"
       : undefined;
   const [url, setUrl] = useState("");
+  // Last self-hosted URL, restored when the user switches back from hosted.
+  const customUrl = useRef("");
   const [indexUrl, setIndexUrl] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -119,12 +121,12 @@ export default function ZKasSettings() {
     refreshHistoryGrants,
   ]);
   useEffect(() => {
-    setUrl(
-      network
-        ? (settings?.zkasDaemonUrls?.[network] ?? DEFAULT_ZKAS_DAEMON_ORIGIN)
-        : "",
-    );
+    const saved = network ? settings?.zkasDaemonUrls?.[network] : undefined;
+    if (saved && saved !== DEFAULT_ZKAS_DAEMON_ORIGIN)
+      customUrl.current = saved;
+    setUrl(network ? (saved ?? DEFAULT_ZKAS_DAEMON_ORIGIN) : "");
   }, [settings?.zkasDaemonUrls, network]);
+  const hosted = url === DEFAULT_ZKAS_DAEMON_ORIGIN;
   useEffect(() => {
     setIndexUrl(
       network
@@ -141,7 +143,10 @@ export default function ZKasSettings() {
       if (isSettingsLoading || !settings || !network)
         throw new Error("Select a supported Kastle network first");
       if (!walletSettings) throw new Error("Wallet settings are still loading");
-      const daemonUrl = canonicalHistoryDaemonOrigin(url);
+      // Accept a pasted trailing slash; the stored base URL stays canonical.
+      const daemonUrl = canonicalHistoryDaemonOrigin(
+        url.trim().replace(/\/+$/, ""),
+      );
       const selectedIndex = canonicalHistoryIndexOrigin(indexUrl);
       const expectedWalletId = walletSettings.selectedWalletId;
       const expectedAccountIndex = walletSettings.selectedAccountIndex;
@@ -295,6 +300,55 @@ export default function ZKasSettings() {
           monitor shielded notes, and prepare proofs. Kastle keeps the spending
           key and signs payments locally.
         </p>
+        <fieldset className="space-y-2" disabled={saving}>
+          <legend className="mb-1 text-sm font-semibold">Wallet service</legend>
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="radio"
+              name="zkas-daemon-mode"
+              checked={hosted}
+              onChange={() => setUrl(DEFAULT_ZKAS_DAEMON_ORIGIN)}
+              className="mt-1"
+            />
+            <span>Hosted by wallet.zkas.info (default)</span>
+          </label>
+          {hosted && (
+            <ul
+              aria-label="Hosted service terms"
+              className="ml-6 list-disc space-y-1 text-xs text-daintree-300"
+            >
+              <li>
+                wallet.zkas.info keeps this wallet’s viewing key until you
+                remove the wallet from Kastle.
+              </li>
+              <li>
+                The service can see this wallet’s balance and history, but it
+                cannot spend: the spending key never leaves Kastle.
+              </li>
+              <li>
+                Service logs are kept for 5 days and contain no IP address,
+                wallet address, amount or memo.
+              </li>
+              <li>
+                Removing the wallet from Kastle deletes its viewing key from
+                wallet.zkas.info.
+              </li>
+            </ul>
+          )}
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="radio"
+              name="zkas-daemon-mode"
+              checked={!hosted}
+              onChange={() => {
+                setUrl(customUrl.current);
+                setAdvanced(true);
+              }}
+              className="mt-1"
+            />
+            <span>Self-hosted daemon (enter its URL in Advanced settings)</span>
+          </label>
+        </fieldset>
         <div className="space-y-1 rounded-lg bg-daintree-800 p-3 text-xs">
           <p className="break-all">Wallet daemon: {url || "Not set"}</p>
           <p className="break-all">History index: {indexUrl || "Not set"}</p>
@@ -316,8 +370,12 @@ export default function ZKasSettings() {
               id="zkas-daemon-url"
               type="url"
               value={url}
-              onChange={(event) => setUrl(event.target.value)}
-              placeholder="https://daemon.example"
+              onChange={(event) => {
+                setUrl(event.target.value);
+                if (event.target.value !== DEFAULT_ZKAS_DAEMON_ORIGIN)
+                  customUrl.current = event.target.value;
+              }}
+              placeholder="https://daemon.example or https://host/daemon"
               className="w-full rounded-lg border border-daintree-700 bg-daintree-800 p-3 text-white"
             />
             <label className="block text-sm" htmlFor="zkas-history-index-url">

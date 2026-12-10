@@ -89,7 +89,8 @@ test("only canonical origins and lowercase 64-byte hex tokens can be paired", as
   for (const bad of [
     "http://localhost:8765/",
     "http://user:pass@localhost:8765",
-    "http://localhost:8765/x",
+    "http://localhost:8765/x/",
+    "http://localhost:8765/x/api",
     "http://localhost:8765?x=1",
     "http://localhost:8765#x",
     "http://public.example",
@@ -113,6 +114,13 @@ test("only canonical origins and lowercase 64-byte hex tokens can be paired", as
     ).rejects.toThrow();
   }
   expect(await store.list(async () => undefined)).toEqual([]);
+  // A daemon base path (the hosted daemon uses /daemon) is a distinct target.
+  const based = await store.pair(
+    "https://wallet.zkas.info/daemon",
+    bearer,
+    async () => undefined,
+  );
+  expect(based.origin).toBe("https://wallet.zkas.info/daemon");
 });
 
 test("malformed, duplicate and over-capacity encrypted documents fail closed", async () => {

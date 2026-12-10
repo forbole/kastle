@@ -171,6 +171,12 @@ test("pairing is discoverable before ZKas selection and return flags cannot bypa
     await page
       .getByRole("button", { name: "Configure ZKas daemon credential" })
       .click();
+    // Since the streamlined setup (662b9ed), the credential form sits behind
+    // the Advanced settings disclosure: closed on arrival, one click to open.
+    await expect(
+      page.getByRole("region", { name: "Daemon transport credential" }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: "Advanced settings" }).click();
     await expect(
       page.getByRole("region", { name: "Daemon transport credential" }),
     ).toBeVisible();

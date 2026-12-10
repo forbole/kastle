@@ -114,6 +114,7 @@ export class ExtensionService {
       [Method.ZKAS_DAEMON_REGISTER]: daemonTransport.daemonRegister,
       [Method.ZKAS_DAEMON_STATE]: daemonTransport.daemonState,
       [Method.ZKAS_DAEMON_RECENT_HISTORY]: daemonTransport.daemonRecentHistory,
+      [Method.ZKAS_DAEMON_FORGET_WALLET]: daemonTransport.daemonForgetWallet,
       [Method.ZKAS_PAYMENT_SEND_ORDINARY]: zkasPaymentSendOrdinary,
       [Method.ZKAS_PAYMENT_SEND_WEBSITE]: zkasPaymentSendWebsite,
     };
