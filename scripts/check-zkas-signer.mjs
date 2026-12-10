@@ -6,9 +6,9 @@ const dir = new URL("../wasm/zkas-signer/", import.meta.url);
 const wasm = readFileSync(new URL("firecash_signer_bg.wasm", dir));
 const glue = readFileSync(new URL("firecash_signer.js", dir), "utf8");
 const expectedHash =
-  "89e75959878d113154212fa901e6599b21d4a3823ac12fbd92287d4be6a23914";
+  "6baadb174563d6b0161148eae3e6f58f9fc5b0ece9357f150d10fa0237bad91e";
 const expectedGlueHash =
-  "eb096ca6c0433f80535042fec69d532f67f9555b7c41d5b557b3f035cf626b14";
+  "c7db87c59702a66d2154f965d5ab39c62b7e5393d6af2eeca0dbdcac16a750b6";
 const genesis = Buffer.from(
   "b63f7fe8e50402af34790265e299bb1ba63e943b91a59a670e5971b7a9e84e6f",
   "hex",

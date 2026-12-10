@@ -1,6 +1,83 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
+ * Make a poll definition **on the device** from what its maker typed and the snapshot facts a
+ * vote service offered (`GET /snapshot`). Returns the poll's bytes (hex), valid by the poll's
+ * own rules; the caller shows [`poll_info`] of them before anything is announced.
+ *
+ * `spec_json`: `{snapshot: {block, daa, leaves, root, nullifiers, spent_hash}, title, choices,
+ * open_daa, close_daa (null: never closes), min_weight_sompi, text_hex?, revote, hold ("none",
+ * "close", "unspent" or a DAA score), any_anchor, reveal_until?, quorum_sompi?, roll?}`; amounts
+ * are decimal strings. With `roll` (a voter roll's id, hex) the poll is voted from that roll's
+ * pool and `snapshot` holds the pool's facts (the service's `GET /rolls/:id/snapshot`). The
+ * snapshot facts are the service's word: a poll made from wrong ones is refused by every
+ * counter that checks it.
+ */
+export function make_poll(network: string, spec_json: string): string;
+/**
+ * Decode a poll definition (`kaspa_shielded_core::vote::Poll`, hex) **on the device**, for the
+ * screen the user approves a vote on. The id is computed here from the bytes, so what the user
+ * sees and what [`sign_ballot`] signs for are the same poll. Returns JSON:
+ * `{id, title, choices, text_hash, snapshot_block, snapshot_daa, open_daa, close_daa,
+ * min_weight_sompi, mainnet}`.
+ */
+export function poll_info(poll_hex: string): string;
+/**
+ * Decode a voter roll ([`kaspa_shielded_core::vote_roll::Roll`]) for display.
+ */
+export function roll_info(roll_hex: string): string;
+/**
+ * This wallet's vote address on a roll (raw hex): what another holder pays a delegation to. The
+ * vote key behind it is derived from the seed on this device and never leaves it.
+ */
+export function vote_address(seed_hex: string, roll_hex: string): string;
+/**
+ * The salt that seals this wallet's ballot in a sealed poll, derived from the seed, the poll and
+ * the ballot's coins (`positions_json`): the same inputs give the same salt, so a reveal lost on
+ * this device can be made again from the seed.
+ */
+export function ballot_salt(seed_hex: string, poll_hex: string, positions_json: string): string;
+/**
+ * Device half of a **coin-holder vote**. Given the poll the user approved (`poll_hex`, the
+ * definition the app displayed through [`poll_info`]) and the chosen option's index, signs the
+ * unsigned ballot `bundle_hex` a prover built (walletd `/api/vote/prepare`).
+ *
+ * The hash signed is recomputed here from the poll definition and the choice, under the poll's
+ * own domain. No chain verifies a transaction under that domain, so these signatures cannot
+ * move funds whatever the prover put in the bundle; the checks here protect the vote itself:
+ * this network, this poll, this choice, anchored at this poll's snapshot.
+ *
+ * `alphas_json` is the `spend_auth` array from the prover (`[{index, alpha}]`). Returns JSON
+ * `{weight_sompi, sigs: [{index, sig}]}`: the weight the ballot declares, to show the user.
+ *
+ * A ballot is public once posted: it shows its weight, its choice and the nullifiers of the
+ * notes it votes with, so a later spend of those notes can be linked to it.
+ */
+export function sign_ballot(seed_hex: string, network: string, poll_hex: string, choice: number, bundle_hex: string, alphas_json: string): string;
+/**
+ * [`sign_ballot`] for a sealed poll: the signatures cover the choice and `salt_hex` (from
+ * [`ballot_salt`]); neither is in the posted ballot. Keep the salt: the ballot counts only once a
+ * reveal with it is published after the close. A poll voted from a roll's pool is signed with
+ * the wallet's vote key for that roll, which this function derives itself (open or sealed).
+ */
+export function sign_sealed_ballot(seed_hex: string, network: string, poll_hex: string, choice: number, salt_hex: string, bundle_hex: string, alphas_json: string): string;
+/**
+ * Device half of a voter-roll registration prepared by a wallet service: check the unsigned
+ * registration `bundle_hex` against the roll `roll_hex` and the service's `disclosure_json`,
+ * and sign it. The registration spends this wallet's coins under the roll's own domain (no
+ * chain takes it as a payment, so it moves nothing); the device refuses unless the whole value
+ * goes into pool notes of exactly the sizes in `parts_json` (decimal strings, sompi: what this
+ * device asked for) at the vote key it derives itself for this roll, and that key can read
+ * each. Returns `{"weight_sompi": "...", "sigs": [{index, sig}]}`.
+ */
+export function sign_registration(seed_hex: string, network: string, roll_hex: string, parts_json: string, bundle_hex: string, disclosure_json: string, alphas_json: string): string;
+/**
+ * The pool notes a registration of `value_sompi` (decimal string) is split into when the wallet
+ * hides its amount: standard sizes (1, 2 or 5 times a power of ten) first, the remainder last.
+ * JSON array of decimal strings, at most `max_notes` (1 to 4).
+ */
+export function registration_parts(value_sompi: string, max_notes: number): string;
+/**
  * True if `secret` is a well-formed recovery phrase (right words, right checksum).
  * Lets the UI validate what was typed before trying to open a wallet with it.
  */
@@ -56,10 +133,20 @@ export function sign_spend_auth(seed_hex: string, alpha_hex: string, sighash_hex
  */
 export function verify_and_sign_payment(seed_hex: string, network: string, to_address: string, amount_sompi: bigint, max_fee_sompi: bigint, bundle_hex: string, disclosure_json: string, alphas_json: string): string;
 /**
- * Signs only if the intended UTF-8 memo is encrypted into the actual recipient
- * output of the bundle. This binds deposit references to the payment signature.
+ * [`verify_and_sign_payment`], and additionally signs only if the intended UTF-8 `memo`
+ * is exactly what is encrypted into the bundle's recipient output. An exchange deposit
+ * reference lives in the memo, and nothing else the device checks covers it: the note
+ * commitment binds recipient, value and rseed but not the memo, so without this a daemon
+ * could swap the reference and every other check would still pass. The recipient's
+ * network is still checked first, exactly as in [`verify_and_sign_payment`].
  */
 export function verify_and_sign_payment_with_memo(seed_hex: string, network: string, to_address: string, amount_sompi: bigint, max_fee_sompi: bigint, memo: string, bundle_hex: string, disclosure_json: string, alphas_json: string): string;
+/**
+ * The hash a poll carries of its proposal text (`Poll::text_hash`), computed **on the device**
+ * from the bytes a service handed over (hex), so the screen shows a proposal only if it is the
+ * text the poll was defined with.
+ */
+export function poll_text_hash(text_hex: string): string;
 /**
  * Generate a brand-new wallet: a random 32-byte seed (browser CSPRNG) and its
  * `zkas:` address. Retries the negligibly-rare case where a random seed is
@@ -175,7 +262,7 @@ export enum AddressVersion {
 
 /**
  * Interface for configuring workflow-rs WASM32 bindings.
- *
+ * 
  * @category General
  */
 export interface IWASM32BindingsConfig {
@@ -183,7 +270,7 @@ export interface IWASM32BindingsConfig {
      * This option can be used to disable the validation of class names
      * for instances of classes exported by Rust WASM32 when passing
      * these classes to WASM32 functions.
-     *
+     * 
      * This can be useful to programmatically disable checks when using
      * a bundler that mangles class symbol names.
      */
@@ -318,15 +405,25 @@ export interface InitOutput {
   readonly account_address: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
   readonly account_seed_hex: (a: number, b: number, c: number) => [number, number, number, number];
   readonly address_from_seed: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+  readonly ballot_salt: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
   readonly fvk_hex: (a: number, b: number) => [number, number, number, number];
   readonly is_valid_mnemonic: (a: number, b: number) => number;
+  readonly make_poll: (a: number, b: number, c: number, d: number) => [number, number, number, number];
   readonly new_wallet: (a: number, b: number) => [number, number, number];
   readonly new_wallet_mnemonic: (a: number, b: number) => [number, number, number];
+  readonly poll_info: (a: number, b: number) => [number, number, number, number];
+  readonly poll_text_hash: (a: number, b: number) => [number, number, number, number];
+  readonly registration_parts: (a: number, b: number, c: number) => [number, number, number, number];
+  readonly roll_info: (a: number, b: number) => [number, number, number, number];
   readonly sign: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+  readonly sign_ballot: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number, number];
+  readonly sign_registration: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
+  readonly sign_sealed_ballot: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number, number];
   readonly sign_spend_auth: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
   readonly verify: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
   readonly verify_and_sign_payment: (a: number, b: number, c: number, d: number, e: number, f: number, g: bigint, h: bigint, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
   readonly verify_and_sign_payment_with_memo: (a: number, b: number, c: number, d: number, e: number, f: number, g: bigint, h: bigint, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number, number];
+  readonly vote_address: (a: number, b: number, c: number, d: number) => [number, number, number, number];
   readonly __wbg_set_signature_address: (a: number, b: number, c: number) => void;
   readonly __wbg_set_signature_signature_hex: (a: number, b: number, c: number) => void;
   readonly __wbg_set_wallet_address: (a: number, b: number, c: number) => void;

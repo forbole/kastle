@@ -7,7 +7,7 @@ import init, {
 } from "../../wasm/zkas-signer/firecash_signer.js";
 let ready: Promise<void> | undefined;
 const PINNED_WASM_SHA256 =
-  "89e75959878d113154212fa901e6599b21d4a3823ac12fbd92287d4be6a23914";
+  "6baadb174563d6b0161148eae3e6f58f9fc5b0ece9357f150d10fa0237bad91e";
 
 export function initZKasSigner(bytesOrUrl: Uint8Array | string): Promise<void> {
   if (!ready) {
