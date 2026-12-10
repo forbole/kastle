@@ -1,9 +1,15 @@
 import internalToast from "@/components/Toast";
 import useWalletManager from "./useWalletManager";
 import useKeyring from "@/hooks/useKeyring";
+import { defaultValue } from "@/contexts/WalletManagerContext";
+import {
+  removeWalletAndSecretLocked,
+  WalletSecretCleanupError,
+} from "@/lib/wallet-lifecycle";
+import { forgetZKasWalletOnDaemons } from "@/lib/zkas/popup-client";
 
 export default function useWalletEditor() {
-  const { walletSettings, setWalletSettings, resetWallet } = useWalletManager();
+  const { walletSettings, setWalletSettings } = useWalletManager();
   const keyring = useKeyring();
 
   // Function to set legacy wallet enabled state
@@ -40,41 +46,28 @@ export default function useWalletEditor() {
     });
   };
 
-  // Function to remove a wallet
-  const removeWallet = async (walletId: string) => {
+  // Function to remove a wallet. ZKas daemons are asked to delete the
+  // wallet's viewing key first, while the secret it is derived from still
+  // exists. That outcome is reported but never blocks the local removal.
+  const removeWallet = async (
+    walletId: string,
+  ): Promise<{ noWallet: boolean; daemonNotice?: string }> => {
+    const daemonNotice = await forgetZKasWalletOnDaemons(walletId);
     try {
-      if (!walletSettings) {
-        throw new Error("Wallet manager not initialized");
-      }
-
-      walletSettings.wallets = walletSettings.wallets.filter(
-        (w) => w.id !== walletId,
+      const { noWallet } = await removeWalletAndSecretLocked(
+        walletId,
+        defaultValue,
+        (id) => keyring.removeWalletSecret({ walletId: id }),
+        keyring.keyringReset,
       );
-
-      const noWallet = walletSettings.wallets.length === 0;
-
-      if (noWallet) {
-        await resetWallet();
-        return { noWallet: noWallet };
-      }
-
-      await keyring.removeWalletSecret({ walletId });
-
-      // If the wallet being removed is the selected wallet, select the first account of the first wallet
-      if (walletSettings.selectedWalletId === walletId) {
-        walletSettings.selectedWalletId = walletSettings.wallets[0]?.id;
-        walletSettings.selectedAccountIndex =
-          walletSettings.wallets[0]?.accounts[0]?.index;
-      }
-
-      await setWalletSettings({
-        ...walletSettings,
-      });
-
-      return { noWallet: noWallet };
+      return { noWallet, daemonNotice };
     } catch (error) {
-      internalToast.error("Failed to remove wallet");
-      return { noWallet: false };
+      internalToast.error(
+        error instanceof WalletSecretCleanupError
+          ? error.message
+          : "Failed to remove wallet",
+      );
+      return { noWallet: false, daemonNotice };
     }
   };
 

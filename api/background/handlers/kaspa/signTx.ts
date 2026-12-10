@@ -1,3 +1,4 @@
+import { isKeyringInitialized } from "@/api/background/keyring-status";
 import { Handler } from "@/api/background/utils";
 import { ApiRequestWithHost, RPC_ERRORS, RpcErrorCode } from "@/api/message";
 import { ApiUtils } from "@/api/background/utils";
@@ -29,7 +30,7 @@ const signTxFlow =
   ): Handler =>
   async (tabId: number, message: ApiRequestWithHost, sendResponse: any) => {
     // Check if extension is initialized
-    if (!(await ApiUtils.isInitialized())) {
+    if (!(await isKeyringInitialized())) {
       sendResponse(
         ApiUtils.createApiResponse(
           message.id,

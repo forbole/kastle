@@ -1,30 +1,13 @@
+import { isKeyringInitialized } from "@/api/background/keyring-status";
 import { ApiRequestWithHost, RPC_ERRORS } from "@/api/message";
-import { z } from "zod";
 import { ApiUtils } from "@/api/background/utils";
 import { Address, kaspaToSompi, createTransactions } from "@/wasm/core/kaspa";
 import { SignTxPayloadSchema } from "./utils";
-
-export const sendSompiPayloadSchema = z.object({
-  toAddress: z.string().min(1, "toAddress cannot be empty"),
-  sompi: z
-    .number()
-    .min(Number(0.2 * 10 ** 8), "sompi must be greater than 0.2 KAS"),
-  options: z
-    .object({
-      priorityFee: z
-        .number()
-        .min(0, "priorityFee must be greater than or equal to 0")
-        .default(0),
-      payload: z
-        .string()
-        .refine(
-          (v) => /^[0-9a-fA-F]*$/.test(v) && v.length % 2 === 0,
-          "payload must be a valid hex string (even length, 0-9 a-f only)",
-        )
-        .optional(),
-    })
-    .default({}),
-});
+import {
+  SEND_KASPA_MANY_METHOD,
+  sendKaspaManyPayloadSchema,
+  sendSompiPayloadSchema,
+} from "@/lib/kaspa-send-request";
 
 const ADDRESS_PREFIX_MAP = {
   mainnet: "kaspa",
@@ -44,7 +27,7 @@ export async function sendSompiHandler(
   }
 
   // Check if extension is initialized
-  if (!(await ApiUtils.isInitialized())) {
+  if (!(await isKeyringInitialized())) {
     sendResponse(
       ApiUtils.createApiResponse(
         message.id,
@@ -63,7 +46,13 @@ export async function sendSompiHandler(
     return;
   }
 
-  const result = sendSompiPayloadSchema.safeParse(message.payload);
+  const isMany =
+    typeof message.payload === "object" &&
+    message.payload !== null &&
+    "outputs" in message.payload;
+  const result = isMany
+    ? sendKaspaManyPayloadSchema.safeParse(message.payload)
+    : sendSompiPayloadSchema.safeParse(message.payload);
   if (!result.success) {
     sendResponse(
       ApiUtils.createApiResponse(
@@ -75,24 +64,28 @@ export async function sendSompiHandler(
     return;
   }
 
-  // Validate toAddress, network prefix
+  // Validate every recipient address and its network prefix
   const parsed = result.data;
+  const recipients =
+    "outputs" in parsed
+      ? parsed.outputs
+      : [{ address: parsed.toAddress, amount: parsed.sompi }];
 
   const networkId = (await ApiUtils.getSettings()).networkId;
-  const isValidated = Address.validate(parsed.toAddress);
-  if (!isValidated) {
-    sendResponse(
-      ApiUtils.createApiResponse(message.id, null, "Invalid toAddress"),
-    );
-    return;
-  }
-
-  const parsedAddress = new Address(parsed.toAddress);
-  if (parsedAddress.prefix !== ADDRESS_PREFIX_MAP[networkId]) {
-    sendResponse(
-      ApiUtils.createApiResponse(message.id, null, "Invalid toAddress"),
-    );
-    return;
+  for (const { address } of recipients) {
+    if (
+      !Address.validate(address) ||
+      new Address(address).prefix !== ADDRESS_PREFIX_MAP[networkId]
+    ) {
+      sendResponse(
+        ApiUtils.createApiResponse(
+          message.id,
+          null,
+          isMany ? "Invalid output address or network" : "Invalid toAddress",
+        ),
+      );
+      return;
+    }
   }
 
   // Get sender address
@@ -125,12 +118,10 @@ export async function sendSompiHandler(
     // Create transaction and open signAndBroadcastTx popup
     const { transactions: pendingTxs } = await createTransactions({
       entries,
-      outputs: [
-        {
-          address: parsed.toAddress,
-          amount: BigInt(parsed.sompi),
-        },
-      ],
+      outputs: recipients.map(({ address, amount }) => ({
+        address,
+        amount: BigInt(amount),
+      })),
       priorityFee: BigInt(parsed.options.priorityFee),
       changeAddress: sender.address,
       payload: parsed.options?.payload,
@@ -168,6 +159,7 @@ export async function sendSompiHandler(
     url.hash = "/sign-and-broadcast-tx";
     url.searchParams.set("requestId", message.id);
     url.searchParams.set("payload", JSON.stringify(result.data));
+    if (isMany) url.searchParams.set("method", SEND_KASPA_MANY_METHOD);
 
     // Open the popup and wait for the response
     const response = await ApiUtils.openPopupAndListenForResponse(
