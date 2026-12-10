@@ -4,11 +4,8 @@ import { captureException } from "@sentry/react";
 
 const ALLOWED_KEYS = [
   "wallets",
-  "zkasBatchJournal",
   "zkasHistoryGrants",
   "zkasDaemonBearers",
-  "zkasDirectBirths",
-  "zkasDirectPins",
 ] as const;
 
 const CORRUPTED_WALLET_DATA_MESSAGE =

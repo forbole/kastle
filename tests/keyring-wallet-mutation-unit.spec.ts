@@ -2,8 +2,6 @@ import { expect, test } from "@playwright/test";
 import { Keyring } from "@/lib/keyring-manager";
 import { attachZKasSeed } from "@/lib/zkas/selection";
 import type { WalletSecret } from "@/types/WalletSecret";
-import { ZKasBatchJournal } from "@/lib/zkas/batch-journal";
-import { readFileSync } from "node:fs";
 
 test("a saved history-grant mutation synchronously closes private receive subscribers", async () => {
   const keyring = await createTestKeyring();
@@ -113,7 +111,7 @@ test("queued private work blocks new sessions until every operation settles", as
   const blocked = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const unrelated = keyring.updateValue("zkasBatchJournal", async () => {
+  const unrelated = keyring.updateValue("zkasDaemonBearers", async () => {
     await blocked;
     return [];
   });
@@ -171,93 +169,6 @@ test("a failed clear keeps private admission blocked until every started deletio
   }
   expect(walletDeletionSettled).toBe(true);
   expect(keyring.isPrivateWalletWorkPending()).toBe(false);
-});
-
-test("signed batch bytes stay encrypted through lock, unlock, and password rotation", async () => {
-  const values = installTestStorage();
-  const keyring = new Keyring(`test-batch-${crypto.randomUUID()}`);
-  await keyring.initialize("first-password");
-  const journal = new ZKasBatchJournal(keyring, async () => false);
-  const intent = {
-    selection: {
-      walletId: "wallet",
-      accountIndex: 0,
-      network: "mainnet" as const,
-    },
-    account: "zkas:" + "a".repeat(80),
-    genesis: "1".repeat(64),
-    origin: "https://example.test",
-    logicalId: "2".repeat(64),
-    outputs: [
-      {
-        recipient: "zkas:" + "b".repeat(80),
-        amountSompi: "1",
-        memoHex: "00".repeat(512),
-      },
-    ],
-    maxFeeSompi: "1000000",
-  };
-  await journal.reserve(intent);
-  const prepared = JSON.parse(
-    readFileSync(
-      new URL("./fixtures/zkas-v3-prepared.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  prepared.account = intent.account;
-  prepared.outputs = intent.outputs.map((output) => ({
-    recipient: output.recipient,
-    amount: output.amountSompi,
-    memo: output.memoHex,
-  }));
-  prepared.fee = intent.maxFeeSompi;
-  const signatures = [{ actionIndex: 0, signatureHex: "7".repeat(128) }];
-  const signedTicket = JSON.stringify({
-    format: "zkas-private-signed-payment",
-    version: 1,
-    approvalDigest: "8".repeat(64),
-    prepared,
-    signatures,
-  });
-  await journal.saveSignedTicket(intent, {
-    signedTicket,
-    session: "6".repeat(48),
-    daemonIdentity: "https://wallet.example.test",
-    preparedChecksum: prepared.checksum,
-    signatures,
-  });
-  const transactionHex = "ab".repeat(100);
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new Uint8Array(100).fill(0xab),
-  );
-  const sha256 = Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-  await journal.saveFinalized(intent, {
-    transactionHex,
-    txid: "3".repeat(64),
-    sha256,
-  });
-  expect(JSON.stringify([...values.values()])).not.toContain(transactionHex);
-  expect(JSON.stringify([...values.values()])).not.toContain(signedTicket);
-  await keyring.lock();
-  await expect(journal.get(intent.logicalId)).rejects.toThrow(/locked/i);
-  expect(await keyring.unlock("first-password")).toBe(true);
-  expect((await journal.get(intent.logicalId))?.transactionHex).toBe(
-    transactionHex,
-  );
-  expect((await journal.get(intent.logicalId))?.signedTicket?.value).toBe(
-    signedTicket,
-  );
-  expect(
-    await keyring.changePassword("first-password", "second-password"),
-  ).toBe(true);
-  await keyring.lock();
-  expect(await keyring.unlock("second-password")).toBe(true);
-  expect((await journal.get(intent.logicalId))?.transactionHex).toBe(
-    transactionHex,
-  );
 });
 
 async function createTestKeyring(): Promise<Keyring> {

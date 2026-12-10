@@ -42,6 +42,8 @@ async function pairingService() {
     "keyringChangePassword",
     "kaspaSignTransactionHandler",
     "kaspaSignMessageHandler",
+    "kaspaSignInputDigestHandler",
+    "kaspaSignBraidDepositHandler",
     "kaspaGetPublicKeysHandler",
     "evmGetPublicKeyHandler",
     "evmSignTransactionHandler",
@@ -71,8 +73,6 @@ async function pairingService() {
     "zkasHistoryGrantPendingGet",
     "zkasHistoryGrantsList",
     "zkasHistoryGrantRevokeSaved",
-    "zkasDirectActionComplete",
-    "zkasDirectActionPendingGet",
     "zkasPaymentSendOrdinary",
     "zkasPaymentSendWebsite",
   ];

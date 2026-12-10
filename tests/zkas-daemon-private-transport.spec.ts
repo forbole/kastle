@@ -226,6 +226,8 @@ async function builtDispatcher() {
     "keyringChangePassword",
     "kaspaSignTransactionHandler",
     "kaspaSignMessageHandler",
+    "kaspaSignInputDigestHandler",
+    "kaspaSignBraidDepositHandler",
     "kaspaGetPublicKeysHandler",
     "evmGetPublicKeyHandler",
     "evmSignTransactionHandler",
@@ -260,8 +262,6 @@ async function builtDispatcher() {
     "zkasDaemonBearerClear",
     "zkasPaymentSendOrdinary",
     "zkasPaymentSendWebsite",
-    "zkasDirectActionComplete",
-    "zkasDirectActionPendingGet",
   ];
   const result = await build({
     entryPoints: [resolve("lib/service/extension-service.ts")],

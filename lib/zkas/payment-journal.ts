@@ -29,19 +29,10 @@ export class ZKasPaymentJournal {
   private tail: Promise<unknown> = Promise.resolve();
   private readonly store: JournalStore;
   private readonly now: () => number;
-  private readonly batchReserved: (
-    selection: ZKasSelection,
-  ) => Promise<boolean>;
 
-  constructor(
-    store: JournalStore,
-    now = Date.now,
-    batchReserved: (selection: ZKasSelection) => Promise<boolean> = async () =>
-      false,
-  ) {
+  constructor(store: JournalStore, now = Date.now) {
     this.store = store;
     this.now = now;
-    this.batchReserved = batchReserved;
   }
 
   private run<T>(operation: () => Promise<T>): Promise<T> {
@@ -65,10 +56,6 @@ export class ZKasPaymentJournal {
   acquire(selection: ZKasSelection): Promise<ZKasPaymentRecord> {
     return withZKasPaymentAccountGate(() =>
       this.run(async () => {
-        if (await this.batchReserved(selection))
-          throw new Error(
-            "An unresolved batch ZKas payment reserves this account",
-          );
         const records = await this.all();
         const key = selectionKey(selection);
         const existing = records[key];
@@ -200,9 +187,6 @@ export class ZKasPaymentJournal {
 
 let journal: ZKasPaymentJournal | undefined;
 export function getZKasPaymentJournal(): ZKasPaymentJournal {
-  journal ??= new ZKasPaymentJournal(storage, Date.now, async (selection) => {
-    const { getZKasBatchJournal } = await import("./batch-journal");
-    return (await getZKasBatchJournal()).hasReservation(selection);
-  });
+  journal ??= new ZKasPaymentJournal(storage, Date.now);
   return journal;
 }

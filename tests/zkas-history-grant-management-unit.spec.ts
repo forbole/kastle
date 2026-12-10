@@ -200,6 +200,8 @@ async function buildManagementService() {
     "keyringChangePassword",
     "kaspaSignTransactionHandler",
     "kaspaSignMessageHandler",
+    "kaspaSignInputDigestHandler",
+    "kaspaSignBraidDepositHandler",
     "kaspaGetPublicKeysHandler",
     "evmGetPublicKeyHandler",
     "evmSignTransactionHandler",
@@ -227,8 +229,6 @@ async function buildManagementService() {
     "zkasDappPendingGet",
     "zkasHistoryGrantComplete",
     "zkasHistoryGrantPendingGet",
-    "zkasDirectActionComplete",
-    "zkasDirectActionPendingGet",
     "zkasPaymentSendOrdinary",
     "zkasPaymentSendWebsite",
   ];

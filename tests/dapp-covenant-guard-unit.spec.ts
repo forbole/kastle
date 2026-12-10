@@ -50,6 +50,8 @@ const STUBS: Record<string, string> = {
       getSettings: async () => ({ networkId: "testnet-10" }),
       connectKaspaRpcClient: async () => ({ disconnect: async () => {} }),
     };`,
+  "/api/background/keyring-status.ts": `
+    export const isKeyringInitialized = async () => true;`,
   "/lib/kcc20/wallet-pieces.ts": `
     export const walletKcc20Pieces = (...args) => {
       globalThis.__covenantGuard.pieceCalls.push(args);
@@ -150,6 +152,7 @@ const call = (
         payload: { networkId: NETWORK, txJson, scripts, ...extra },
       } as any,
       resolve,
+      {},
     ),
   );
 
@@ -326,6 +329,7 @@ const callPskt = (
         payload: { txJsonString, options: { signInputs } },
       } as any,
       resolve,
+      {},
     ),
   );
 
