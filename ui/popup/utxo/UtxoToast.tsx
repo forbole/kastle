@@ -66,7 +66,7 @@ export default function UtxoToast({
             type="button"
             aria-label="Close"
             onClick={onClose}
-            className="shrink-0 text-icy-blue-400 hover:text-white"
+            className="flex size-[38px] shrink-0 items-center justify-center text-icy-blue-400 hover:text-white"
           >
             <X aria-hidden="true" className="size-5" />
           </button>
