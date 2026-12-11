@@ -1,0 +1,40 @@
+import type { Meta, StoryObj } from "@storybook/react";
+import UtxoReviewPage from "@/ui/full-page/utxo/UtxoReviewPage";
+import {
+  RAW_DETAILS,
+  REVIEW_THREE,
+  REVIEW_TWO_ADDRESSES,
+} from "@/ui/full-page/utxo/utxoFixtures";
+
+const meta = {
+  title: "Pages/Utxo/Screens/UtxoReviewPage",
+  component: UtxoReviewPage,
+  parameters: {
+    layout: "fullscreen",
+    viewport: { defaultViewport: "fullscreen" },
+  },
+  argTypes: {
+    onBack: { action: "back" },
+    onClose: { action: "closed" },
+    onCombine: { action: "combine" },
+    onCopyRaw: { action: "copyRaw" },
+  },
+  args: { ...REVIEW_THREE, rawDetails: RAW_DETAILS },
+} satisfies Meta<typeof UtxoReviewPage>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+/** Figma E15. Raw Details opens and closes in place (Figma E15e). */
+export const Default: Story = {};
+
+/** Figma E15b. */
+export const Ledger: Story = { args: { isLedger: true } };
+
+/** Figma E15d: two addresses add the privacy line. */
+export const TwoAddresses: Story = {
+  args: { ...REVIEW_TWO_ADDRESSES, addressCount: 2 },
+};
+
+/** Figma E15c. */
+export const Loading: Story = { args: { state: "loading" } };

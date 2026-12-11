@@ -115,6 +115,40 @@ export const SINGLE_GROUP: UtxoGroupFixture = {
 
 export const TWO_ADDRESS_GROUPS: UtxoGroupFixture[] = [ADDRESS_A, ADDRESS_B];
 
+/** Review figures of Figma E15: three coins combined. */
+export const REVIEW_THREE = {
+  walletAddress: "kaspa:qr34sx8m2v0hd7k5n9tq4wz6c3yfj8e2lpa7rgu5dx0s6kh9m45f",
+  amountLabel: "12,482.39 KAS",
+  utxoCountBefore: 53,
+  utxoCountAfter: 51,
+  feeLabel: "0.00023 KAS",
+  changeLabel: "-0.00023 KAS",
+  changeFiatLabel: "≈ $0.00 USD",
+  selectedCount: 3,
+};
+
+/** Review figures of Figma E15d: five coins from two addresses. */
+export const REVIEW_TWO_ADDRESSES = {
+  ...REVIEW_THREE,
+  amountLabel: "12,484.89 KAS",
+  utxoCountAfter: 49,
+  feeLabel: "0.00035 KAS",
+  changeLabel: "-0.00035 KAS",
+  selectedCount: 5,
+};
+
+/** Raw transaction of Figma E15e. */
+export const RAW_DETAILS = {
+  inputs: [
+    "4f9a1c…d27e:0 · 12,480.25 KAS",
+    "b83e07…19ac:2 · 1.32 KAS",
+    "7c10d5…e4f1:1 · 0.82 KAS",
+  ],
+  outputs: ["kaspa:qr34s…45f (this wallet) · 12,482.38977 KAS"],
+  feeLabel: "0.00023 KAS",
+  mass: "2,319",
+};
+
 /** Preselected ids of Figma E11: three coins on one address. */
 export const THREE_SELECTED_IDS = ["a2", "a5", "a6"];
 
