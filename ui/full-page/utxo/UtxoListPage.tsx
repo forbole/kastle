@@ -4,6 +4,7 @@ import PageHeader from "@/ui/general/PageHeader";
 import SelectByAmountPopover from "@/ui/full-page/utxo/SelectByAmountPopover";
 import SortPopover, { type UtxoSort } from "@/ui/full-page/utxo/SortPopover";
 import UtxoAddressGroup from "@/ui/full-page/utxo/UtxoAddressGroup";
+import UtxoBanner from "@/ui/popup/utxo/UtxoBanner";
 import UtxoCheckbox, {
   type UtxoCheckboxState,
 } from "@/ui/full-page/utxo/UtxoCheckbox";
@@ -29,8 +30,14 @@ export interface UtxoListPageProps {
   kasPriceUsd: number;
   /** What the amount would select; the data layer computes it. */
   amountPreviewLabel: string;
+  /** Small UTXOs the banner offers to combine; the data layer counts them. */
+  smallUtxoCount: number;
   initialSelectedIds?: string[];
   onClose?: () => void;
+  /** Banner "Combine": selects the small UTXOs. */
+  onCombineSmall?: () => void;
+  /** Banner info button. */
+  onInfo?: () => void;
   onReview?: (selectedIds: string[]) => void;
   onSortChange?: (sort: UtxoSort) => void;
   onSelectByAmount?: (amount: string) => void;
@@ -59,8 +66,11 @@ export default function UtxoListPage({
   totalLabel,
   kasPriceUsd,
   amountPreviewLabel,
+  smallUtxoCount,
   initialSelectedIds = [],
   onClose,
+  onCombineSmall,
+  onInfo,
   onReview,
   onSortChange,
   onSelectByAmount,
@@ -189,12 +199,19 @@ export default function UtxoListPage({
           </div>
         )}
 
+        {hasToolbar && selected.length === 0 && (
+          <UtxoBanner
+            smallUtxoCount={smallUtxoCount}
+            onInfo={onInfo}
+            onCombine={onCombineSmall}
+          />
+        )}
+
         <div className="flex items-center justify-between rounded-xl border border-daintree-700 bg-white/5 px-4 py-2.5">
           <p className="text-sm text-daintree-400">
             {hasToolbar ? (
               <>
-                <span className="text-slate-400">Total:</span>{" "}
-                {`${totalUtxoCount} UTXOs · ${totalLabel}`}
+                {`Total: ${totalUtxoCount} UTXOs · ${totalLabel}`}
               </>
             ) : (
               `${totalUtxoCount} ${isSingle ? "UTXO" : "UTXOs"}`

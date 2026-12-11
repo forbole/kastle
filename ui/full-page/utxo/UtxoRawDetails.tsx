@@ -43,7 +43,7 @@ export default function UtxoRawDetails({
               type="button"
               aria-label="Copy raw JSON"
               onClick={onCopy}
-              className="flex h-6 w-[34px] items-center justify-center rounded text-daintree-400 hover:text-white"
+              className="flex h-6 w-9 items-center justify-center rounded-full bg-daintree-700 text-white hover:bg-daintree-500"
             >
               <Copy aria-hidden="true" className="size-3.5" />
             </button>

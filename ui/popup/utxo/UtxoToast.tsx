@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, LoaderCircle } from "lucide-react";
+import { CircleAlert, CircleCheck, LoaderCircle, X } from "lucide-react";
 
 export type UtxoToastVariant = "combining" | "combined" | "notCombined";
 
@@ -22,13 +22,13 @@ export default function UtxoToast({
   return (
     <div
       role="status"
-      className="inline-flex items-center gap-2 rounded-full bg-daintree-800 px-4 py-4 shadow-lg"
+      className="inline-flex items-center gap-2 rounded-full bg-daintree-800 px-4 py-4"
     >
       {variant === "combining" && (
         <>
           <LoaderCircle
             aria-hidden="true"
-            className="size-[18px] shrink-0 animate-spin text-daintree-400"
+            className="size-5 shrink-0 animate-spin text-daintree-400"
           />
           <p className="whitespace-nowrap text-sm font-semibold leading-6 text-white">
             Combining…
@@ -39,7 +39,7 @@ export default function UtxoToast({
         <>
           <CircleCheck
             aria-hidden="true"
-            className="size-[18px] shrink-0 text-icy-blue-300"
+            className="size-5 shrink-0 text-icy-blue-300"
           />
           <p className="whitespace-nowrap text-sm font-semibold leading-6 text-white">
             Combined {combinedCount} UTXOs into 1
@@ -57,17 +57,18 @@ export default function UtxoToast({
         <>
           <CircleAlert
             aria-hidden="true"
-            className="size-[18px] shrink-0 text-red-500"
+            className="size-5 shrink-0 text-red-500"
           />
           <p className="whitespace-nowrap text-sm font-semibold leading-6 text-white">
             UTXOs not combined
           </p>
           <button
             type="button"
+            aria-label="Close"
             onClick={onClose}
-            className="whitespace-nowrap text-sm font-semibold text-icy-blue-400"
+            className="shrink-0 text-icy-blue-400 hover:text-white"
           >
-            Close
+            <X aria-hidden="true" className="size-5" />
           </button>
         </>
       )}

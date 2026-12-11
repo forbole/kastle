@@ -18,7 +18,8 @@ const meta = {
     onCombine: { action: "combine" },
   },
   args: {
-    selectedCount: 6,
+    selectedCount: 48,
+    isSmallOnly: true,
     walletAddress:
       "kaspa:qr34sx8m2v0hd7k5n9tq4wz6c3yfj8e2lpa7rgu5dx0s6kh9m45f",
     amountLabel: "31.20 KAS",

@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import Button from "@/ui/general/Button";
 import PageHeader from "@/ui/general/PageHeader";
 import UtxoCombineSummary, {
@@ -8,6 +8,8 @@ import UtxoCombineSummary, {
 export interface CombineReviewPageProps extends UtxoCombineSummaryProps {
   /** How many coins are being combined; shown under the title. */
   selectedCount: number;
+  /** The combine comes from the small-UTXO banner: the subtitle reads "N small UTXOs into 1". */
+  isSmallOnly?: boolean;
   /** Ledger wallets add the approvals line above the button. */
   isLedger?: boolean;
   onBack?: () => void;
@@ -19,6 +21,7 @@ export interface CombineReviewPageProps extends UtxoCombineSummaryProps {
 /** Popup review of a combine, built like Send > Confirm. Pure UI. */
 export default function CombineReviewPage({
   selectedCount,
+  isSmallOnly = false,
   isLedger = false,
   onBack,
   onClose,
@@ -30,7 +33,7 @@ export default function CombineReviewPage({
     <div className="flex h-full w-full flex-col bg-icy-blue-950">
       <PageHeader
         title="Combine UTXOs"
-        subtitle={`${selectedCount} UTXOs into 1`}
+        subtitle={`${selectedCount}${isSmallOnly ? " small" : ""} UTXOs into 1`}
         showBack
         showClose
         onBack={onBack}
@@ -41,10 +44,10 @@ export default function CombineReviewPage({
         <button
           type="button"
           onClick={onRawDetails}
-          className="flex h-12 w-full items-center justify-between rounded-xl border border-daintree-700 bg-daintree-800 px-4 text-sm font-medium text-white"
+          className="flex w-full items-center justify-between px-4 pt-1 text-sm font-medium text-daintree-400"
         >
           Raw Details
-          <ChevronRight aria-hidden="true" className="size-4 text-daintree-400" />
+          <ChevronDown aria-hidden="true" className="size-4" />
         </button>
       </div>
       <div className="flex flex-col items-center gap-3 px-4 py-6">

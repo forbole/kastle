@@ -45,7 +45,7 @@ export default function SortPopover({
       ref={ref}
       role="listbox"
       aria-label="Sort by"
-      className="flex w-[200px] flex-col rounded-xl border border-daintree-700 bg-daintree-800 p-2 shadow-xl"
+      className="flex w-[200px] flex-col rounded-xl border border-daintree-700 bg-daintree-800 p-2"
     >
       <p className="px-3 py-1.5 text-xs text-daintree-400">Sort by</p>
       {OPTIONS.map((o) => (

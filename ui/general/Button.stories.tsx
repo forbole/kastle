@@ -43,6 +43,14 @@ export const SecondaryMd: Story = {
   },
 };
 
+export const GraySm: Story = {
+  args: {
+    children: "Combine",
+    variant: "gray",
+    size: "sm",
+  },
+};
+
 export const Disabled: Story = {
   args: {
     children: "Add",

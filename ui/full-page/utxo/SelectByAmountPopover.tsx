@@ -42,13 +42,13 @@ export default function SelectByAmountPopover({
       ref={ref}
       role="dialog"
       aria-label="Select by amount"
-      className="flex w-[320px] flex-col gap-3 rounded-xl border border-daintree-700 bg-daintree-800 p-4 shadow-xl"
+      className="flex w-[320px] flex-col gap-3 rounded-xl border border-daintree-700 bg-daintree-800 p-4"
     >
       <p className="text-base font-semibold text-white">Select by amount</p>
       <p className="text-xs leading-4 text-daintree-400">
         Selects every available UTXO smaller than this amount.
       </p>
-      <label className="flex items-center justify-between rounded-lg border border-daintree-700 bg-icy-blue-950 px-4 py-[13px] text-sm">
+      <label className="flex items-center justify-between rounded-lg border border-daintree-700 bg-icy-blue-950 px-4 py-3 text-sm">
         <input
           aria-label="Amount in KAS"
           inputMode="decimal"

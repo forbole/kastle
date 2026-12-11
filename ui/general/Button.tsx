@@ -31,7 +31,7 @@ export default function Button({
         size === "md" && "h-[46px]",
         size === "lg" && "h-[62px]",
         size === "sm" &&
-          "w-auto shrink-0 whitespace-nowrap rounded-lg px-3 py-2.5",
+          "h-[38px] w-auto shrink-0 whitespace-nowrap rounded-lg px-3",
         variant === "primary" && "bg-icy-blue-400",
         variant === "secondary" && "border border-white",
         variant === "gray" && "bg-daintree-500",

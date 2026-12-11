@@ -24,6 +24,8 @@ const meta = {
     onReview: { action: "review" },
     onSortChange: { action: "sortChanged" },
     onSelectByAmount: { action: "selectByAmount" },
+    onCombineSmall: { action: "combineSmall" },
+    onInfo: { action: "info" },
   },
   args: {
     accountName: ACCOUNT_NAME,
@@ -32,6 +34,7 @@ const meta = {
     totalLabel: TOTAL_KAS_LABEL,
     kasPriceUsd: KAS_PRICE_USD,
     amountPreviewLabel: "48 of 50 available UTXOs · 31.20 KAS",
+    smallUtxoCount: 48,
   },
 } satisfies Meta<typeof UtxoListPage>;
 
