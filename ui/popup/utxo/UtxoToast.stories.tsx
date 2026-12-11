@@ -6,7 +6,7 @@ const meta = {
   component: UtxoToast,
   decorators: [
     (Story) => (
-      <div className="flex min-h-[200px] w-[375px] justify-center bg-icy-blue-950 p-4 font-sans">
+      <div className="flex min-h-[200px] w-[375px] items-start justify-center bg-icy-blue-950 p-4 font-sans">
         <Story />
       </div>
     ),

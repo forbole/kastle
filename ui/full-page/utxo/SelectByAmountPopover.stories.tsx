@@ -8,7 +8,7 @@ const meta = {
   component: SelectByAmountPopover,
   decorators: [
     (Story) => (
-      <div className="flex h-[400px] w-[544px] bg-icy-blue-950 p-6 font-sans">
+      <div className="flex h-[400px] w-[544px] items-start bg-icy-blue-950 p-6 font-sans">
         <Story />
       </div>
     ),
