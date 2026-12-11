@@ -1,0 +1,122 @@
+import type { UtxoItem } from "@/ui/full-page/utxo/UtxoRow";
+
+/** Mock data copied from the Figma frames. Real values come from Leo's data flow. */
+
+export const TOTAL_UTXO_COUNT = 53;
+export const TOTAL_KAS_LABEL = "321,154.20 KAS";
+export const ACCOUNT_NAME = "FTFinanceHotAccount";
+
+/** Fiat rate implied by the Figma numbers (12,482.39 KAS = ≈ $2,496.48). */
+export const KAS_PRICE_USD = 0.2;
+
+export interface UtxoGroupFixture {
+  addressLabel: string;
+  utxoCount: number;
+  totalLabel: string;
+  utxos: UtxoItem[];
+}
+
+export const ADDRESS_A: UtxoGroupFixture = {
+  addressLabel: "kaspa:qr34s…45f",
+  utxoCount: 51,
+  totalLabel: "321,151.70 KAS",
+  utxos: [
+    {
+      id: "a1",
+      amount: "12.90",
+      amountValue: 12.9,
+      fiat: "≈ $2.58",
+      date: "Dec 2",
+      status: "pending",
+    },
+    {
+      id: "a2",
+      amount: "1.32",
+      amountValue: 1.32,
+      fiat: "≈ $0.26",
+      date: "Dec 2",
+    },
+    {
+      id: "a3",
+      amount: "125.00",
+      amountValue: 125,
+      fiat: "≈ $25.00",
+      date: "Dec 1",
+      status: "maturing",
+    },
+    {
+      id: "a4",
+      amount: "3.50",
+      amountValue: 3.5,
+      fiat: "≈ $0.70",
+      date: "Dec 1",
+      status: "inUse",
+    },
+    {
+      id: "a5",
+      amount: "0.82",
+      amountValue: 0.82,
+      fiat: "≈ $0.16",
+      date: "Nov 30",
+    },
+    {
+      id: "a6",
+      amount: "12,480.25",
+      amountValue: 12480.25,
+      fiat: "≈ $2,496.05",
+      date: "Nov 30",
+    },
+    {
+      id: "a7",
+      amount: "0.76",
+      amountValue: 0.76,
+      fiat: "≈ $0.15",
+      date: "Nov 29",
+    },
+    {
+      id: "a8",
+      amount: "308,501.35",
+      amountValue: 308501.35,
+      fiat: "≈ $61,700.27",
+      date: "Nov 28",
+    },
+  ],
+};
+
+export const ADDRESS_B: UtxoGroupFixture = {
+  addressLabel: "kaspa:qp92m…8kd",
+  utxoCount: 2,
+  totalLabel: "2.50 KAS",
+  utxos: [
+    {
+      id: "b1",
+      amount: "2.00",
+      amountValue: 2,
+      fiat: "≈ $0.40",
+      date: "Nov 27",
+    },
+    {
+      id: "b2",
+      amount: "0.50",
+      amountValue: 0.5,
+      fiat: "≈ $0.10",
+      date: "Nov 26",
+    },
+  ],
+};
+
+/** The single coin of the "nothing to combine" state. */
+export const SINGLE_GROUP: UtxoGroupFixture = {
+  addressLabel: "kaspa:qr34s…45f",
+  utxoCount: 1,
+  totalLabel: "12.90 KAS",
+  utxos: [{ ...ADDRESS_A.utxos[0] }],
+};
+
+export const TWO_ADDRESS_GROUPS: UtxoGroupFixture[] = [ADDRESS_A, ADDRESS_B];
+
+/** Preselected ids of Figma E11: three coins on one address. */
+export const THREE_SELECTED_IDS = ["a2", "a5", "a6"];
+
+/** Preselected ids of Figma E11d: five coins on two addresses. */
+export const TWO_ADDRESS_SELECTED_IDS = ["a2", "a5", "a6", "b1", "b2"];

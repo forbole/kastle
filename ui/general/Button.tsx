@@ -2,9 +2,10 @@ import { twMerge } from "tailwind-merge";
 
 export interface ButtonProps {
   children: React.ReactNode;
-  variant?: "primary" | "secondary";
-  /** md = 46px (bottom nav actions like "Add custom node" / "Done"); lg = 62px (form CTA like "Add"). */
-  size?: "md" | "lg";
+  /** gray = solid gray fill, for small inline actions (pair with size "sm"). */
+  variant?: "primary" | "secondary" | "gray";
+  /** md = 46px (bottom nav actions like "Add custom node" / "Done"); lg = 62px (form CTA like "Add"); sm = auto-width inline action with 8px radius. */
+  size?: "sm" | "md" | "lg";
   disabled?: boolean;
   loading?: boolean;
   onClick?: () => void;
@@ -27,8 +28,13 @@ export default function Button({
       disabled={disabled || loading}
       className={twMerge(
         "flex w-full items-center justify-center rounded-full text-sm font-semibold text-white",
-        size === "md" ? "h-[46px]" : "h-[62px]",
-        variant === "primary" ? "bg-icy-blue-400" : "border border-white",
+        size === "md" && "h-[46px]",
+        size === "lg" && "h-[62px]",
+        size === "sm" &&
+          "w-auto shrink-0 whitespace-nowrap rounded-lg px-3 py-2.5",
+        variant === "primary" && "bg-icy-blue-400",
+        variant === "secondary" && "border border-white",
+        variant === "gray" && "bg-daintree-500",
         (disabled || loading) && "opacity-60",
       )}
     >
