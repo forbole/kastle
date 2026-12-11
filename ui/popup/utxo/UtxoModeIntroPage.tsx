@@ -54,7 +54,7 @@ export default function UtxoModeIntroPage({
         <Button size="lg" onClick={onContinue}>
           View UTXOs
         </Button>
-        <Button variant="secondary" onClick={onSecondary}>
+        <Button variant="secondary" size="lg" onClick={onSecondary}>
           Close
         </Button>
       </div>
