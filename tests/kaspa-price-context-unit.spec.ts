@@ -13,7 +13,12 @@ type Bundle = typeof import("@/contexts/KaspaPriceContext") & {
   React: typeof import("react");
   createRoot: typeof import("react-dom/client").createRoot;
   captured: unknown[];
-  crumbs: { category?: string; level?: string; data?: unknown }[];
+  crumbs: {
+    category?: string;
+    level?: string;
+    message?: string;
+    data?: unknown;
+  }[];
 };
 
 let b: Bundle;
@@ -185,24 +190,24 @@ test("(b) negative control: a 500 from the price endpoint is still captured and 
 });
 
 test("(c) a failed cache read is a miss: the live price still lands and no rejection escapes", async () => {
-  const escaped: unknown[] = [];
-  const onEscape = (reason: unknown) => void escaped.push(reason);
-  process.on("unhandledRejection", onEscape);
-  try {
-    useStorage({ readFails: true });
-    mockFetch(() => Response.json(PRICES));
-    const r = await render();
-    await r.settle();
-    await r.unmount();
+  useStorage({ readFails: true });
+  mockFetch(() => Response.json(PRICES));
+  const r = await render();
+  await r.settle();
+  await r.unmount();
 
-    // Soft, so a run on the parent reports every assertion that differs.
-    expect.soft(escaped).toEqual([]);
-    expect.soft(fetches).toBe(1);
-    expect
-      .soft(r.price())
-      .toEqual({ kaspaPrice: 0.12, lastDayKaspaPrice: 0.1 });
-    expect.soft(b.captured).toEqual([]);
-  } finally {
-    process.off("unhandledRejection", onEscape);
-  }
+  // An escaped rejection is not asserted here: Playwright's worker fails the
+  // test on it before any assertion below reports, which is how a run on the
+  // parent fails. Soft, so a run that gets this far reports every difference.
+  expect.soft(fetches).toBe(1);
+  expect.soft(r.price()).toEqual({ kaspaPrice: 0.12, lastDayKaspaPrice: 0.1 });
+  expect.soft(b.captured).toEqual([]);
+  expect.soft(b.crumbs).toContainEqual(
+    expect.objectContaining({
+      category: "storage",
+      level: "warning",
+      message: expect.stringContaining("read"),
+      data: { name: "Error", message: READ_FAIL.message },
+    }),
+  );
 });
