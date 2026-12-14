@@ -232,7 +232,7 @@ export default function UtxoListPage({
           </div>
         )}
 
-        {hasToolbar && selected.length === 0 && (
+        {hasToolbar && selected.length === 0 && smallUtxoCount > 0 && (
           <UtxoBanner
             smallUtxoCount={smallUtxoCount}
             onInfo={onInfo}

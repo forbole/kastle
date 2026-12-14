@@ -28,7 +28,7 @@ export default function UtxoAddressGroup({
   children,
 }: UtxoAddressGroupProps) {
   return (
-    <div className="flex w-full flex-col overflow-hidden rounded-xl border border-daintree-700">
+    <div className="flex w-full shrink-0 flex-col overflow-hidden rounded-xl border border-daintree-700">
       <div className="flex items-center justify-between border-b border-daintree-700 bg-white/5 px-4 py-2.5 last:border-b-0">
         <p className="text-sm text-daintree-400">
           {addressLabel} · {utxoCount === 1 ? "1 UTXO" : `${utxoCount} UTXOs`}

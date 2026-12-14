@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 import Button from "@/ui/general/Button";
 import Switch from "@/ui/general/Switch";
@@ -28,6 +29,25 @@ export default function WhatIsUtxoSheet({
   onClose,
   onCombine,
 }: WhatIsUtxoSheetProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // Latest onClose, so a new callback each render does not re-run the focus effect.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Escape closes; focus moves into the sheet on open and back to the trigger on close.
+  useEffect(() => {
+    if (!isOpen) return;
+    const previous = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    const onKey = (e: KeyboardEvent) =>
+      e.key === "Escape" && onCloseRef.current?.();
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      previous?.focus?.();
+    };
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   return (
@@ -39,9 +59,12 @@ export default function WhatIsUtxoSheet({
         onClick={onClose}
       />
       <div
+        ref={dialogRef}
         role="dialog"
+        aria-modal="true"
         aria-label="What is a UTXO?"
-        className="relative flex max-h-[522px] flex-col rounded-t-2xl border border-daintree-700 bg-daintree-800 pt-6"
+        tabIndex={-1}
+        className="relative flex max-h-[522px] focus:outline-none flex-col rounded-t-2xl border border-daintree-700 bg-daintree-800 pt-6"
       >
         <div className="flex items-center justify-between px-4 pb-3">
           <h2 className="text-lg font-semibold text-white">What is a UTXO?</h2>

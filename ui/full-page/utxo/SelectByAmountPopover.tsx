@@ -36,6 +36,15 @@ export default function SelectByAmountPopover({
   onClose,
 }: SelectByAmountPopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Focus moves into the input on open and back to where it was on close.
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    inputRef.current?.focus();
+    return () => previous?.focus?.();
+  }, []);
+
   const isValid = parseAmount(amount) !== null;
   const isDisabled = !isValid || isConfirmDisabled;
 
@@ -63,8 +72,9 @@ export default function SelectByAmountPopover({
       <p className="text-xs leading-4 text-daintree-400">
         Selects every available UTXO smaller than this amount.
       </p>
-      <label className="flex items-center justify-between rounded-lg border border-daintree-700 bg-icy-blue-950 px-4 py-3 text-sm">
+      <label className="flex items-center justify-between rounded-lg border border-daintree-700 bg-icy-blue-950 px-4 py-3 text-sm focus-within:border-icy-blue-400 focus-within:ring-1 focus-within:ring-icy-blue-400">
         <input
+          ref={inputRef}
           aria-label="Amount in KAS"
           aria-invalid={!isValid}
           inputMode="decimal"

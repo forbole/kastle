@@ -40,7 +40,8 @@ const meta = {
     totalUtxoCount: TOTAL_UTXO_COUNT,
     totalLabel: TOTAL_KAS_LABEL,
     kasPriceUsd: KAS_PRICE_USD,
-    smallUtxoCount: 48,
+    // Fewer than the available coins, so "smallest N" is visible when Combine is pressed.
+    smallUtxoCount: 3,
   },
 } satisfies Meta<typeof UtxoListPage>;
 
@@ -88,6 +89,11 @@ function FlowDemo(args: React.ComponentProps<typeof UtxoListPage>) {
   );
   const [ids, setIds] = useState<string[]>([]);
   const [outcome, setOutcome] = useState<"success" | "error">("success");
+  // Review figures follow the ticked rows; the fee stays a fixed sample.
+  const pickedKas = args.groups
+    .flatMap((g) => g.utxos)
+    .filter((u) => ids.includes(u.id))
+    .reduce((sum, u) => sum + u.amountValue, 0);
 
   useEffect(() => {
     if (step !== "combining") return;
@@ -125,6 +131,11 @@ function FlowDemo(args: React.ComponentProps<typeof UtxoListPage>) {
       {(step === "review" || step === "combining") && (
         <UtxoReviewPage
           {...REVIEW_THREE}
+          amountLabel={`${pickedKas.toLocaleString("en-US", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })} KAS`}
+          utxoCountAfter={TOTAL_UTXO_COUNT - ids.length + 1}
           selectedCount={ids.length}
           rawDetails={RAW_DETAILS}
           state={step === "combining" ? "loading" : "ready"}
