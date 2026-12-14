@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useState } from "react";
-import { captureException } from "@sentry/react";
+import { addBreadcrumb, captureException } from "@sentry/react";
 
 const COINGECKO_API_URL =
   "https://api.coingecko.com/api/v3/coins/kaspa/market_chart?vs_currency=usd&days=2&interval=daily";
@@ -28,10 +28,31 @@ export function KaspaPriceProvider({ children }: { children: ReactNode }) {
   const [kaspaPrice, setKaspaPrice] = useState(0);
   const [lastDayKaspaPrice, setLastDayKaspaPrice] = useState(0);
 
-  const getSavedKaspaPriceData = () =>
-    storage.getItem<KaspaPriceData>(KASPA_PRICE_KEY, {
-      fallback: { price: 0, lastDayPrice: undefined, lastSync: undefined },
+  // A storage failure (a full disk: FILE_ERROR_NO_SPACE) is the device's
+  // state, not an app error. Leave a breadcrumb and carry on without the cache.
+  const storageFailed = (op: "read" | "write", err: unknown) => {
+    addBreadcrumb({
+      category: "storage",
+      level: "warning",
+      message: `Kaspa price cache ${op} failed`,
+      data: {
+        name: err instanceof Error ? err.name : typeof err,
+        message: err instanceof Error ? err.message : String(err),
+      },
     });
+    console.error(`Kaspa price cache ${op} failed:`, err);
+  };
+
+  const getSavedKaspaPriceData = () => {
+    const fallback = { price: 0, lastDayPrice: undefined, lastSync: undefined };
+    // A failed read is a cache miss.
+    return storage
+      .getItem<KaspaPriceData>(KASPA_PRICE_KEY, { fallback })
+      .catch((err) => {
+        storageFailed("read", err);
+        return fallback;
+      });
+  };
 
   const getSavedPrice = async () => {
     const { price, lastDayPrice } = await getSavedKaspaPriceData();
@@ -67,11 +88,14 @@ export function KaspaPriceProvider({ children }: { children: ReactNode }) {
       const lastDayPrice = data.prices[0][1];
       const price = data.prices[2][1];
 
-      await storage.setItem<KaspaPriceData>(KASPA_PRICE_KEY, {
-        price: price,
-        lastDayPrice: lastDayPrice,
-        lastSync: Date.now(),
-      });
+      // Best-effort: a full storage.local still shows the fresh price.
+      await storage
+        .setItem<KaspaPriceData>(KASPA_PRICE_KEY, {
+          price: price,
+          lastDayPrice: lastDayPrice,
+          lastSync: Date.now(),
+        })
+        .catch((err) => storageFailed("write", err));
       setLastDayKaspaPrice(lastDayPrice);
       setKaspaPrice(price);
     } catch (err) {
