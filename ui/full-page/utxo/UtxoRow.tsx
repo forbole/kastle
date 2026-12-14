@@ -63,7 +63,7 @@ export default function UtxoRow({
         }
       }}
       className={twMerge(
-        "-mb-px flex w-full items-center gap-3 border border-daintree-700 bg-white/5 px-4 py-2.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-icy-blue-400",
+        "flex w-full items-center gap-3 border-b border-daintree-700 bg-white/5 last:border-b-0 px-4 py-2.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-icy-blue-400",
         isDisabled ? "cursor-default" : "cursor-pointer hover:bg-white/10",
       )}
     >

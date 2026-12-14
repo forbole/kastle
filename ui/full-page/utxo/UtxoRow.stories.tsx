@@ -9,7 +9,9 @@ const meta = {
   decorators: [
     (Story) => (
       <div className="w-[544px] overflow-hidden rounded-xl bg-icy-blue-950 p-6 font-sans">
-        <Story />
+        <div className="overflow-hidden rounded-xl border border-daintree-700">
+          <Story />
+        </div>
       </div>
     ),
   ],
