@@ -38,9 +38,10 @@ export default function AddWallet() {
 
   const newWallet = async () => {
     let created = false;
+    let daemonUrl: string | undefined;
     try {
       const zkasActive = isZKasActive(settings, experimentalEnabled);
-      const daemonUrl = zkasActive
+      daemonUrl = zkasActive
         ? requireZKasDaemonUrl(settings, "mainnet")
         : undefined;
       const birthday = daemonUrl
@@ -65,7 +66,7 @@ export default function AddWallet() {
       navigate("/dashboard");
     } catch (cause) {
       if (created) {
-        internalToast.error(zkasRegistrationPendingNotice(cause));
+        internalToast.error(zkasRegistrationPendingNotice(cause, daemonUrl));
         navigate("/dashboard");
       } else {
         internalToast.error(

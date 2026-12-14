@@ -334,9 +334,10 @@ export default function ZKasSettings() {
                 wallet.zkas.info.
               </li>
               <li>
-                New wallet registrations are limited to 6 per minute per IP
-                address, shared by every wallet on that connection. Tor users
-                share a lower, common limit.
+                Wallet registrations and removals count against a limit of 6 per
+                minute per IP address, shared by every wallet on that connection
+                and by anyone else behind the same address. Over Tor the limit
+                is 60 per minute, shared by all Tor users.
               </li>
             </ul>
           )}

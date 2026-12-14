@@ -11,7 +11,10 @@ import {
   selectZKasNetworkWithSources,
   selectZKasNetworkWithDaemon,
 } from "@/lib/zkas/setup";
-import { effectiveZKasSource } from "@/lib/zkas/history-config";
+import {
+  DEFAULT_ZKAS_DAEMON_ORIGIN,
+  effectiveZKasSource,
+} from "@/lib/zkas/history-config";
 import { ZKasDaemonHttpError } from "@/lib/zkas/client";
 import { zkasRegistrationPendingNotice } from "@/lib/zkas/registration-notice";
 
@@ -229,23 +232,53 @@ test("experimental setup, wallet creation, and imports wire daemon registration"
   expect(walletManager).toContain("latestSettings?.networkId ?? networkId");
 });
 
+const hosted = DEFAULT_ZKAS_DAEMON_ORIGIN;
+const selfHosted = "https://daemon.example";
 const tail =
   " The wallet works locally, and Kastle retries when you open ZKAS or ZKas settings.";
 const limit =
-  "Wallet saved; daemon registration pending: the ZKas daemon limits new wallet registrations to 6 per minute for one IP address, and all wallets on the same connection share that limit.";
+  "Wallet saved; daemon registration pending: wallet.zkas.info counts wallet registrations and removals against a limit of 6 per minute per IP address, shared by every wallet on that connection and by anyone else behind the same address; over Tor the limit is 60 per minute, shared by all Tor users.";
+const daemonLimiting =
+  "Wallet saved; daemon registration pending: the ZKas daemon is limiting requests.";
 
-test("a rate-limited registration explains the per-IP limit and the wait", () => {
+test("the hosted daemon's rate limit states its numbers and a readable wait", () => {
+  expect(hosted).toBe("https://wallet.zkas.info/daemon");
   // The wait comes from the error the client throws on a rate limit.
-  expect(zkasRegistrationPendingNotice(new ZKasDaemonHttpError(429, 10))).toBe(
-    `${limit} Wait 10 seconds before retrying.${tail}`,
-  );
-  expect(zkasRegistrationPendingNotice(new ZKasDaemonHttpError(429, 1))).toBe(
-    `${limit} Wait 1 second before retrying.${tail}`,
-  );
+  expect(
+    zkasRegistrationPendingNotice(new ZKasDaemonHttpError(429, 7), hosted),
+  ).toBe(`${limit} Wait 7 seconds before retrying.${tail}`);
+  expect(
+    zkasRegistrationPendingNotice(new ZKasDaemonHttpError(429, 1), hosted),
+  ).toBe(`${limit} Wait 1 second before retrying.${tail}`);
   // Read structurally, so a plain object with the same fields works too.
   expect(
-    zkasRegistrationPendingNotice({ status: 429, retryAfterSeconds: 7 }),
+    zkasRegistrationPendingNotice(
+      { status: 429, retryAfterSeconds: 7 },
+      hosted,
+    ),
   ).toBe(`${limit} Wait 7 seconds before retrying.${tail}`);
+
+  // Longer waits are rounded up to minutes or hours, never raw seconds.
+  for (const [seconds, wait] of [
+    [59, "59 seconds"],
+    [60, "1 minute"],
+    [90, "2 minutes"],
+    [3599, "60 minutes"],
+    [3600, "1 hour"],
+    [3601, "2 hours"],
+    [7200, "2 hours"],
+    [999999, "278 hours"],
+  ] as const) {
+    const notice = zkasRegistrationPendingNotice(
+      new ZKasDaemonHttpError(429, seconds),
+      hosted,
+    );
+    expect(notice).toBe(`${limit} Wait ${wait} before retrying.${tail}`);
+    if (seconds >= 60) expect(notice).not.toContain(`${seconds} second`);
+  }
+  expect(
+    zkasRegistrationPendingNotice(new ZKasDaemonHttpError(429, 90), hosted),
+  ).not.toContain("90 seconds");
 
   // No usable wait: ask for a retry in a minute.
   for (const cause of [
@@ -254,29 +287,66 @@ test("a rate-limited registration explains the per-IP limit and the wait", () =>
     { status: 429, retryAfterSeconds: Number.NaN },
     { status: 429, retryAfterSeconds: "10" },
   ]) {
-    expect(zkasRegistrationPendingNotice(cause)).toBe(
+    expect(zkasRegistrationPendingNotice(cause, hosted)).toBe(
       `${limit} Retry in a minute.${tail}`,
     );
   }
-
-  // Every other cause keeps the generic wording with the daemon's reason.
-  expect(zkasRegistrationPendingNotice(new ZKasDaemonHttpError(500))).toBe(
-    `Wallet saved; daemon registration pending: ZKas daemon returned HTTP 500.${tail}`,
-  );
-  expect(zkasRegistrationPendingNotice(new Error("Daemon offline."))).toBe(
-    `Wallet saved; daemon registration pending: Daemon offline.${tail}`,
-  );
-  expect(zkasRegistrationPendingNotice("WASM said no")).toBe(
-    `Wallet saved; daemon registration pending: WASM said no.${tail}`,
-  );
 
   // The limit copy is written for users, not operators.
   for (const cause of [
     new ZKasDaemonHttpError(429, 10),
     new ZKasDaemonHttpError(429),
   ]) {
-    expect(zkasRegistrationPendingNotice(cause)).not.toMatch(
-      /bucket|nginx|\b\d{3}\b/i,
+    expect(zkasRegistrationPendingNotice(cause, hosted)).not.toMatch(
+      /bucket|nginx|burst|lower|\b\d{3}\b/i,
+    );
+  }
+});
+
+test("a daemon that is not the hosted one is never told the hosted limit", () => {
+  for (const origin of [
+    selfHosted,
+    "http://localhost:8080",
+    // Same host, different base: not the hosted daemon.
+    "https://wallet.zkas.info",
+    // A screen that failed before it resolved a daemon.
+    undefined,
+  ]) {
+    for (const [cause, wait] of [
+      [new ZKasDaemonHttpError(429, 7), "7 seconds"],
+      [{ status: 429, retryAfterSeconds: 90 }, "2 minutes"],
+      [new ZKasDaemonHttpError(429, 7200), "2 hours"],
+    ] as const) {
+      const notice = zkasRegistrationPendingNotice(cause, origin);
+      expect(notice).toBe(
+        `${daemonLimiting} It asked Kastle to wait ${wait} before retrying.${tail}`,
+      );
+      expect(notice).not.toContain("6 per minute");
+      expect(notice).not.toMatch(
+        /per minute|IP address|Tor|wallet\.zkas\.info/,
+      );
+    }
+    const noWait = zkasRegistrationPendingNotice(
+      new ZKasDaemonHttpError(429),
+      origin,
+    );
+    expect(noWait).toBe(`${daemonLimiting} Retry later.${tail}`);
+    expect(noWait).not.toContain("6 per minute");
+  }
+});
+
+test("every other failure keeps the generic wording with the daemon's reason", () => {
+  for (const origin of [hosted, selfHosted]) {
+    expect(
+      zkasRegistrationPendingNotice(new ZKasDaemonHttpError(500), origin),
+    ).toBe(
+      `Wallet saved; daemon registration pending: ZKas daemon returned HTTP 500.${tail}`,
+    );
+    expect(
+      zkasRegistrationPendingNotice(new Error("Daemon offline."), origin),
+    ).toBe(`Wallet saved; daemon registration pending: Daemon offline.${tail}`);
+    expect(zkasRegistrationPendingNotice("WASM said no", origin)).toBe(
+      `Wallet saved; daemon registration pending: WASM said no.${tail}`,
     );
   }
 });
@@ -473,8 +543,12 @@ test("a rate-limited registration keeps its status and wait across the message b
   try {
     const cause = await register();
     // What the setup screens show, from the error they actually catch.
-    expect(bus.zkasRegistrationPendingNotice(cause)).toBe(
+    expect(bus.zkasRegistrationPendingNotice(cause, hosted)).toBe(
       `${limit} Wait 7 seconds before retrying.${tail}`,
+    );
+    // The same error from a self-hosted daemon carries no hosted numbers.
+    expect(bus.zkasRegistrationPendingNotice(cause, selfHosted)).toBe(
+      `${daemonLimiting} It asked Kastle to wait 7 seconds before retrying.${tail}`,
     );
     expect(cause).toBeInstanceOf(Error);
     expect(cause.message).toBe(new bus.ZKasDaemonHttpError(429, 7).message);
@@ -495,7 +569,7 @@ test("a rate limit without a usable wait crosses the bus as retry-in-a-minute", 
     );
     try {
       const cause = await register();
-      expect(bus.zkasRegistrationPendingNotice(cause)).toBe(
+      expect(bus.zkasRegistrationPendingNotice(cause, hosted)).toBe(
         `${limit} Retry in a minute.${tail}`,
       );
       expect(cause.status).toBe(429);
@@ -547,7 +621,7 @@ test("only the daemon's own error carries a status across the bus", async () => 
       expect(cause.message).toBe(message);
       expect("status" in cause).toBe(false);
       expect("retryAfterSeconds" in cause).toBe(false);
-      expect(bus.zkasRegistrationPendingNotice(cause)).toBe(
+      expect(bus.zkasRegistrationPendingNotice(cause, hosted)).toBe(
         `Wallet saved; daemon registration pending: ${message.replace(/\.$/, "")}.${tail}`,
       );
     } finally {

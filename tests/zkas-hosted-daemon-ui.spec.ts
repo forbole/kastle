@@ -307,8 +307,20 @@ test("ZKas settings defaults to the hosted daemon, states its terms, and saves a
       "The service can see this wallet’s balance and history, but it cannot spend: the spending key never leaves Kastle.",
       "Service logs are kept for 5 days and contain no IP address, wallet address, amount or memo.",
       "Removing the wallet from Kastle deletes its viewing key from wallet.zkas.info.",
-      "New wallet registrations are limited to 6 per minute per IP address, shared by every wallet on that connection. Tor users share a lower, common limit.",
+      "Wallet registrations and removals count against a limit of 6 per minute per IP address, shared by every wallet on that connection and by anyone else behind the same address. Over Tor the limit is 60 per minute, shared by all Tor users.",
     ]);
+    // The rate-limit bullet states what the hosted service enforces.
+    const limitText = await page
+      .getByRole("list", { name: "Hosted service terms" })
+      .getByRole("listitem")
+      .last()
+      .textContent();
+    expect(limitText).toContain("6 per minute");
+    expect(limitText).toContain("per IP");
+    expect(limitText).toContain("removals");
+    expect(limitText).toContain("anyone else behind the same address");
+    expect(limitText).toContain("Over Tor the limit is 60 per minute");
+    expect(limitText).not.toContain("lower");
     // The experimental wording is unchanged.
     await expect(
       page.getByText(
@@ -322,8 +334,9 @@ test("ZKas settings defaults to the hosted daemon, states its terms, and saves a
     await expect(
       page.getByRole("list", { name: "Hosted service terms" }),
     ).toHaveCount(0);
-    await expect(page.getByText(/6 per minute per IP address/)).toHaveCount(0);
-    await expect(page.getByText(/Tor users share/)).toHaveCount(0);
+    await expect(page.getByText(/6 per minute/)).toHaveCount(0);
+    await expect(page.getByText(/60 per minute/)).toHaveCount(0);
+    await expect(page.getByText(/Over Tor/)).toHaveCount(0);
     await expect(page.getByLabel("Daemon URL")).toHaveValue("");
 
     // A pasted trailing slash on the hosted base saves as the canonical base.

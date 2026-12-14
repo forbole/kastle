@@ -55,12 +55,14 @@ export default function ImportZKasSeed({ onBack }: { onBack: () => void }) {
         // The wallet is saved. The dashboard offers network settings if the
         // experimental network was disabled in another window during import.
       }
+      let daemonUrl: string | undefined;
       try {
-        const daemonUrl = requireZKasDaemonUrl(settings, "mainnet");
+        daemonUrl = requireZKasDaemonUrl(settings, "mainnet");
         await registerSelectedZKasWallet(importedAccount, daemonUrl, 0);
       } catch (cause) {
-        internalToast.info(zkasRegistrationPendingNotice(cause), () =>
-          navigate("/zkas/settings"),
+        internalToast.info(
+          zkasRegistrationPendingNotice(cause, daemonUrl),
+          () => navigate("/zkas/settings"),
         );
       }
       navigate("/accounts-imported");
