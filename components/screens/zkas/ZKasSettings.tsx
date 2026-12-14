@@ -333,6 +333,11 @@ export default function ZKasSettings() {
                 Removing the wallet from Kastle deletes its viewing key from
                 wallet.zkas.info.
               </li>
+              <li>
+                New wallet registrations are limited to 6 per minute per IP
+                address, shared by every wallet on that connection. Tor users
+                share a lower, common limit.
+              </li>
             </ul>
           )}
           <label className="flex items-start gap-2 text-sm">

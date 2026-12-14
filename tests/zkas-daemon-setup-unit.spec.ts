@@ -9,6 +9,8 @@ import {
   selectZKasNetworkWithDaemon,
 } from "@/lib/zkas/setup";
 import { effectiveZKasSource } from "@/lib/zkas/history-config";
+import { ZKasDaemonHttpError } from "@/lib/zkas/client";
+import { zkasRegistrationPendingNotice } from "@/lib/zkas/registration-notice";
 
 const root = process.cwd();
 
@@ -222,4 +224,51 @@ test("experimental setup, wallet creation, and imports wire daemon registration"
   expect(networkSwitch).toContain("refreshKaspaAddresses(NetworkType.Mainnet)");
   expect(walletManager).toContain("storage.getItem<Settings>(SETTINGS_KEY)");
   expect(walletManager).toContain("latestSettings?.networkId ?? networkId");
+});
+
+test("a rate-limited registration explains the per-IP limit and the wait", () => {
+  const tail =
+    " The wallet works locally, and Kastle retries when you open ZKAS or ZKas settings.";
+  const limit =
+    "Wallet saved; daemon registration pending: the ZKas daemon limits new wallet registrations to 6 per minute for one IP address, and all wallets on the same connection share that limit.";
+
+  // The wait comes from the error the client throws on a rate limit.
+  expect(zkasRegistrationPendingNotice(new ZKasDaemonHttpError(429, 10))).toBe(
+    `${limit} Wait 10 seconds before retrying.${tail}`,
+  );
+  expect(zkasRegistrationPendingNotice(new ZKasDaemonHttpError(429, 1))).toBe(
+    `${limit} Wait 1 second before retrying.${tail}`,
+  );
+  // Read structurally, so a plain object with the same fields works too.
+  expect(
+    zkasRegistrationPendingNotice({ status: 429, retryAfterSeconds: 7 }),
+  ).toBe(`${limit} Wait 7 seconds before retrying.${tail}`);
+
+  // No usable wait: ask for a retry in a minute.
+  for (const cause of [
+    new ZKasDaemonHttpError(429),
+    { status: 429, retryAfterSeconds: 0 },
+    { status: 429, retryAfterSeconds: Number.NaN },
+    { status: 429, retryAfterSeconds: "10" },
+  ]) {
+    expect(zkasRegistrationPendingNotice(cause)).toBe(
+      `${limit} Retry in a minute.${tail}`,
+    );
+  }
+
+  // Every other cause keeps the generic wording with the daemon's reason.
+  expect(zkasRegistrationPendingNotice(new ZKasDaemonHttpError(500))).toBe(
+    `Wallet saved; daemon registration pending: ZKas daemon returned HTTP 500.${tail}`,
+  );
+  expect(zkasRegistrationPendingNotice(new Error("Daemon offline."))).toBe(
+    `Wallet saved; daemon registration pending: Daemon offline.${tail}`,
+  );
+  expect(zkasRegistrationPendingNotice("WASM said no")).toBe(
+    `Wallet saved; daemon registration pending: WASM said no.${tail}`,
+  );
+
+  // The limit copy is written for users, not operators.
+  for (const cause of [new ZKasDaemonHttpError(429, 10), new ZKasDaemonHttpError(429)]) {
+    expect(zkasRegistrationPendingNotice(cause)).not.toMatch(/bucket|nginx|\b\d{3}\b/i);
+  }
 });
