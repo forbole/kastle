@@ -1,11 +1,24 @@
 import { useEffect, useRef } from "react";
 import Button from "@/ui/general/Button";
 
+/**
+ * Typed text to a positive amount, or null when it is not one. Spaces around
+ * it are ignored; "5", "5.5", "0.25", ".5" and "5555" are valid, while "",
+ * "abc", "0", "-3", "1.2.3" and "1e3" are not.
+ */
+export function parseAmount(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(trimmed)) return null;
+  const value = parseFloat(trimmed);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
 export interface SelectByAmountPopoverProps {
   /** Typed amount, kept as text so partial input like "5." survives. */
   amount: string;
-  /** What the amount would select, e.g. "48 of 50 available UTXOs · 31.20 KAS". Computed by the data layer. */
-  previewLabel: string;
+  /** What the amount would select, e.g. "48 of 50 available UTXOs · 31.20 KAS". Computed by the data layer; shown only while the amount is valid. */
+  previewLabel?: string;
+  /** Extra reason to dim Confirm, e.g. when a valid amount matches no UTXO. An invalid amount always dims it. */
   isConfirmDisabled?: boolean;
   onAmountChange?: (amount: string) => void;
   onConfirm?: () => void;
@@ -23,6 +36,8 @@ export default function SelectByAmountPopover({
   onClose,
 }: SelectByAmountPopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const isValid = parseAmount(amount) !== null;
+  const isDisabled = !isValid || isConfirmDisabled;
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -51,15 +66,21 @@ export default function SelectByAmountPopover({
       <label className="flex items-center justify-between rounded-lg border border-daintree-700 bg-icy-blue-950 px-4 py-3 text-sm">
         <input
           aria-label="Amount in KAS"
+          aria-invalid={!isValid}
           inputMode="decimal"
           value={amount}
           onChange={(e) => onAmountChange?.(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !isDisabled) onConfirm?.();
+          }}
           className="min-w-0 flex-1 border-0 bg-transparent p-0 text-white focus:outline-none focus:ring-0"
         />
         <span className="text-daintree-400">KAS</span>
       </label>
-      <p className="text-xs text-daintree-400">{previewLabel}</p>
-      <Button size="lg" disabled={isConfirmDisabled} onClick={onConfirm}>
+      {isValid && previewLabel && (
+        <p className="text-xs text-daintree-400">{previewLabel}</p>
+      )}
+      <Button size="lg" disabled={isDisabled} onClick={onConfirm}>
         Confirm
       </Button>
     </div>

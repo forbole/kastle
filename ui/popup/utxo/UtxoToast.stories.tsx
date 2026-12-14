@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react";
 import UtxoToast from "@/ui/popup/utxo/UtxoToast";
 
@@ -26,4 +27,29 @@ export const Combined: Story = {
   args: { variant: "combined", combinedCount: 48 },
 };
 
-export const NotCombined: Story = { args: { variant: "notCombined" } };
+/** The cross dismisses the toast; "Show again" brings it back. */
+export const NotCombined: Story = {
+  args: { variant: "notCombined" },
+  render: function Render(args) {
+    const [isVisible, setIsVisible] = useState(true);
+    if (!isVisible)
+      return (
+        <button
+          type="button"
+          onClick={() => setIsVisible(true)}
+          className="text-sm font-semibold text-icy-blue-400"
+        >
+          Show again
+        </button>
+      );
+    return (
+      <UtxoToast
+        {...args}
+        onClose={() => {
+          args.onClose?.();
+          setIsVisible(false);
+        }}
+      />
+    );
+  },
+};

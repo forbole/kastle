@@ -1,7 +1,9 @@
 import { useState } from "react";
 import Button from "@/ui/general/Button";
 import PageHeader from "@/ui/general/PageHeader";
-import SelectByAmountPopover from "@/ui/full-page/utxo/SelectByAmountPopover";
+import SelectByAmountPopover, {
+  parseAmount,
+} from "@/ui/full-page/utxo/SelectByAmountPopover";
 import SortPopover, { type UtxoSort } from "@/ui/full-page/utxo/SortPopover";
 import UtxoAddressGroup from "@/ui/full-page/utxo/UtxoAddressGroup";
 import UtxoBanner from "@/ui/popup/utxo/UtxoBanner";
@@ -28,8 +30,6 @@ export interface UtxoListPageProps {
   totalLabel: string;
   /** Fiat rate used for the footer's "≈ $" figure. Real rate comes from the data layer. */
   kasPriceUsd: number;
-  /** What the amount would select; the data layer computes it. */
-  amountPreviewLabel: string;
   /** Small UTXOs the banner offers to combine; the data layer counts them. */
   smallUtxoCount: number;
   initialSelectedIds?: string[];
@@ -82,7 +82,6 @@ export default function UtxoListPage({
   totalUtxoCount,
   totalLabel,
   kasPriceUsd,
-  amountPreviewLabel,
   smallUtxoCount,
   initialSelectedIds = [],
   onClose,
@@ -143,15 +142,30 @@ export default function UtxoListPage({
     toggleIds(ids, selected.length !== available.length);
   };
 
+  // What the typed amount would select, from the rows on screen.
+  const amountLimit = parseAmount(amount);
+  const amountMatches =
+    amountLimit === null
+      ? []
+      : available.filter((u) => u.amountValue < amountLimit);
+  const amountPreviewLabel = `${amountMatches.length} of ${available.length} available UTXOs · ${formatKas(
+    amountMatches.reduce((sum, u) => sum + u.amountValue, 0),
+  )} KAS`;
+
   const confirmAmount = () => {
-    const limit = parseFloat(amount);
-    if (!Number.isNaN(limit)) {
-      setSelectedIds(
-        available.filter((u) => u.amountValue < limit).map((u) => u.id),
-      );
-    }
+    if (amountLimit === null || amountMatches.length === 0) return;
+    setSelectedIds(amountMatches.map((u) => u.id));
     onSelectByAmount?.(amount);
     setOpenPopover(null);
+  };
+
+  // The banner offers the smallest coins first, up to the count it shows.
+  const combineSmall = () => {
+    const small = [...available]
+      .sort((a, b) => a.amountValue - b.amountValue)
+      .slice(0, smallUtxoCount);
+    setSelectedIds(small.map((u) => u.id));
+    onCombineSmall?.();
   };
 
   return (
@@ -195,6 +209,7 @@ export default function UtxoListPage({
                 <SelectByAmountPopover
                   amount={amount}
                   previewLabel={amountPreviewLabel}
+                  isConfirmDisabled={amountMatches.length === 0}
                   onAmountChange={setAmount}
                   onConfirm={confirmAmount}
                   onClose={() => setOpenPopover(null)}
@@ -221,7 +236,7 @@ export default function UtxoListPage({
           <UtxoBanner
             smallUtxoCount={smallUtxoCount}
             onInfo={onInfo}
-            onCombine={onCombineSmall}
+            onCombine={combineSmall}
           />
         )}
 

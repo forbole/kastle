@@ -1,10 +1,15 @@
+import { useEffect, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react";
 import UtxoListPage from "@/ui/full-page/utxo/UtxoListPage";
+import UtxoResultPage from "@/ui/full-page/utxo/UtxoResultPage";
+import UtxoReviewPage from "@/ui/full-page/utxo/UtxoReviewPage";
 import { utxoFullTabFrame } from "@/ui/full-page/utxo/utxoStoryFrame";
 import {
   ACCOUNT_NAME,
   ADDRESS_A,
   KAS_PRICE_USD,
+  RAW_DETAILS,
+  REVIEW_THREE,
   SINGLE_GROUP,
   THREE_SELECTED_IDS,
   TOTAL_KAS_LABEL,
@@ -35,7 +40,6 @@ const meta = {
     totalUtxoCount: TOTAL_UTXO_COUNT,
     totalLabel: TOTAL_KAS_LABEL,
     kasPriceUsd: KAS_PRICE_USD,
-    amountPreviewLabel: "48 of 50 available UTXOs · 31.20 KAS",
     smallUtxoCount: 48,
   },
 } satisfies Meta<typeof UtxoListPage>;
@@ -71,4 +75,81 @@ export const NothingToCombine: Story = {
 /** Figma S3. */
 export const Empty: Story = {
   args: { groups: [], totalUtxoCount: 0, totalLabel: "0 KAS" },
+};
+
+/**
+ * Story-only state that chains List, Review and Result so the whole journey
+ * can be clicked. Review figures are the fixed sample ones; only the count
+ * follows the ticked coins. The bar above picks the result Combine will give.
+ */
+function FlowDemo(args: React.ComponentProps<typeof UtxoListPage>) {
+  const [step, setStep] = useState<"list" | "review" | "combining" | "result">(
+    "list",
+  );
+  const [ids, setIds] = useState<string[]>([]);
+  const [outcome, setOutcome] = useState<"success" | "error">("success");
+
+  useEffect(() => {
+    if (step !== "combining") return;
+    const timer = setTimeout(() => setStep("result"), 1200);
+    return () => clearTimeout(timer);
+  }, [step]);
+
+  return (
+    <>
+      <div className="mx-auto mb-3 flex items-center gap-3 text-sm text-daintree-400">
+        Combine will end in:
+        {(["success", "error"] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            onClick={() => setOutcome(value)}
+            className={
+              outcome === value ? "font-semibold text-white" : "underline"
+            }
+          >
+            {value === "success" ? "Success" : "Fail"}
+          </button>
+        ))}
+      </div>
+      {step === "list" && (
+        <UtxoListPage
+          {...args}
+          initialSelectedIds={ids}
+          onReview={(selectedIds) => {
+            setIds(selectedIds);
+            setStep("review");
+          }}
+        />
+      )}
+      {(step === "review" || step === "combining") && (
+        <UtxoReviewPage
+          {...REVIEW_THREE}
+          selectedCount={ids.length}
+          rawDetails={RAW_DETAILS}
+          state={step === "combining" ? "loading" : "ready"}
+          onBack={() => setStep("list")}
+          onClose={() => setStep("list")}
+          onCombine={() => setStep("combining")}
+        />
+      )}
+      {step === "result" && (
+        <UtxoResultPage
+          variant={outcome}
+          combinedCount={ids.length}
+          onViewTx={() => undefined}
+          onRetry={() => setStep("list")}
+          onBack={() => {
+            setIds([]);
+            setStep("list");
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** Click through: tick coins, Review, Combine (Combining…), then the result. Try again and Back return to the list. */
+export const Flow: Story = {
+  render: (args) => <FlowDemo {...args} />,
 };

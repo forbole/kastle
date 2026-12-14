@@ -20,41 +20,62 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/** Opens on load; the button above reopens it. Type to try the validation. */
+const render: Story["render"] = function Render(args) {
+  const [isOpen, setIsOpen] = useState(true);
+  const [amount, setAmount] = useState(args.amount);
+  return (
+    <div className="relative h-fit">
+      <span onMouseDown={(e) => e.stopPropagation()}>
+        <Button variant="gray" size="sm" onClick={() => setIsOpen((v) => !v)}>
+          Select by amount
+        </Button>
+      </span>
+      {isOpen && (
+        <div className="absolute left-0 top-full z-10 mt-2">
+          <SelectByAmountPopover
+            {...args}
+            amount={amount}
+            onAmountChange={setAmount}
+            onConfirm={() => {
+              args.onConfirm?.();
+              setIsOpen(false);
+            }}
+            onClose={() => setIsOpen(false)}
+          />
+        </div>
+      )}
+    </div>
+  );
+};
+
 /** The preview line is a prop: the number of UTXOs the amount selects comes from the data layer. */
 export const Default: Story = {
   args: {
     amount: "5",
     previewLabel: "48 of 50 available UTXOs · 31.20 KAS",
   },
-  render: function Render(args) {
-    const [isOpen, setIsOpen] = useState(true);
-    const [amount, setAmount] = useState(args.amount);
-    return (
-      <div className="relative h-fit">
-        <span onMouseDown={(e) => e.stopPropagation()}>
-          <Button
-            variant="gray"
-            size="sm"
-            onClick={() => setIsOpen((v) => !v)}
-          >
-            Select by amount
-          </Button>
-        </span>
-        {isOpen && (
-          <div className="absolute left-0 top-full z-10 mt-2">
-            <SelectByAmountPopover
-              {...args}
-              amount={amount}
-              onAmountChange={setAmount}
-              onConfirm={() => {
-                args.onConfirm?.();
-                setIsOpen(false);
-              }}
-              onClose={() => setIsOpen(false)}
-            />
-          </div>
-        )}
-      </div>
-    );
+  render,
+};
+
+/** Not a positive number: Confirm is dimmed and the preview is hidden. Typing is never blocked. */
+export const InvalidInput: Story = {
+  args: { amount: "abc", previewLabel: "48 of 50 available UTXOs · 31.20 KAS" },
+  render,
+};
+
+/** Empty: same as invalid. */
+export const Empty: Story = {
+  args: { amount: "", previewLabel: "48 of 50 available UTXOs · 31.20 KAS" },
+  render,
+};
+
+/** A valid amount that matches no UTXO keeps Confirm dimmed. */
+export const NoMatch: Story = {
+  args: {
+    amount: "0.1",
+    previewLabel: "0 of 50 available UTXOs · 0.00 KAS",
+    isConfirmDisabled: true,
   },
+  render,
 };

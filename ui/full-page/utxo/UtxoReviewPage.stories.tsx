@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react";
 import UtxoReviewPage from "@/ui/full-page/utxo/UtxoReviewPage";
 import { utxoFullTabFrame } from "@/ui/full-page/utxo/utxoStoryFrame";
@@ -22,6 +23,25 @@ const meta = {
     onCopyRaw: { action: "copyRaw" },
   },
   args: { ...REVIEW_THREE, rawDetails: RAW_DETAILS },
+  // Combine shows "Combining…" for a moment, then the button is back.
+  render: function Render(args) {
+    const [isBusy, setIsBusy] = useState(false);
+    useEffect(() => {
+      if (!isBusy) return;
+      const timer = setTimeout(() => setIsBusy(false), 1200);
+      return () => clearTimeout(timer);
+    }, [isBusy]);
+    return (
+      <UtxoReviewPage
+        {...args}
+        state={isBusy ? "loading" : args.state}
+        onCombine={() => {
+          args.onCombine?.();
+          setIsBusy(true);
+        }}
+      />
+    );
+  },
 } satisfies Meta<typeof UtxoReviewPage>;
 
 export default meta;

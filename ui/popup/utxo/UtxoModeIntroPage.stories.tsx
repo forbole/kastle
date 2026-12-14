@@ -27,9 +27,34 @@ export const Default: Story = {
   render: function Render(args) {
     const [isOpen, setIsOpen] = useState(false);
     const [isOn, setIsOn] = useState(true);
+    const [isDismissed, setIsDismissed] = useState(false);
+    if (isDismissed)
+      return (
+        <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-daintree-400">
+          <p>Screen dismissed (story only)</p>
+          <button
+            type="button"
+            onClick={() => setIsDismissed(false)}
+            className="font-semibold text-icy-blue-400"
+          >
+            Show again
+          </button>
+        </div>
+      );
     return (
       <>
-        <UtxoModeIntroPage {...args} onLearnMore={() => setIsOpen(true)} />
+        <UtxoModeIntroPage
+          {...args}
+          onLearnMore={() => setIsOpen(true)}
+          onContinue={() => {
+            args.onContinue?.();
+            setIsDismissed(true);
+          }}
+          onSecondary={() => {
+            args.onSecondary?.();
+            setIsDismissed(true);
+          }}
+        />
         <WhatIsUtxoSheet
           isOpen={isOpen}
           isUtxoModeOn={isOn}
