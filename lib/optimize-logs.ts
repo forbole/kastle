@@ -55,15 +55,20 @@ export type OptimizeRunLog = {
   // plans unchecked and runConsolidation checks before signing
   signerCheck?: "ok" | "mismatch" | "unavailable" | "deferred";
   // "threw" until the query resolves; "no-data": SWR's mutate resolved
-  // undefined (the fetch failed and nothing is cached)
+  // undefined (the fetch failed, or the key went null, with nothing cached)
   utxoQuery?: "not-run" | "threw" | "no-data" | "ok";
+  // the one direct getUtxosByAddresses made only after utxoQuery "no-data":
+  // "threw" if it rejected, "no-data" if it listed no entries array
+  utxoFallback?: "threw" | "no-data" | "ok";
+  // entries the answering read listed: the revalidation, else the fallback
   fetchedCount?: number;
   spentOutpointsCount?: number;
   // fetchedCount minus the entries a previous round already spent
   liveCount?: number;
   // spendable entries at or below this already fit in one transaction
   planThreshold?: number;
-  // ConsolidationError code
+  // ConsolidationError code: "no-entries" (the node listed none),
+  // "utxo-query-failed" (no read answered), ...
   code?: string;
   // the plan
   total?: number;
@@ -108,6 +113,7 @@ const FIELD_ORDER: Record<keyof OptimizeRunLog, true> = {
   addressTail: true,
   signerCheck: true,
   utxoQuery: true,
+  utxoFallback: true,
   fetchedCount: true,
   spentOutpointsCount: true,
   liveCount: true,

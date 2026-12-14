@@ -12,8 +12,10 @@ import {
   ConsolidationError,
   ConsolidationPlan,
   isConsolidatableEntry,
+  loadLiveEntries,
   planConsolidation,
   planConsolidationRound,
+  readUtxoEntries,
   runConsolidation,
   SignerMismatchError,
   SignerUnavailableError,
@@ -540,5 +542,98 @@ test.describe("runConsolidation signer ownership", () => {
     expect(unavailable).not.toBeInstanceOf(ConsolidationError);
     expect(mismatch).not.toBeInstanceOf(SignerUnavailableError);
     expect(mismatch.message).not.toMatch(/kaspa:/);
+  });
+});
+
+// The read that feeds planning: SWR's bound mutate, then, only when it gave no
+// answer, one direct node read. No WASM: entries are plain records here.
+test.describe("readUtxoEntries", () => {
+  const listed = (ids: number[]) =>
+    ids.map((id) => ({
+      outpoint: { transactionId: id.toString(16).padStart(64, "0"), index: 0 },
+    })) as unknown as IUtxoEntry[];
+  const counted = <T>(answer: () => Promise<T>) => {
+    const fn = Object.assign(
+      async () => {
+        fn.calls++;
+        return answer();
+      },
+      { calls: 0 },
+    );
+    return fn;
+  };
+  const caught = (promise: Promise<unknown>) =>
+    promise.then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+
+  test("the revalidation's entries are the answer: no direct read", async () => {
+    const direct = counted(async () => listed([9]));
+    const read = await readUtxoEntries(async () => listed([1, 2]), direct);
+    expect(read.length).toBe(2);
+    expect(direct.calls).toBe(0);
+  });
+
+  test("an empty array is the node's answer, not a failed read", async () => {
+    const direct = counted(async () => listed([9]));
+    expect(await readUtxoEntries(async () => [], direct)).toEqual([]);
+    expect(direct.calls).toBe(0);
+  });
+
+  test("no answer from the revalidation: one direct read, and its entries count", async () => {
+    const direct = counted(async () => listed([7, 8, 9]));
+    const read = await readUtxoEntries(async () => undefined, direct);
+    expect(read.length).toBe(3);
+    expect(direct.calls).toBe(1);
+  });
+
+  test("no answer, and the direct read lists an empty array: that is the answer", async () => {
+    const direct = counted(async () => [] as IUtxoEntry[]);
+    expect(await readUtxoEntries(async () => undefined, direct)).toEqual([]);
+    expect(direct.calls).toBe(1);
+  });
+
+  test("no answer, and the direct read rejects: utxo-query-failed carrying the node's error", async () => {
+    const nodeError = new Error("request timed out");
+    const direct = counted(async () => {
+      throw nodeError;
+    });
+    const error = await caught(readUtxoEntries(async () => undefined, direct));
+    expect(error).toBeInstanceOf(ConsolidationError);
+    expect((error as ConsolidationError).code).toBe("utxo-query-failed");
+    expect((error as Error).message).toContain("could not read");
+    expect((error as Error).cause).toBe(nodeError);
+    expect(direct.calls).toBe(1);
+  });
+
+  test("no answer from either read: utxo-query-failed, never no-entries", async () => {
+    const direct = counted(async () => undefined);
+    const error = await caught(readUtxoEntries(async () => undefined, direct));
+    expect((error as ConsolidationError).code).toBe("utxo-query-failed");
+    expect((error as Error).cause).toBeUndefined();
+    expect(direct.calls).toBe(1);
+  });
+
+  test("a rejected revalidation propagates as it is, without a direct read", async () => {
+    const direct = counted(async () => listed([9]));
+    const error = await caught(
+      readUtxoEntries(async () => {
+        throw new Error("node went away");
+      }, direct),
+    );
+    expect((error as Error).message).toBe("node went away");
+    expect(direct.calls).toBe(0);
+  });
+
+  test("loadLiveEntries drops the outpoints a previous round spent", async () => {
+    const live = await loadLiveEntries(
+      async () => listed([1, 2, 3]),
+      [`${(2).toString(16).padStart(64, "0")}:0`],
+    );
+    expect(live.map((e) => e.outpoint.transactionId.slice(-1))).toEqual([
+      "1",
+      "3",
+    ]);
   });
 });

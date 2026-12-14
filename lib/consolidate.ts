@@ -121,10 +121,15 @@ async function readVirtualDaaScore(
 
 export class ConsolidationError extends Error {
   constructor(
-    readonly code: "no-entries" | "chunk-batched" | "too-many-outputs",
+    readonly code:
+      | "no-entries"
+      | "utxo-query-failed"
+      | "chunk-batched"
+      | "too-many-outputs",
     message: string,
+    options?: { cause?: unknown },
   ) {
-    super(message);
+    super(message, options);
   }
 }
 
@@ -397,16 +402,46 @@ export const outpointKey = (outpoint: {
   index: number;
 }) => `${outpoint.transactionId}:${outpoint.index}`;
 
+export const UTXO_QUERY_FAILED_MESSAGE =
+  "Kastle could not read this wallet's UTXOs from the node, so nothing was planned and your funds were not touched. Retry in a moment.";
+
 /**
- * The entries a round may spend: revalidated from the node, never the cached
- * set, minus the inputs a previous round already submitted.
+ * The wallet's entries as the node lists them. `revalidate` (SWR's bound
+ * mutate) resolves undefined when it produced no result: its fetch failed with
+ * nothing cached, or the key went null (a reconnect) before anything was. That
+ * is not an empty wallet, so `direct` is asked once, and only its answer
+ * counts. No array from either throws "utxo-query-failed"; an empty array is
+ * the node's answer and is returned as one.
+ */
+export async function readUtxoEntries(
+  revalidate: () => Promise<IUtxoEntry[] | undefined>,
+  direct: () => Promise<IUtxoEntry[] | undefined>,
+): Promise<IUtxoEntry[]> {
+  const revalidated = await revalidate();
+  if (Array.isArray(revalidated)) return revalidated;
+  let cause: unknown;
+  const fetched = await direct().catch((error: unknown) => {
+    cause = error;
+    return undefined;
+  });
+  if (Array.isArray(fetched)) return fetched;
+  throw new ConsolidationError(
+    "utxo-query-failed",
+    UTXO_QUERY_FAILED_MESSAGE,
+    cause === undefined ? undefined : { cause },
+  );
+}
+
+/**
+ * The entries a round may spend: read from the node (`readUtxoEntries`),
+ * never the cached set, minus the inputs a previous round already submitted.
  */
 export async function loadLiveEntries(
-  revalidate: () => Promise<IUtxoEntry[] | undefined>,
+  read: () => Promise<readonly IUtxoEntry[]>,
   spentOutpoints: readonly string[] = [],
 ): Promise<IUtxoEntry[]> {
   const spent = new Set(spentOutpoints);
-  return ((await revalidate()) ?? []).filter(
+  return (await read()).filter(
     (entry) => !spent.has(outpointKey(entry.outpoint)),
   );
 }

@@ -36,11 +36,24 @@ export type HarnessState = {
   // or rejects with an error whose `.cause` getter throws ("hostile"), or
   // with a node-style reason naming the queried address ("node")
   utxoQuery?: "no-data" | "hostile" | "node";
+  // what the node's getUtxosByAddresses does (the direct read, and the real
+  // SWR fetcher in mode "real-utxo"): "ok" lists entriesFor(address),
+  // "empty" an empty array, "none" no entries field, "fail" rejects
+  node: "ok" | "empty" | "none" | "fail";
+  // ms the node takes to answer getUtxosByAddresses
+  nodeDelayMs: number;
+  // the RPC context's isConnected; useUtxoEntries keys on it
+  connected: boolean;
+  // the planning-time ownership check drops the connection (a reconnect)
+  // and resolves only once a render has seen it dropped
+  dropOnCheck: boolean;
   calls: {
     getAddress: number;
     signTx: number;
     submit: number;
     revalidate: number;
+    // node getUtxosByAddresses calls
+    nodeUtxo: number;
   };
   // isLegacy of every signTransaction the background stub received, or of
   // every signTx the Ledger device made
@@ -194,6 +207,13 @@ const rpcClient = {
   url: "wss://stub.invalid",
   isConnected: true,
   getBlockDagInfo: async () => ({ virtualDaaScore: 10_000_000n }),
+  getUtxosByAddresses: async ([address]: string[]) => {
+    state.calls.nodeUtxo++;
+    await new Promise((r) => setTimeout(r, state.nodeDelayMs));
+    if (state.node === "fail") throw new Error("stub node: request timed out");
+    if (state.node === "none") return {};
+    return { entries: state.node === "empty" ? [] : entriesFor(address) };
+  },
   submitTransaction: async ({ transaction }: { transaction: Transaction }) => {
     state.calls.submit++;
     state.submitted.push({
@@ -212,8 +232,12 @@ const rpcClient = {
   },
 };
 
+// the isConnected the latest render read (dropOnCheck waits for it)
+let renderedConnected = true;
 export function useRpcClientStateful() {
-  return { rpcClient, networkId: "mainnet", isConnected: true };
+  useVersion();
+  renderedConnected = state.connected;
+  return { rpcClient, networkId: "mainnet", isConnected: state.connected };
 }
 
 // Like the real hooks: a fresh object every render, reading the key the
@@ -226,6 +250,12 @@ function useSigner() {
     getAddress: async () => {
       state.calls.getAddress++;
       if (state.signerFails) throw new Error("Keyring is locked");
+      if (state.dropOnCheck && state.calls.getAddress === 1) {
+        update({ connected: false });
+        while (renderedConnected) await new Promise((r) => setTimeout(r, 5));
+        // past the commit: SWR's key ref is updated in a layout effect
+        await new Promise((r) => setTimeout(r, 20));
+      }
       if (state.calls.getAddress > 1) {
         while (state.holdRound) await new Promise((r) => setTimeout(r, 10));
       }
