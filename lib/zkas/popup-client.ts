@@ -10,16 +10,27 @@ import { type ZKasSelection, type ZKasSwitchAccount } from "./selection";
 import type { ZKasPaymentRecord } from "./payment-journal";
 import { ZKasSubmissionUncertainError } from "./client";
 import { validateZKasMemo } from "./memo";
+import type { ZKasErrorMessage } from "@/lib/service/handlers/message";
 
-type InternalError = { error: string };
 let paymentInProgress = false;
 
 async function internal<T>(method: Method, data: object = {}): Promise<T> {
-  const response = await sendMessage<T | InternalError>(method, data);
+  const response = await sendMessage<T | ZKasErrorMessage>(method, data);
   if (response && typeof response === "object" && "error" in response) {
-    throw new Error(response.error);
+    throw internalError(response);
   }
   return response as T;
+}
+
+// Keep the daemon's status and wait on the rethrown error, so callers can pass
+// it straight to `zkasRegistrationPendingNotice`.
+function internalError(response: ZKasErrorMessage): Error {
+  const error: Error & { status?: number; retryAfterSeconds?: number } =
+    new Error(response.error);
+  if (typeof response.status === "number") error.status = response.status;
+  if (typeof response.retryAfterSeconds === "number")
+    error.retryAfterSeconds = response.retryAfterSeconds;
+  return error;
 }
 
 export type PublicZKasAccount = ZKasSelection & { address: string };

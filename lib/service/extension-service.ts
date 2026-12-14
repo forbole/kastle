@@ -16,7 +16,7 @@ import { kaspaSignInputDigestHandler } from "./handlers/kaspa/kaspa-sign-input-d
 import { kaspaSignBraidDepositHandler } from "./handlers/kaspa/kaspa-sign-braid-deposit";
 import { kaspaSignMessageHandler } from "./handlers/kaspa/kaspa-sign-message.ts";
 import { kaspaGetPublicKeysHandler } from "./handlers/kaspa/kaspa-get-public-keys.ts";
-import { ErrorMessage } from "./handlers/message.ts";
+import { ErrorMessage, type ZKasErrorMessage } from "./handlers/message.ts";
 import { evmGetPublicKeyHandler } from "./handlers/evm/evm-get-public-key.ts";
 import { evmSignTransactionHandler } from "./handlers/evm/evm-sign-transaction.ts";
 import { evmSignTypedDataHandler } from "./handlers/evm/evm-sign-typed-data.ts";
@@ -52,6 +52,7 @@ import {
   zkasPaymentSendWebsite,
 } from "./handlers/zkas-payment";
 import * as daemonTransport from "./handlers/zkas-daemon-transport";
+import { ZKasDaemonHttpError } from "@/lib/zkas/client";
 export { Method } from "./methods";
 
 export type Message<T = object> = {
@@ -159,6 +160,9 @@ export class ExtensionService {
         // treat the failure as success. Always send a string.
         sendResponse({
           error: error instanceof Error ? error.message : String(error),
+          ...(message.method.startsWith("ZKAS_")
+            ? zkasDaemonErrorFields(error)
+            : {}),
         } as ErrorMessage);
       });
       return true;
@@ -178,4 +182,23 @@ export class ExtensionService {
       Object.values(Method).includes(value.method)
     );
   }
+}
+
+/**
+ * The daemon's HTTP status and requested wait, kept across the message hop so
+ * the popup can explain a rate limit. Read only off the daemon's own error
+ * class, and only finite numbers, so nothing else leaks into the reply.
+ */
+function zkasDaemonErrorFields(
+  error: unknown,
+): Pick<ZKasErrorMessage, "status" | "retryAfterSeconds"> {
+  if (!(error instanceof ZKasDaemonHttpError)) return {};
+  const { status, retryAfterSeconds } = error;
+  return {
+    ...(Number.isFinite(status) ? { status } : {}),
+    ...(typeof retryAfterSeconds === "number" &&
+    Number.isFinite(retryAfterSeconds)
+      ? { retryAfterSeconds }
+      : {}),
+  };
 }
