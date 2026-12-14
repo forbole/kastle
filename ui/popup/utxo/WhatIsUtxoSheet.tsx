@@ -94,6 +94,7 @@ export default function WhatIsUtxoSheet({
               label="UTXO mode"
               checked={isUtxoModeOn}
               onChange={(isOn) => onUtxoModeChange?.(isOn)}
+              tone="onRow"
             />
           </div>
           <div className="flex flex-col text-sm leading-5">
