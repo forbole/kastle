@@ -271,8 +271,13 @@ test("a rate-limited registration explains the per-IP limit and the wait", () =>
   );
 
   // The limit copy is written for users, not operators.
-  for (const cause of [new ZKasDaemonHttpError(429, 10), new ZKasDaemonHttpError(429)]) {
-    expect(zkasRegistrationPendingNotice(cause)).not.toMatch(/bucket|nginx|\b\d{3}\b/i);
+  for (const cause of [
+    new ZKasDaemonHttpError(429, 10),
+    new ZKasDaemonHttpError(429),
+  ]) {
+    expect(zkasRegistrationPendingNotice(cause)).not.toMatch(
+      /bucket|nginx|\b\d{3}\b/i,
+    );
   }
 });
 
