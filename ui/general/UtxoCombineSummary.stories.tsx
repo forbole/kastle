@@ -9,12 +9,8 @@ const meta = {
   title: "General/UtxoCombineSummary",
   component: UtxoCombineSummary,
   decorators: [
-    (Story, context) => (
-      <div
-        className={`bg-icy-blue-950 p-4 font-sans ${
-          context.parameters.isWide ? "w-[900px]" : "w-[343px]"
-        }`}
-      >
+    (Story) => (
+      <div className="w-[343px] bg-icy-blue-950 p-4 font-sans">
         <Story />
       </div>
     ),
@@ -31,6 +27,3 @@ export const Default: Story = {};
 export const TwoAddresses: Story = {
   args: { ...REVIEW_TWO_ADDRESSES, addressCount: 2 },
 };
-
-/** Same component in a 900px frame: it fills the width. */
-export const Wide: Story = { ...Default, parameters: { isWide: true } };

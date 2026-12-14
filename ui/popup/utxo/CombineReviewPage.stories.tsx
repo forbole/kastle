@@ -5,12 +5,8 @@ const meta = {
   title: "Popup/Utxo/Screens/CombineReviewPage",
   component: CombineReviewPage,
   decorators: [
-    (Story, context) => (
-      <div
-        className={`h-[600px] overflow-hidden bg-icy-blue-950 font-sans ${
-          context.parameters.isWide ? "w-[900px]" : "w-[375px]"
-        }`}
-      >
+    (Story) => (
+      <div className="h-[600px] w-[375px] overflow-hidden bg-icy-blue-950 font-sans">
         <Story />
       </div>
     ),
@@ -43,6 +39,3 @@ export const Default: Story = {};
 
 /** Figma E4b. */
 export const Ledger: Story = { args: { isLedger: true } };
-
-/** Same component in a 900px frame: it fills the width. */
-export const Wide: Story = { ...Default, parameters: { isWide: true } };

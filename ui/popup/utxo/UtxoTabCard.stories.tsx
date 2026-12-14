@@ -5,12 +5,8 @@ const meta = {
   title: "Popup/Utxo/Components/UtxoTabCard",
   component: UtxoTabCard,
   decorators: [
-    (Story, context) => (
-      <div
-        className={`bg-icy-blue-950 p-4 font-sans ${
-          context.parameters.isWide ? "w-[900px]" : "w-[375px]"
-        }`}
-      >
+    (Story) => (
+      <div className="w-[375px] bg-icy-blue-950 p-4 font-sans">
         <Story />
       </div>
     ),
@@ -32,6 +28,3 @@ export const NothingToCombine: Story = {
 export const Empty: Story = {
   args: { utxoCount: 0, totalLabel: "0 KAS" },
 };
-
-/** Same component in a 900px frame: it fills the width. */
-export const Wide: Story = { ...Default, parameters: { isWide: true } };
