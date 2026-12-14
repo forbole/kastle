@@ -22,7 +22,7 @@ export default function UtxoToast({
   return (
     <div
       role="status"
-      className="flex w-full items-center justify-center gap-2 self-start rounded-full bg-daintree-800 px-4 py-4"
+      className="inline-flex w-fit items-center gap-2 self-start rounded-full bg-daintree-800 px-4 py-4"
     >
       {variant === "combining" && (
         <>
