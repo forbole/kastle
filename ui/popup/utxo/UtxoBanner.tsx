@@ -5,6 +5,8 @@ import Button from "@/ui/general/Button";
 export interface UtxoBannerProps {
   /** How many small UTXOs the combine would merge. */
   smallUtxoCount: number;
+  /** "done" is the finished state after a combine: a short title, no button. */
+  state?: "default" | "done";
   onInfo?: () => void;
   onCombine?: () => void;
 }
@@ -12,9 +14,25 @@ export interface UtxoBannerProps {
 /** Home banner offering to combine small UTXOs. */
 export default function UtxoBanner({
   smallUtxoCount,
+  state = "default",
   onInfo,
   onCombine,
 }: UtxoBannerProps) {
+  if (state === "done")
+    return (
+      <div className="flex w-full items-center gap-2.5 rounded-xl border border-daintree-700 bg-daintree-800 p-3">
+        <div className="relative size-8 shrink-0">
+          <img
+            alt=""
+            src={coinsIcon}
+            className="absolute -left-[5px] -top-[5px] size-[42px] max-w-none"
+          />
+        </div>
+        <p className="flex min-h-[38px] min-w-0 flex-1 items-center whitespace-nowrap text-sm font-semibold text-white">
+          UTXOs combined
+        </p>
+      </div>
+    );
   return (
     <div className="flex w-full items-center gap-2.5 rounded-xl border border-daintree-700 bg-daintree-800 p-3">
       <div className="relative size-8 shrink-0">

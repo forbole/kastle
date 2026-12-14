@@ -20,7 +20,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Figma E15e. Click the row to open and close it. */
+/** Click the row to open and close it. */
 export const Default: Story = {
   render: function Render(args) {
     const [isOpen, setIsOpen] = useState(args.isOpen);

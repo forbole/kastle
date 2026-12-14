@@ -1,12 +1,12 @@
 import type { UtxoItem } from "@/ui/full-page/utxo/UtxoRow";
 
-/** Mock data copied from the Figma frames. Real values come from Leo's data flow. */
+/** Sample data for the stories. Real values come from the data layer. */
 
 export const TOTAL_UTXO_COUNT = 53;
 export const TOTAL_KAS_LABEL = "321,154.20 KAS";
 export const ACCOUNT_NAME = "FTFinanceHotAccount";
 
-/** Fiat rate implied by the Figma numbers (12,482.39 KAS = ≈ $2,496.48). */
+/** Fiat rate implied by the sample numbers (12,482.39 KAS = ≈ $2,496.48). */
 export const KAS_PRICE_USD = 0.2;
 
 export interface UtxoGroupFixture {
@@ -125,7 +125,7 @@ export const SINGLE_GROUP: UtxoGroupFixture = {
 
 export const TWO_ADDRESS_GROUPS: UtxoGroupFixture[] = [ADDRESS_A, ADDRESS_B];
 
-/** Review figures of Figma E15: three coins combined. */
+/** Review figures: three coins combined. */
 export const REVIEW_THREE = {
   walletAddress: "kaspa:qr34sx8m2v0hd7k5n9tq4wz6c3yfj8e2lpa7rgu5dx0s6kh9m45f",
   amountLabel: "12,482.39 KAS",
@@ -137,7 +137,7 @@ export const REVIEW_THREE = {
   selectedCount: 3,
 };
 
-/** Review figures of Figma E15d: five coins from two addresses. */
+/** Review figures: five coins from two addresses. */
 export const REVIEW_TWO_ADDRESSES = {
   ...REVIEW_THREE,
   amountLabel: "12,484.89 KAS",
@@ -147,7 +147,7 @@ export const REVIEW_TWO_ADDRESSES = {
   selectedCount: 5,
 };
 
-/** Raw transaction of Figma E15e. */
+/** Sample raw transaction. */
 export const RAW_DETAILS = {
   inputs: [
     "4f9a1c…d27e:0 · 12,480.25 KAS",
@@ -159,8 +159,8 @@ export const RAW_DETAILS = {
   mass: "2,319",
 };
 
-/** Preselected ids of Figma E11: three coins on one address. */
+/** Preselected ids: three coins on one address. */
 export const THREE_SELECTED_IDS = ["a2", "a5", "a6"];
 
-/** Preselected ids of Figma E11d: five coins on two addresses. */
+/** Preselected ids: five coins on two addresses. */
 export const TWO_ADDRESS_SELECTED_IDS = ["a2", "a5", "a6", "b1", "b2"];

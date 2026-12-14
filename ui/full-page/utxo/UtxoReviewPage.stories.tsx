@@ -47,16 +47,16 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Figma E15. Raw Details opens and closes in place (Figma E15e). */
+/** Raw Details opens and closes in place. */
 export const Default: Story = {};
 
-/** Figma E15b. */
+/** Ledger wallets show the approvals line. */
 export const Ledger: Story = { args: { isLedger: true } };
 
-/** Figma E15d: two addresses add the privacy line. */
+/** Two addresses add the privacy line. */
 export const TwoAddresses: Story = {
   args: { ...REVIEW_TWO_ADDRESSES, addressCount: 2 },
 };
 
-/** Figma E15c. */
+/** Busy state: the button reads "Combining…" and is disabled. */
 export const Loading: Story = { args: { state: "loading" } };

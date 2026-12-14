@@ -22,7 +22,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Figma E9. "What is a UTXO?" opens the explainer sheet. */
+/** "What is a UTXO?" opens the explainer sheet. */
 export const Default: Story = {
   render: function Render(args) {
     const [isOpen, setIsOpen] = useState(false);

@@ -48,10 +48,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Figma E10, E11, E11b, S1. Tap rows, Shift-click for a range, use the Total and group checkboxes, Sort, Select by amount. */
+/** Tap rows, Shift-click for a range, use the Total and group checkboxes, Sort, Select by amount. */
 export const Default: Story = {};
 
-/** Figma E11d: ticks on two addresses show the privacy line on Review. */
+/** Ticks on two addresses show the privacy line on Review. */
 export const TwoAddresses: Story = {
   args: {
     groups: TWO_ADDRESS_GROUPS,
@@ -59,12 +59,12 @@ export const TwoAddresses: Story = {
   },
 };
 
-/** Preset selection of Figma E11 (three coins, partly ticked group). */
+/** Preset selection: three coins, partly ticked group. */
 export const ThreeSelected: Story = {
   args: { initialSelectedIds: THREE_SELECTED_IDS },
 };
 
-/** Figma S2: one coin, no toolbar. */
+/** One coin, no toolbar. */
 export const NothingToCombine: Story = {
   args: {
     groups: [SINGLE_GROUP],
@@ -73,7 +73,7 @@ export const NothingToCombine: Story = {
   },
 };
 
-/** Figma S3. */
+/** No coins yet. */
 export const Empty: Story = {
   args: { groups: [], totalUtxoCount: 0, totalLabel: "0 KAS" },
 };

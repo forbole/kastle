@@ -18,7 +18,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Figma E8. The switch toggles. */
+/** The switch toggles. */
 export const Default: Story = {
   render: function Render(args) {
     const [isOn, setIsOn] = useState(args.isOn);

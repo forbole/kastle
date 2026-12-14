@@ -108,7 +108,7 @@ export const LoadMore: Story = {
   },
 };
 
-// Figma E6b: a combine reads "Combined UTXOs", the fee under the amount.
+// A combine reads "Combined UTXOs", the fee under the amount.
 export const CombinedEntry: Story = {
   args: { records: COMBINED_RECORDS, getRowExtras: combinedRow },
 };

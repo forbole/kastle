@@ -64,7 +64,7 @@ export default function WhatIsUtxoSheet({
         aria-modal="true"
         aria-label="What is a UTXO?"
         tabIndex={-1}
-        className="relative flex max-h-[522px] focus:outline-none flex-col rounded-t-2xl border border-daintree-700 bg-daintree-800 pt-6"
+        className="relative flex max-h-[522px] flex-col rounded-t-2xl border border-daintree-700 bg-daintree-800 pt-6 focus:outline-none"
       >
         <div className="flex items-center justify-between px-4 pb-3">
           <h2 className="text-lg font-semibold text-white">What is a UTXO?</h2>
@@ -121,9 +121,7 @@ export default function WhatIsUtxoSheet({
             />
           </div>
           <div className="flex flex-col text-sm leading-5">
-            <p className="font-semibold text-white">
-              Why combine small UTXOs?
-            </p>
+            <p className="font-semibold text-white">Why combine small UTXOs?</p>
             <p className="text-gray-200">
               Sends that use many small UTXOs pay a higher network fee.
               Combining them into 1 makes sends cheaper.

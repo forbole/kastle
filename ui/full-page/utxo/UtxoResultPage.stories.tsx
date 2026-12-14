@@ -20,10 +20,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Figma E16. */
+/** The combine went through. */
 export const Success: Story = {
   args: { variant: "success", combinedCount: 3 },
 };
 
-/** Figma E17. */
+/** The combine failed; the KAS is still in the wallet. */
 export const Fail: Story = { args: { variant: "error" } };

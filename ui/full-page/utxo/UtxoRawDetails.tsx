@@ -63,7 +63,9 @@ export default function UtxoRawDetails({
             </button>
           </div>
           <div className="flex flex-col gap-0.5">
-            <p className="text-daintree-400">Inputs ({details.inputs.length})</p>
+            <p className="text-daintree-400">
+              Inputs ({details.inputs.length})
+            </p>
             {details.inputs.map((line) => (
               <p key={line} className="font-mono text-white">
                 {line}

@@ -18,6 +18,8 @@ export interface SelectByAmountPopoverProps {
   amount: string;
   /** What the amount would select, e.g. "48 of 50 available UTXOs · 31.20 KAS". Computed by the data layer; shown only while the amount is valid. */
   previewLabel?: string;
+  /** Total KAS of the available UTXOs. A valid amount above it shows an error and dims Confirm. */
+  availableKas?: number;
   /** Extra reason to dim Confirm, e.g. when a valid amount matches no UTXO. An invalid amount always dims it. */
   isConfirmDisabled?: boolean;
   onAmountChange?: (amount: string) => void;
@@ -30,6 +32,7 @@ export interface SelectByAmountPopoverProps {
 export default function SelectByAmountPopover({
   amount,
   previewLabel,
+  availableKas,
   isConfirmDisabled = false,
   onAmountChange,
   onConfirm,
@@ -38,15 +41,22 @@ export default function SelectByAmountPopover({
   const ref = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Focus moves into the input on open and back to where it was on close.
+  // Focus moves into the input on open. On close it goes back to where it was,
+  // unless the user already moved it to another control.
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     inputRef.current?.focus();
-    return () => previous?.focus?.();
+    return () => {
+      const active = document.activeElement;
+      if (!active || active === document.body) previous?.focus?.();
+    };
   }, []);
 
-  const isValid = parseAmount(amount) !== null;
-  const isDisabled = !isValid || isConfirmDisabled;
+  const limit = parseAmount(amount);
+  const isValid = limit !== null;
+  const isOverBalance =
+    limit !== null && availableKas !== undefined && limit > availableKas;
+  const isDisabled = !isValid || isOverBalance || isConfirmDisabled;
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -87,7 +97,12 @@ export default function SelectByAmountPopover({
         />
         <span className="text-daintree-400">KAS</span>
       </label>
-      {isValid && previewLabel && (
+      {isOverBalance && (
+        <p role="alert" className="text-xs text-red-500">
+          Amount exceeds your available KAS
+        </p>
+      )}
+      {isValid && !isOverBalance && previewLabel && (
         <p className="text-xs text-daintree-400">{previewLabel}</p>
       )}
       <Button size="lg" disabled={isDisabled} onClick={onConfirm}>

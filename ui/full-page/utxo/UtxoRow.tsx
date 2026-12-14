@@ -40,11 +40,7 @@ export interface UtxoRowProps {
 }
 
 /** One coin. The whole row toggles selection; there is no details page. */
-export default function UtxoRow({
-  utxo,
-  isSelected,
-  onToggle,
-}: UtxoRowProps) {
+export default function UtxoRow({ utxo, isSelected, onToggle }: UtxoRowProps) {
   const isDisabled = utxo.status !== undefined;
   const badge = utxo.status ? BADGE[utxo.status] : undefined;
 
@@ -63,7 +59,7 @@ export default function UtxoRow({
         }
       }}
       className={twMerge(
-        "flex w-full items-center gap-3 border-b border-daintree-700 bg-white/5 last:border-b-0 px-4 py-2.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-icy-blue-400",
+        "flex w-full items-center gap-3 border-b border-daintree-700 bg-white/5 px-4 py-2.5 text-left last:border-b-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-icy-blue-400",
         isDisabled ? "cursor-default" : "cursor-pointer hover:bg-white/10",
       )}
     >

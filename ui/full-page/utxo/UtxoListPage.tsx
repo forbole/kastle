@@ -51,17 +51,16 @@ const formatKas = (value: number) =>
 
 /** Display order inside one address group; the input array is not changed. */
 function sortUtxos(utxos: UtxoItem[], sort: UtxoSort): UtxoItem[] {
+  const key = (u: UtxoItem) =>
+    sort === "newest" || sort === "oldest" ? u.dateValue : u.amountValue;
+  const isAscending = sort === "oldest" || sort === "smallest";
   return [...utxos].sort((a, b) => {
-    switch (sort) {
-      case "newest":
-        return b.dateValue - a.dateValue;
-      case "oldest":
-        return a.dateValue - b.dateValue;
-      case "smallest":
-        return a.amountValue - b.amountValue;
-      case "largest":
-        return b.amountValue - a.amountValue;
-    }
+    const ka = key(a);
+    const kb = key(b);
+    // A value that is not a finite number sorts last, never into a NaN compare.
+    if (!Number.isFinite(ka)) return Number.isFinite(kb) ? 1 : 0;
+    if (!Number.isFinite(kb)) return -1;
+    return isAscending ? ka - kb : kb - ka;
   });
 }
 
@@ -97,7 +96,7 @@ export default function UtxoListPage({
   const [openPopover, setOpenPopover] = useState<"sort" | "amount" | null>(
     null,
   );
-  const [amount, setAmount] = useState("5");
+  const [amount, setAmount] = useState("");
 
   // Rows in the order shown, so shift-click ranges follow what is on screen.
   const all = groups.flatMap((g) => sortUtxos(g.utxos, sort));
@@ -144,6 +143,7 @@ export default function UtxoListPage({
 
   // What the typed amount would select, from the rows on screen.
   const amountLimit = parseAmount(amount);
+  const availableKas = available.reduce((sum, u) => sum + u.amountValue, 0);
   const amountMatches =
     amountLimit === null
       ? []
@@ -153,7 +153,8 @@ export default function UtxoListPage({
   )} KAS`;
 
   const confirmAmount = () => {
-    if (amountLimit === null || amountMatches.length === 0) return;
+    if (amountLimit === null || amountLimit > availableKas) return;
+    if (amountMatches.length === 0) return;
     setSelectedIds(amountMatches.map((u) => u.id));
     onSelectByAmount?.(amount);
     setOpenPopover(null);
@@ -209,6 +210,7 @@ export default function UtxoListPage({
                 <SelectByAmountPopover
                   amount={amount}
                   previewLabel={amountPreviewLabel}
+                  availableKas={availableKas}
                   isConfirmDisabled={amountMatches.length === 0}
                   onAmountChange={setAmount}
                   onConfirm={confirmAmount}
@@ -243,9 +245,7 @@ export default function UtxoListPage({
         <div className="flex items-center justify-between rounded-xl border border-daintree-700 bg-white/5 px-4 py-2.5">
           <p className="text-sm text-daintree-400">
             {hasToolbar ? (
-              <>
-                {`Total: ${totalUtxoCount} UTXOs · ${totalLabel}`}
-              </>
+              <>{`Total: ${totalUtxoCount} UTXOs · ${totalLabel}`}</>
             ) : (
               `${totalUtxoCount} ${isSingle ? "UTXO" : "UTXOs"}`
             )}

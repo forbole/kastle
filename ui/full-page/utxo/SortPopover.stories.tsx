@@ -28,11 +28,7 @@ export const Default: Story = {
     return (
       <div className="relative h-fit">
         <span onMouseDown={(e) => e.stopPropagation()}>
-          <Button
-            variant="gray"
-            size="sm"
-            onClick={() => setIsOpen((v) => !v)}
-          >
+          <Button variant="gray" size="sm" onClick={() => setIsOpen((v) => !v)}>
             Sort
           </Button>
         </span>

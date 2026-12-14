@@ -20,8 +20,7 @@ const meta = {
   args: {
     selectedCount: 48,
     isSmallOnly: true,
-    walletAddress:
-      "kaspa:qr34sx8m2v0hd7k5n9tq4wz6c3yfj8e2lpa7rgu5dx0s6kh9m45f",
+    walletAddress: "kaspa:qr34sx8m2v0hd7k5n9tq4wz6c3yfj8e2lpa7rgu5dx0s6kh9m45f",
     amountLabel: "31.20 KAS",
     utxoCountBefore: 53,
     utxoCountAfter: 6,
@@ -34,8 +33,8 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Figma E4. */
+/** Review before combining the small UTXOs. */
 export const Default: Story = {};
 
-/** Figma E4b. */
+/** Ledger wallets show the approvals line. */
 export const Ledger: Story = { args: { isLedger: true } };

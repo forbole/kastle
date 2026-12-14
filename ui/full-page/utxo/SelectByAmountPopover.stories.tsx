@@ -79,3 +79,13 @@ export const NoMatch: Story = {
   },
   render,
 };
+
+/** A valid amount above the available KAS shows an error, hides the preview and dims Confirm. */
+export const OverBalance: Story = {
+  args: {
+    amount: "500",
+    previewLabel: "50 of 50 available UTXOs · 321,154.20 KAS",
+    availableKas: 100,
+  },
+  render,
+};
