@@ -6,21 +6,19 @@ export interface UtxoPageFrameProps {
   children: React.ReactNode;
 }
 
-/** Full-tab canvas with the 624px card centered on it. */
+/** Full-tab card. Its width follows the parent; the page or story decides the column. */
 export default function UtxoPageFrame({
   heightClass = "h-[752px]",
   children,
 }: UtxoPageFrameProps) {
   return (
-    <div className="flex min-h-screen justify-center bg-icy-blue-900 pt-10 font-sans">
-      <div
-        className={twMerge(
-          "flex w-[624px] flex-col overflow-hidden rounded-3xl bg-icy-blue-950",
-          heightClass,
-        )}
-      >
-        {children}
-      </div>
+    <div
+      className={twMerge(
+        "flex w-full flex-col overflow-hidden rounded-3xl bg-icy-blue-950 font-sans",
+        heightClass,
+      )}
+    >
+      {children}
     </div>
   );
 }

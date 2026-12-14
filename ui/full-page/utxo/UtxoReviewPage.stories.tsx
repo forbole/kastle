@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import UtxoReviewPage from "@/ui/full-page/utxo/UtxoReviewPage";
+import { utxoFullTabFrame } from "@/ui/full-page/utxo/utxoStoryFrame";
 import {
   RAW_DETAILS,
   REVIEW_THREE,
@@ -9,6 +10,7 @@ import {
 const meta = {
   title: "Pages/Utxo/Screens/UtxoReviewPage",
   component: UtxoReviewPage,
+  decorators: [utxoFullTabFrame],
   parameters: {
     layout: "fullscreen",
     viewport: { defaultViewport: "fullscreen" },
@@ -38,3 +40,6 @@ export const TwoAddresses: Story = {
 
 /** Figma E15c. */
 export const Loading: Story = { args: { state: "loading" } };
+
+/** The card fills a 1920px canvas. */
+export const Wide: Story = { parameters: { isWide: true } };

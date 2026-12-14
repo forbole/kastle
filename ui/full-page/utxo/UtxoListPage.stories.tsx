@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import UtxoListPage from "@/ui/full-page/utxo/UtxoListPage";
+import { utxoFullTabFrame } from "@/ui/full-page/utxo/utxoStoryFrame";
 import {
   ACCOUNT_NAME,
   ADDRESS_A,
@@ -15,6 +16,7 @@ import {
 const meta = {
   title: "Pages/Utxo/Screens/UtxoListPage",
   component: UtxoListPage,
+  decorators: [utxoFullTabFrame],
   parameters: {
     layout: "fullscreen",
     viewport: { defaultViewport: "fullscreen" },
@@ -69,4 +71,10 @@ export const NothingToCombine: Story = {
 /** Figma S3. */
 export const Empty: Story = {
   args: { groups: [], totalUtxoCount: 0, totalLabel: "0 KAS" },
+};
+
+/** The card fills a 1920px canvas: rows, footer and text stretch. */
+export const Wide: Story = {
+  parameters: { isWide: true },
+  args: { initialSelectedIds: THREE_SELECTED_IDS },
 };
