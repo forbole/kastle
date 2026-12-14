@@ -1,4 +1,4 @@
-import { Copy, ExternalLink } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import successImage from "@/assets/images/success.png";
 import failImage from "@/assets/images/fail.png";
 import Button from "@/ui/general/Button";
@@ -11,8 +11,6 @@ export interface UtxoResultPageProps {
   combinedCount?: number;
   /** Success: opens the transaction in the explorer. */
   onViewTx?: () => void;
-  /** Error: copies the log for support. */
-  onCopyLogs?: () => void;
   /** Error: runs the combine again. */
   onRetry?: () => void;
   onBack?: () => void;
@@ -23,7 +21,6 @@ export default function UtxoResultPage({
   variant,
   combinedCount = 3,
   onViewTx,
-  onCopyLogs,
   onRetry,
   onBack,
 }: UtxoResultPageProps) {
@@ -54,18 +51,16 @@ export default function UtxoResultPage({
               ? `Combined ${combinedCount} UTXOs into 1`
               : "Your KAS is still in this wallet."}
           </p>
-          <button
-            type="button"
-            onClick={isSuccess ? onViewTx : onCopyLogs}
-            className="flex items-center gap-2 px-3 py-2.5 text-[15px] font-semibold text-icy-blue-400"
-          >
-            {isSuccess ? "View in explorer" : "Copy logs"}
-            {isSuccess ? (
+          {isSuccess && (
+            <button
+              type="button"
+              onClick={onViewTx}
+              className="flex items-center gap-2 px-3 py-2.5 text-[15px] font-semibold text-icy-blue-400"
+            >
+              View in explorer
               <ExternalLink aria-hidden="true" className="size-3.5" />
-            ) : (
-              <Copy aria-hidden="true" className="size-3.5" />
-            )}
-          </button>
+            </button>
+          )}
         </div>
       </div>
       <div className="flex items-center gap-3 px-10 pb-6 pt-6">

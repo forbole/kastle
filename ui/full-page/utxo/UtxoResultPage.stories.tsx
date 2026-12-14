@@ -11,7 +11,6 @@ const meta = {
   argTypes: {
     onBack: { action: "back" },
     onViewTx: { action: "viewTx" },
-    onCopyLogs: { action: "copyLogs" },
     onRetry: { action: "retry" },
   },
 } satisfies Meta<typeof UtxoResultPage>;

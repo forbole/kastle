@@ -27,6 +27,7 @@ export const ADDRESS_A: UtxoGroupFixture = {
       amountValue: 12.9,
       fiat: "≈ $2.58",
       date: "Dec 2",
+      dateValue: Date.UTC(2026, 11, 2, 12),
       status: "pending",
     },
     {
@@ -35,6 +36,7 @@ export const ADDRESS_A: UtxoGroupFixture = {
       amountValue: 1.32,
       fiat: "≈ $0.26",
       date: "Dec 2",
+      dateValue: Date.UTC(2026, 11, 2, 9),
     },
     {
       id: "a3",
@@ -42,6 +44,7 @@ export const ADDRESS_A: UtxoGroupFixture = {
       amountValue: 125,
       fiat: "≈ $25.00",
       date: "Dec 1",
+      dateValue: Date.UTC(2026, 11, 1, 12),
       status: "maturing",
     },
     {
@@ -50,6 +53,7 @@ export const ADDRESS_A: UtxoGroupFixture = {
       amountValue: 3.5,
       fiat: "≈ $0.70",
       date: "Dec 1",
+      dateValue: Date.UTC(2026, 11, 1, 9),
       status: "inUse",
     },
     {
@@ -58,6 +62,7 @@ export const ADDRESS_A: UtxoGroupFixture = {
       amountValue: 0.82,
       fiat: "≈ $0.16",
       date: "Nov 30",
+      dateValue: Date.UTC(2026, 10, 30, 12),
     },
     {
       id: "a6",
@@ -65,6 +70,7 @@ export const ADDRESS_A: UtxoGroupFixture = {
       amountValue: 12480.25,
       fiat: "≈ $2,496.05",
       date: "Nov 30",
+      dateValue: Date.UTC(2026, 10, 30, 9),
     },
     {
       id: "a7",
@@ -72,6 +78,7 @@ export const ADDRESS_A: UtxoGroupFixture = {
       amountValue: 0.76,
       fiat: "≈ $0.15",
       date: "Nov 29",
+      dateValue: Date.UTC(2026, 10, 29, 12),
     },
     {
       id: "a8",
@@ -79,6 +86,7 @@ export const ADDRESS_A: UtxoGroupFixture = {
       amountValue: 308501.35,
       fiat: "≈ $61,700.27",
       date: "Nov 28",
+      dateValue: Date.UTC(2026, 10, 28, 12),
     },
   ],
 };
@@ -94,6 +102,7 @@ export const ADDRESS_B: UtxoGroupFixture = {
       amountValue: 2,
       fiat: "≈ $0.40",
       date: "Nov 27",
+      dateValue: Date.UTC(2026, 10, 27, 12),
     },
     {
       id: "b2",
@@ -101,6 +110,7 @@ export const ADDRESS_B: UtxoGroupFixture = {
       amountValue: 0.5,
       fiat: "≈ $0.10",
       date: "Nov 26",
+      dateValue: Date.UTC(2026, 10, 26, 12),
     },
   ],
 };

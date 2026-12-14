@@ -49,6 +49,22 @@ const formatKas = (value: number) =>
     maximumFractionDigits: 2,
   });
 
+/** Display order inside one address group; the input array is not changed. */
+function sortUtxos(utxos: UtxoItem[], sort: UtxoSort): UtxoItem[] {
+  return [...utxos].sort((a, b) => {
+    switch (sort) {
+      case "newest":
+        return b.dateValue - a.dateValue;
+      case "oldest":
+        return a.dateValue - b.dateValue;
+      case "smallest":
+        return a.amountValue - b.amountValue;
+      case "largest":
+        return b.amountValue - a.amountValue;
+    }
+  });
+}
+
 function stateOf(selected: number, available: number): UtxoCheckboxState {
   if (selected === 0) return "unchecked";
   return selected === available ? "checked" : "indeterminate";
@@ -56,8 +72,9 @@ function stateOf(selected: number, available: number): UtxoCheckboxState {
 
 /**
  * Full-tab coin list: select, select all, group select, shift-click range.
- * Selection lives here; nothing is fetched or sent. Sorting is reported, not
- * applied: row order comes from the data layer.
+ * Selection lives here; nothing is fetched or sent. Sorting is display order
+ * of the rows passed in, applied inside each address group and also reported
+ * through onSortChange.
  */
 export default function UtxoListPage({
   accountName,
@@ -83,7 +100,8 @@ export default function UtxoListPage({
   );
   const [amount, setAmount] = useState("5");
 
-  const all = groups.flatMap((g) => g.utxos);
+  // Rows in the order shown, so shift-click ranges follow what is on screen.
+  const all = groups.flatMap((g) => sortUtxos(g.utxos, sort));
   const available = all.filter((u) => !u.status);
   const selected = available.filter((u) => selectedIds.includes(u.id));
   const selectedKas = selected.reduce((sum, u) => sum + u.amountValue, 0);
@@ -254,7 +272,7 @@ export default function UtxoListPage({
               isCheckboxDisabled={groupAvailable.length === 0}
               onToggleGroup={() => onGroupToggle(group)}
             >
-              {group.utxos.map((utxo) => (
+              {sortUtxos(group.utxos, sort).map((utxo) => (
                 <UtxoRow
                   key={utxo.id}
                   utxo={utxo}

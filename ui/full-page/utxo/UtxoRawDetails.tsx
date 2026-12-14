@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronUp, Copy } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, ChevronDown, ChevronUp, Copy } from "lucide-react";
 
 export interface UtxoRawDetailsData {
   /** One line per input, e.g. "4f9a1c…d27e:0 · 12,480.25 KAS". */
@@ -24,6 +25,10 @@ export default function UtxoRawDetails({
   onCopy,
 }: UtxoRawDetailsProps) {
   const Chevron = isOpen ? ChevronUp : ChevronDown;
+  // The tick is local UI state: it shows for 2 s after a tap, whatever onCopy does.
+  const [isCopied, setIsCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(timer.current), []);
   return (
     <div className="flex w-full flex-col gap-3">
       <button
@@ -41,11 +46,20 @@ export default function UtxoRawDetails({
             <p className="text-daintree-400">Raw transaction</p>
             <button
               type="button"
-              aria-label="Copy raw JSON"
-              onClick={onCopy}
+              aria-label="Copy raw transaction"
+              onClick={() => {
+                onCopy?.();
+                setIsCopied(true);
+                if (timer.current) clearTimeout(timer.current);
+                timer.current = setTimeout(() => setIsCopied(false), 2000);
+              }}
               className="flex h-6 w-[34px] items-center justify-center rounded-full bg-daintree-500 text-white hover:bg-daintree-400"
             >
-              <Copy aria-hidden="true" className="size-3.5" />
+              {isCopied ? (
+                <Check aria-hidden="true" className="size-3.5" />
+              ) : (
+                <Copy aria-hidden="true" className="size-3.5" />
+              )}
             </button>
           </div>
           <div className="flex flex-col gap-0.5">

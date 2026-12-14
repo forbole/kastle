@@ -14,6 +14,8 @@ export interface UtxoItem {
   fiat: string;
   /** Short date as shown, e.g. "Nov 30". */
   date: string;
+  /** Sortable date: higher = newer. The page sorts by it. */
+  dateValue: number;
   /** Set when the coin cannot be combined yet. Shows a badge and disables the row. */
   status?: UtxoStatus;
 }
