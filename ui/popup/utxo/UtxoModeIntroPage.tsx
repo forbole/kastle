@@ -1,6 +1,6 @@
-import { ArrowRight, Info } from "lucide-react";
+import { Info } from "lucide-react";
 import Button from "@/ui/general/Button";
-import kaspaLogo from "@/assets/images/network-logos/kaspa.svg";
+import combineGraphic from "@/assets/images/combine-graphic-intro.png";
 
 export interface UtxoModeIntroPageProps {
   /** "What is a UTXO?" link. */
@@ -11,7 +11,7 @@ export interface UtxoModeIntroPageProps {
   onSecondary?: () => void;
 }
 
-/** Shown once after UTXO mode is turned on. The artwork is a KAS-logo placeholder. */
+/** Shown once after UTXO mode is turned on. */
 export default function UtxoModeIntroPage({
   onLearnMore,
   onContinue,
@@ -20,20 +20,7 @@ export default function UtxoModeIntroPage({
   return (
     <div className="flex h-full w-full flex-col items-center justify-between bg-icy-blue-950 px-4 pb-6 pt-10">
       <div className="flex w-full flex-col items-center gap-6">
-        <div className="flex w-full items-center justify-center gap-4 rounded-2xl border border-daintree-700 bg-daintree-800 px-6 py-10">
-          <div className="flex items-start">
-            {[0, 1, 2].map((i) => (
-              <img
-                key={i}
-                src={kaspaLogo}
-                alt=""
-                className={`size-8 rounded-full ${i < 2 ? "-mr-2" : ""}`}
-              />
-            ))}
-          </div>
-          <ArrowRight aria-hidden="true" className="size-5 text-teal-500" />
-          <img src={kaspaLogo} alt="" className="size-14 rounded-full" />
-        </div>
+        <img src={combineGraphic} alt="" className="h-auto w-full" />
         <div className="flex w-full flex-col items-center gap-2">
           <p className="text-xl font-bold text-gray-200">UTXO mode is on</p>
           <p className="text-center text-sm text-daintree-400">
