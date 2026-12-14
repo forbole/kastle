@@ -40,6 +40,3 @@ export const TwoAddresses: Story = {
 
 /** Figma E15c. */
 export const Loading: Story = { args: { state: "loading" } };
-
-/** The card fills a 1920px canvas. */
-export const Wide: Story = { parameters: { isWide: true } };

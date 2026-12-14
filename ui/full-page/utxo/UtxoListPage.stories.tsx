@@ -72,9 +72,3 @@ export const NothingToCombine: Story = {
 export const Empty: Story = {
   args: { groups: [], totalUtxoCount: 0, totalLabel: "0 KAS" },
 };
-
-/** The card fills a 1920px canvas: rows, footer and text stretch. */
-export const Wide: Story = {
-  parameters: { isWide: true },
-  args: { initialSelectedIds: THREE_SELECTED_IDS },
-};

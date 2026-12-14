@@ -6,8 +6,12 @@ const meta = {
   title: "Popup/Utxo/Components/UtxoModeSettingRow",
   component: UtxoModeSettingRow,
   decorators: [
-    (Story) => (
-      <div className="w-[375px] bg-icy-blue-950 p-4 font-sans">
+    (Story, context) => (
+      <div
+        className={`bg-icy-blue-950 p-4 font-sans ${
+          context.parameters.isWide ? "w-[900px]" : "w-[375px]"
+        }`}
+      >
         <Story />
       </div>
     ),
@@ -25,3 +29,6 @@ export const Default: Story = {
     return <UtxoModeSettingRow isOn={isOn} onChange={setIsOn} />;
   },
 };
+
+/** Same component in a 900px frame: it fills the width. */
+export const Wide: Story = { ...Default, parameters: { isWide: true } };

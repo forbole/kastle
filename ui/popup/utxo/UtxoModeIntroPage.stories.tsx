@@ -7,8 +7,12 @@ const meta = {
   title: "Popup/Utxo/Screens/UtxoModeIntroPage",
   component: UtxoModeIntroPage,
   decorators: [
-    (Story) => (
-      <div className="relative h-[600px] w-[375px] overflow-hidden bg-icy-blue-950 font-sans">
+    (Story, context) => (
+      <div
+        className={`relative h-[600px] overflow-hidden bg-icy-blue-950 font-sans ${
+          context.parameters.isWide ? "w-[900px]" : "w-[375px]"
+        }`}
+      >
         <Story />
       </div>
     ),
@@ -41,3 +45,6 @@ export const Default: Story = {
     );
   },
 };
+
+/** Same component in a 900px frame: it fills the width. */
+export const Wide: Story = { ...Default, parameters: { isWide: true } };

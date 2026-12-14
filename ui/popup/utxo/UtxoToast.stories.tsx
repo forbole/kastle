@@ -5,8 +5,12 @@ const meta = {
   title: "Popup/Utxo/Components/UtxoToast",
   component: UtxoToast,
   decorators: [
-    (Story) => (
-      <div className="flex min-h-[200px] w-[375px] items-start justify-center bg-icy-blue-950 p-4 font-sans">
+    (Story, context) => (
+      <div
+        className={`flex min-h-[200px] items-start justify-center bg-icy-blue-950 p-4 font-sans ${
+          context.parameters.isWide ? "w-[900px]" : "w-[375px]"
+        }`}
+      >
         <Story />
       </div>
     ),
@@ -27,3 +31,9 @@ export const Combined: Story = {
 };
 
 export const NotCombined: Story = { args: { variant: "notCombined" } };
+
+/** Same component in a 900px frame: it fills the width. */
+export const Wide: Story = {
+  args: { variant: "combined", combinedCount: 48 },
+  parameters: { isWide: true },
+};

@@ -27,9 +27,3 @@ export const Success: Story = {
 
 /** Figma E17. */
 export const Fail: Story = { args: { variant: "error" } };
-
-/** The card fills a 1920px canvas. */
-export const Wide: Story = {
-  parameters: { isWide: true },
-  args: { variant: "success", combinedCount: 3 },
-};
