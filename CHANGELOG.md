@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.64.1](https://github.com/forbole/kastle/compare/v2.64.0...v2.64.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **optimize:** a UTXO read with no answer is not an empty wallet ([#524](https://github.com/forbole/kastle/issues/524)) ([76f246d](https://github.com/forbole/kastle/commit/76f246d34eca7e944a5c945de7c8bc499df59b27))
+* **price:** a full disk must not file a storage write as an app error (KASTLE-4Z) ([#521](https://github.com/forbole/kastle/issues/521)) ([2cf9038](https://github.com/forbole/kastle/commit/2cf9038cc7b5e2dc704bd562c5b5b16b6c48fe5f))
+
 ## [2.64.0](https://github.com/forbole/kastle/compare/v2.63.2...v2.64.0) (2026-12-02)
 
 
