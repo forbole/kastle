@@ -167,6 +167,11 @@ test("experimental setup, wallet creation, and imports wire daemon registration"
     path.join(root, "components/screens/zkas/ZKasSettings.tsx"),
     "utf8",
   );
+  // ZKas settings and the network-switch consent sheet share one connect step.
+  const setupHook = fs.readFileSync(
+    path.join(root, "hooks/useZKasDaemonSetup.ts"),
+    "utf8",
+  );
   const addWallet = fs.readFileSync(
     path.join(root, "components/screens/AddWallet.tsx"),
     "utf8",
@@ -199,21 +204,33 @@ test("experimental setup, wallet creation, and imports wire daemon registration"
     path.join(root, "contexts/WalletManagerContext.tsx"),
     "utf8",
   );
-  expect(devMode).toContain('navigate("/zkas/settings")');
-  expect(settingsPage).toContain("registerSelectedZKasWallet");
-  expect(settingsPage).toContain("switchZKasNetwork(daemonUrl");
-  expect(settingsPage.indexOf("browser.permissions.request")).toBeLessThan(
-    settingsPage.indexOf("getSelectedZKasAddress()"),
+  // Enabling Experimental features no longer opens ZKas settings: ZKas
+  // Mainnet is picked in Settings → Network, which asks for consent.
+  expect(devMode).not.toContain('navigate("/zkas/settings")');
+  expect(settingsPage).toContain("useZKasDaemonSetup");
+  expect(setupHook).toContain("registerSelectedZKasWallet");
+  expect(setupHook).toContain("switchZKasNetwork(daemonUrl");
+  expect(setupHook.indexOf("browser.permissions.request")).toBeLessThan(
+    setupHook.indexOf("getSelectedZKasAddress()"),
   );
-  expect(settingsPage).toContain("withWalletSettingsLock");
-  expect(settingsPage.indexOf("withWalletSettingsLock")).toBeLessThan(
-    settingsPage.indexOf("switchZKasNetwork(daemonUrl"),
+  expect(setupHook).toContain("withWalletSettingsLock");
+  expect(setupHook.indexOf("withWalletSettingsLock")).toBeLessThan(
+    setupHook.indexOf("switchZKasNetwork(daemonUrl"),
   );
-  expect(settingsPage).toContain("deferKaspaAddressRefresh: true");
-  expect(settingsPage.indexOf("await refreshKaspaAddresses(")).toBeGreaterThan(
-    settingsPage.indexOf("withWalletSettingsLock"),
+  expect(setupHook).toContain("deferKaspaAddressRefresh: true");
+  expect(setupHook.indexOf("await refreshKaspaAddresses(")).toBeGreaterThan(
+    setupHook.indexOf("withWalletSettingsLock"),
   );
-  expect(settingsPage).toContain("if (setupFailed) throw setupFailure");
+  // A failure before the switch is written rethrows (nothing saved); after
+  // it, the failure is returned and ZKas settings still reports it.
+  expect(setupHook).toContain("if (!switched) throw cause");
+  expect(setupHook.indexOf("switched = true")).toBeGreaterThan(
+    setupHook.indexOf("switchZKasNetwork(daemonUrl"),
+  );
+  expect(setupHook.indexOf("switched = true")).toBeLessThan(
+    setupHook.indexOf("await registerSelectedZKasWallet("),
+  );
+  expect(settingsPage).toContain("if (failure) throw failure.cause");
   expect(settingsPage).toMatch(/history and balance/i);
   expect(addWallet).toContain("getZKasDaemonBirthday");
   expect(addWallet).toContain("registerSelectedZKasWallet");

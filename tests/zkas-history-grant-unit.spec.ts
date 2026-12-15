@@ -73,13 +73,14 @@ test("history context pins the exact mainnet genesis and daemon", async () => {
 });
 
 test("Connect requests both source hosts from its click before switching network", () => {
+  // ZKas settings' save and the network-switch consent both call this hook.
   const source = readFileSync(
-    new URL("../components/screens/zkas/ZKasSettings.tsx", import.meta.url),
+    new URL("../hooks/useZKasDaemonSetup.ts", import.meta.url),
     "utf8",
   );
   const connect = source.slice(
-    source.indexOf("const save ="),
-    source.indexOf("const disconnect ="),
+    source.indexOf("const connect ="),
+    source.indexOf("return { connect"),
   );
   expect(connect).toContain("getZKasDaemonOriginPattern(daemonUrl)");
   expect(connect).toContain("historyIndexHostPattern(selectedIndex)");

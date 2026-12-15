@@ -145,8 +145,7 @@ export default function ZKasSend() {
     }
   };
 
-  const back = () =>
-    step === "confirm" ? setStep("details") : navigate("/zkas-asset");
+  const back = () => (step === "confirm" ? setStep("details") : navigate(-1));
 
   return (
     <div className="flex h-full flex-col overflow-y-auto p-4 text-white">

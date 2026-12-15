@@ -102,6 +102,7 @@ import { PostHogWrapperProvider } from "@/contexts/PostHogWrapperProvider.tsx";
 import Erc721 from "@/components/screens/ERC721";
 import Erc721Transfer from "@/components/screens/Erc721Transfer";
 import ZKasAsset from "@/components/screens/zkas/ZKasAsset";
+import ZKasDashboard from "@/components/screens/zkas/ZKasDashboard";
 import ZKasReceive from "@/components/screens/zkas/ZKasReceive";
 import ZKasSend from "@/components/screens/zkas/ZKasSend";
 import ZKasSettings from "@/components/screens/zkas/ZKasSettings";
@@ -160,7 +161,7 @@ function WalletDashboard() {
   );
   const { walletSettings } = useWalletManager();
   if (isLoading || gateLoading) return null;
-  if (isZKasActive(settings, enabled)) return <ZKasAsset />;
+  if (isZKasActive(settings, enabled)) return <ZKasDashboard />;
   const selectedWallet = walletSettings?.wallets.find(
     (wallet) => wallet.id === walletSettings.selectedWalletId,
   );
@@ -557,7 +558,7 @@ export const router = createHashRouter([
                     path: "zkas-asset",
                     element: (
                       <ZKasOnly>
-                        <Navigate to="/dashboard" replace />
+                        <ZKasAsset />
                       </ZKasOnly>
                     ),
                   },

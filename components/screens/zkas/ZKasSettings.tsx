@@ -2,8 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Header from "@/components/GeneralHeader";
 import { useSettings } from "@/hooks/useSettings";
-import { getZKasDaemonOriginPattern } from "@/lib/zkas/client";
-import { SETTINGS_KEY, type Settings } from "@/contexts/SettingsContext";
 import useStorageState from "@/hooks/useStorageState";
 import {
   ZKAS_CONNECTIONS_KEY,
@@ -11,33 +9,16 @@ import {
 } from "@/lib/zkas/connection";
 import { Method } from "@/lib/service/methods";
 import { sendMessage } from "@/lib/utils";
-import {
-  getVisibleWalletNetworks,
-  ZKAS_EXPERIMENTAL_KEY,
-  ZKAS_MAINNET,
-} from "@/lib/wallet-network";
-import {
-  getZKasDaemonBirthday,
-  getSelectedZKasAddress,
-  registerSelectedZKasWallet,
-} from "@/lib/zkas/popup-client";
-import useSwitchNetwork from "@/hooks/useSwitchNetwork";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
 import {
-  WALLET_SETTINGS,
-  type WalletSettings,
-} from "@/contexts/WalletManagerContext";
-import { withWalletSettingsLock } from "@/lib/wallet-settings-storage";
-import {
-  canonicalHistoryDaemonOrigin,
-  canonicalHistoryIndexOrigin,
   DEFAULT_ZKAS_DAEMON_ORIGIN,
   DEFAULT_ZKAS_HISTORY_INDEX_ORIGIN,
-  historyIndexHostPattern,
 } from "@/lib/zkas/history-config";
-import { NetworkType } from "@/lib/network-type";
 import type { HistoryGrantListView } from "@/lib/zkas/history-grant";
 import DaemonBearerPairing from "./DaemonBearerPairing";
+// Relative on purpose: the settings specs stub every "@/" import of this screen.
+import useZKasDaemonSetup from "../../../hooks/useZKasDaemonSetup";
+import HostedDaemonTerms from "../../zkas/HostedDaemonTerms";
 
 export default function ZKasSettings() {
   const navigate = useNavigate();
@@ -54,22 +35,12 @@ export default function ZKasSettings() {
     }
   };
   const [settings, , isSettingsLoading] = useSettings();
-  const { walletSettings, refreshKaspaAddresses } = useWalletManager();
-  const { switchZKasNetwork } = useSwitchNetwork();
-  const [enabled, , isGateLoading] = useStorageState<boolean | null>(
-    ZKAS_EXPERIMENTAL_KEY,
-    null,
-  );
+  const { walletSettings } = useWalletManager();
+  const { connect, network } = useZKasDaemonSetup();
   const [connections] = useStorageState<ZKasConnections>(
     ZKAS_CONNECTIONS_KEY,
     {},
   );
-  const network =
-    !isGateLoading &&
-    settings &&
-    getVisibleWalletNetworks(settings, enabled).includes(ZKAS_MAINNET)
-      ? "mainnet"
-      : undefined;
   const [url, setUrl] = useState("");
   // Last self-hosted URL, restored when the user switches back from hosted.
   const customUrl = useRef("");
@@ -140,100 +111,8 @@ export default function ZKasSettings() {
     setError("");
     setSaving(true);
     try {
-      if (isSettingsLoading || !settings || !network)
-        throw new Error("Select a supported Kastle network first");
-      if (!walletSettings) throw new Error("Wallet settings are still loading");
-      // Accept a pasted trailing slash; the stored base URL stays canonical.
-      const daemonUrl = canonicalHistoryDaemonOrigin(
-        url.trim().replace(/\/+$/, ""),
-      );
-      const selectedIndex = canonicalHistoryIndexOrigin(indexUrl);
-      const expectedWalletId = walletSettings.selectedWalletId;
-      const expectedAccountIndex = walletSettings.selectedAccountIndex;
-      const origins = [
-        ...new Set([
-          getZKasDaemonOriginPattern(daemonUrl),
-          historyIndexHostPattern(selectedIndex),
-        ]),
-      ];
-      // Invoke this directly from the click handler. Firefox drops the required
-      // user-action status after the first awaited operation.
-      const permissionRequest = browser.permissions.request({
-        origins,
-      });
-      const granted = await permissionRequest;
-      if (!granted)
-        throw new Error("Daemon and history index access was not granted");
-      const account = await getSelectedZKasAddress();
-      if (
-        account &&
-        (account.walletId !== expectedWalletId ||
-          account.accountIndex !== expectedAccountIndex)
-      ) {
-        throw new Error("Selected ZKas account changed. Review and retry.");
-      }
-      await getZKasDaemonBirthday(daemonUrl, network);
-      const latest = await storage.getItem<Settings>(SETTINGS_KEY);
-      const latestEnabled = await storage.getItem<boolean>(
-        ZKAS_EXPERIMENTAL_KEY,
-      );
-      if (
-        !latest ||
-        !getVisibleWalletNetworks(latest, latestEnabled).includes(
-          ZKAS_MAINNET,
-        ) ||
-        latest.networkId !== settings.networkId
-      ) {
-        throw new Error(
-          "Kastle network changed. Review the daemon setting again.",
-        );
-      }
-      let needsKaspaAddressRefresh = false;
-      let setupFailed = false;
-      let setupFailure: unknown;
-      try {
-        await withWalletSettingsLock(async () => {
-          const currentWalletSettings =
-            await storage.getItem<WalletSettings>(WALLET_SETTINGS);
-          if (
-            !currentWalletSettings ||
-            currentWalletSettings.selectedWalletId !== expectedWalletId ||
-            currentWalletSettings.selectedAccountIndex !== expectedAccountIndex
-          ) {
-            throw new Error("Selected ZKas account changed. Review and retry.");
-          }
-          needsKaspaAddressRefresh = await switchZKasNetwork(daemonUrl, {
-            deferKaspaAddressRefresh: true,
-            sources: {
-              daemonUrl,
-              indexUrl: selectedIndex,
-              expectedDaemon: settings.zkasDaemonUrls?.mainnet ?? null,
-              expectedIndex: settings.zkasHistoryIndexUrls?.mainnet ?? null,
-            },
-          });
-          if (account)
-            await registerSelectedZKasWallet(
-              account,
-              daemonUrl,
-              0,
-              selectedIndex,
-            );
-        });
-      } catch (cause) {
-        setupFailed = true;
-        setupFailure = cause;
-      }
-      if (needsKaspaAddressRefresh) {
-        try {
-          await refreshKaspaAddresses(NetworkType.Mainnet);
-        } catch (cause) {
-          if (!setupFailed) {
-            setupFailed = true;
-            setupFailure = cause;
-          }
-        }
-      }
-      if (setupFailed) throw setupFailure;
+      const { failure } = await connect({ daemonUrl: url, indexUrl });
+      if (failure) throw failure.cause;
       navigate("/zkas-asset");
     } catch (cause) {
       setError(
@@ -312,35 +191,7 @@ export default function ZKasSettings() {
             />
             <span>Hosted by wallet.zkas.info (default)</span>
           </label>
-          {hosted && (
-            <ul
-              aria-label="Hosted service terms"
-              className="ml-6 list-disc space-y-1 text-xs text-daintree-300"
-            >
-              <li>
-                wallet.zkas.info keeps this wallet’s viewing key until you
-                remove the wallet from Kastle.
-              </li>
-              <li>
-                The service can see this wallet’s balance and history, but it
-                cannot spend: the spending key never leaves Kastle.
-              </li>
-              <li>
-                Service logs are kept for 5 days and contain no IP address,
-                wallet address, amount or memo.
-              </li>
-              <li>
-                Removing the wallet from Kastle deletes its viewing key from
-                wallet.zkas.info.
-              </li>
-              <li>
-                Wallet registrations and removals count against a limit of 6 per
-                minute per IP address, shared by every wallet on that connection
-                and by anyone else behind the same address. Over Tor the limit
-                is 60 per minute, shared by all Tor users.
-              </li>
-            </ul>
-          )}
+          {hosted && <HostedDaemonTerms />}
           <label className="flex items-start gap-2 text-sm">
             <input
               type="radio"
