@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { ZKasDaemonHttpError } from "@/lib/zkas/client";
 import { ZKasWalletRemovals } from "@/lib/zkas/wallet-removal";
 
 test("removal waits for a watch in flight, and refuses every later one", async () => {
@@ -41,9 +42,39 @@ test("a watch that never answers holds removal only until the deadline", async (
   expect(await removals.begin("wallet-1", 100)).toBe(false);
   expect(Date.now() - started).toBeGreaterThanOrEqual(90);
   expect(Date.now() - started).toBeLessThan(2_000);
-  // A watch that fails still counts as settled.
+});
+
+test("only a watch the daemon answered counts as drained", async () => {
+  const cases: [string, unknown, boolean][] = [
+    ["answered 2xx", undefined, true],
+    ["daemon HTTP 409", new ZKasDaemonHttpError(409), true],
+    ["daemon HTTP 429", new ZKasDaemonHttpError(429, 7), true],
+    [
+      "daemon status relayed as a plain Error",
+      Object.assign(new Error("ZKas daemon returned HTTP 404"), {
+        status: 404,
+      }),
+      true,
+    ],
+    // The request may still be landing on the daemon.
+    ["network error", new TypeError("Failed to fetch"), false],
+    ["client timeout", new Error("ZKas daemon operation expired"), false],
+    ["aborted", new DOMException("aborted", "AbortError"), false],
+  ];
+  for (const [label, cause, drained] of cases) {
+    const removals = new ZKasWalletRemovals();
+    void removals
+      .watch("wallet-1", () =>
+        cause === undefined ? Promise.resolve() : Promise.reject(cause),
+      )
+      .catch(() => undefined);
+    expect(await removals.begin("wallet-1", 5_000), label).toBe(drained);
+  }
+  // One unanswered watch among answered ones still means not drained.
+  const removals = new ZKasWalletRemovals();
+  void removals.watch("wallet-1", async () => "ok");
   void removals
-    .watch("wallet-3", () => Promise.reject(new Error("refused")))
+    .watch("wallet-1", () => Promise.reject(new TypeError("Failed to fetch")))
     .catch(() => undefined);
-  expect(await removals.begin("wallet-3", 5_000)).toBe(true);
+  expect(await removals.begin("wallet-1", 5_000)).toBe(false);
 });

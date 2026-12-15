@@ -33,7 +33,9 @@ export class ZKasWalletRemovals {
 
   /**
    * Refuses every later registration for the wallet, then waits up to
-   * `timeoutMs` for the ones already sent. False if one is still pending.
+   * `timeoutMs` for the ones already sent. False if one is still pending, or
+   * ended without an answer from the daemon (a timeout or network error leaves
+   * the request possibly still landing there).
    */
   async begin(walletId: string, timeoutMs: number): Promise<boolean> {
     this.removing.add(walletId);
@@ -42,7 +44,9 @@ export class ZKasWalletRemovals {
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
-        Promise.allSettled(inFlight).then(() => true),
+        Promise.all(
+          inFlight.map((watch) => watch.then(() => true, answeredByDaemon)),
+        ).then((drained) => drained.every(Boolean)),
         new Promise<boolean>((resolve) => {
           timeout = setTimeout(() => resolve(false), timeoutMs);
         }),
@@ -51,6 +55,23 @@ export class ZKasWalletRemovals {
       if (timeout) clearTimeout(timeout);
     }
   }
+}
+
+/**
+ * True for a definite HTTP answer from the daemon: `ZKasDaemonHttpError`, or
+ * the same `status` shape. Read structurally, as `registration-notice.ts` does.
+ */
+function answeredByDaemon(cause: unknown): boolean {
+  const status =
+    typeof cause === "object" && cause !== null
+      ? (cause as { status?: unknown }).status
+      : undefined;
+  return (
+    typeof status === "number" &&
+    Number.isInteger(status) &&
+    status >= 100 &&
+    status <= 599
+  );
 }
 
 export const zkasWalletRemovals = new ZKasWalletRemovals();

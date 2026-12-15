@@ -25,6 +25,9 @@ export const zkasGetAccountHandler: Handler = async (
   await assertConnected();
   await zkasKeyService.checkSelection(account);
   await assertConnected();
+  // A disconnect landing after that check, before this reply, stops it too.
+  if (zkasConnectionStore.getGeneration() !== generation)
+    throw new Error("Connect this website to ZKas first");
   sendResponse(
     ApiUtils.createApiResponse(message.id, {
       address: account.address,

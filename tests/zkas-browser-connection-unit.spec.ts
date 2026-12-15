@@ -8,6 +8,7 @@ import {
   addZKasConnection,
   hasZKasConnection,
   isAllowedZKasDappOrigin,
+  ZKAS_CONNECTIONS_KEY,
   ZKasConnectionStore,
   type ZKasConnections,
 } from "@/lib/zkas/connection";
@@ -197,13 +198,15 @@ export { zkasConnectionStore } from "${resolve("lib/zkas/connection.ts")}";`,
   };
 }
 
-test("a website disconnected while the selection check is awaited gets no address", async () => {
+/**
+ * The bundled handler with a held selection check: `selectionOpen()` resolves
+ * once the next request is inside `checkSelection`, `releaseSelection()` lets
+ * it continue.
+ */
+async function getAccountHarness() {
   const values = new Map<string, unknown>();
   let releaseSelection = () => {};
   let selectionStarted = () => {};
-  const started = new Promise<void>((resolve) => {
-    selectionStarted = resolve;
-  });
   const account = { ...selected, address: "zkas:dummy-address" };
   Object.assign(globalThis, {
     storage: {
@@ -222,42 +225,111 @@ test("a website disconnected while the selection check is awaited gets no addres
     },
   });
   const { module, cleanup } = await builtGetAccount();
-  try {
-    const store = module.zkasConnectionStore;
-    const responses: unknown[] = [];
-    const request = () =>
-      module.zkasGetAccountHandler(
+  const responses: unknown[] = [];
+  return {
+    account,
+    values,
+    responses,
+    store: module.zkasConnectionStore,
+    cleanup,
+    request: () => {
+      const open = new Promise<void>((resolve) => {
+        selectionStarted = resolve;
+      });
+      const reply = module.zkasGetAccountHandler(
         1,
         { id: "page-1", origin } as never,
         (value) => responses.push(value),
         {} as never,
       );
+      return { reply, open };
+    },
+    releaseSelection: () => releaseSelection(),
+  };
+}
 
+test("a website disconnected while the selection check is awaited gets no address", async () => {
+  const flow = await getAccountHarness();
+  try {
     // Connected throughout: the page gets its address.
-    await store.add(origin, selected);
-    const connected = request();
-    await started;
-    releaseSelection();
-    await connected;
-    expect(responses).toEqual([
+    await flow.store.add(origin, selected);
+    const connected = flow.request();
+    await connected.open;
+    flow.releaseSelection();
+    await connected.reply;
+    expect(flow.responses).toEqual([
       {
         id: "page-1",
-        response: { address: account.address, network: "mainnet" },
+        response: { address: flow.account.address, network: "mainnet" },
       },
     ]);
 
     // Disconnected while the selection check is still open: rejected.
-    responses.length = 0;
-    const revoked = new Promise<void>((resolve) => {
-      selectionStarted = resolve;
-    });
-    const pending = request();
-    await revoked;
-    await store.remove(origin);
-    releaseSelection();
-    await expect(pending).rejects.toThrow("Connect this website to ZKas first");
-    expect(responses).toEqual([]);
+    flow.responses.length = 0;
+    const revoked = flow.request();
+    await revoked.open;
+    await flow.store.remove(origin);
+    flow.releaseSelection();
+    await expect(revoked.reply).rejects.toThrow(
+      "Connect this website to ZKas first",
+    );
+    expect(flow.responses).toEqual([]);
   } finally {
-    cleanup();
+    flow.cleanup();
+  }
+});
+
+test("a website disconnected and connected again while the selection check is awaited gets no address", async () => {
+  const flow = await getAccountHarness();
+  try {
+    await flow.store.add(origin, selected);
+    const pending = flow.request();
+    await pending.open;
+    // Same origin, same account: the grant is back at release, but it is not
+    // the grant this request started under, so only the generation stops it.
+    await flow.store.remove(origin);
+    await flow.store.add(origin, selected);
+    expect(
+      hasZKasConnection(await flow.store.list(), origin, flow.account),
+    ).toBe(true);
+    flow.releaseSelection();
+    await expect(pending.reply).rejects.toThrow(
+      "Connect this website to ZKas first",
+    );
+    expect(flow.responses).toEqual([]);
+  } finally {
+    flow.cleanup();
+  }
+});
+
+test("a disconnect after the last grant check, before the reply, gets no address", async () => {
+  const flow = await getAccountHarness();
+  try {
+    await flow.store.add(origin, selected);
+    const pending = flow.request();
+    await pending.open;
+    // The grant read after the selection check still shows the website, and
+    // the disconnect starts as it is read, after that check's generation
+    // compare: only the check right before the reply can stop it.
+    let disconnect: Promise<void> | undefined;
+    const granted = flow.values.get(ZKAS_CONNECTIONS_KEY) as object;
+    flow.values.set(
+      ZKAS_CONNECTIONS_KEY,
+      new Proxy(granted, {
+        get(target, key, receiver) {
+          if (key === origin) disconnect ??= flow.store.remove(origin);
+          return Reflect.get(target, key, receiver);
+        },
+      }),
+    );
+    flow.releaseSelection();
+    await expect(pending.reply).rejects.toThrow(
+      "Connect this website to ZKas first",
+    );
+    expect(disconnect).toBeDefined();
+    await disconnect;
+    expect(flow.responses).toEqual([]);
+  } finally {
+    flow.cleanup();
   }
 });

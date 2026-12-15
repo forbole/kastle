@@ -1686,3 +1686,96 @@ test("removing one wallet leaves reads and registration of another unchanged", a
     flow.cleanup();
   }
 });
+
+test("a watch still pending at the drain deadline turns deleted and absent into failed", async () => {
+  const flow = await fixture(hosted);
+  const realSetTimeout = globalThis.setTimeout;
+  try {
+    const daemons = {
+      "deleted.example": 200,
+      "absent.example": 404,
+      "limited.example": 429,
+      "failed.example": 500,
+    };
+    const watchReply = held<Response>();
+    flow.setOverride((route) => {
+      if (route === "/api/wallet/watch") return watchReply.promise;
+      if (route !== "/api/wallet/delete") return undefined;
+      const host = new URL(flow.calls[flow.calls.length - 1].url)
+        .hostname as keyof typeof daemons;
+      return new Response(null, { status: daemons[host] });
+    });
+    const read = flow.invoke(flow.module.daemonState, readState);
+    await expect.poll(() => countOf(flow.calls, "/api/wallet/watch")).toBe(1);
+    flow.values.set(
+      flow.module.ZKAS_DAEMON_REGISTRATIONS_KEY,
+      Object.keys(daemons).map((host) => ({
+        walletId: account.walletId,
+        accountIndex: 0,
+        network: "mainnet",
+        daemonUrl: `https://${host}/daemon`,
+      })),
+    );
+
+    // The read above already holds its own 30 s deadline; from here every
+    // 30 s operation deadline, the drain included, expires in 300 ms.
+    globalThis.setTimeout = ((handler: () => void, ms?: number) =>
+      realSetTimeout(
+        handler,
+        ms === 30_000 ? 300 : ms,
+      )) as typeof globalThis.setTimeout;
+    const started = Date.now();
+    const removal = (await flow.invoke(
+      flow.module.daemonForgetWallet,
+      forget,
+    )) as {
+      results: { daemonUrl: string; outcome: string; message?: string }[];
+    };
+    globalThis.setTimeout = realSetTimeout;
+    expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+
+    // Every daemon was still asked to delete.
+    expect(countOf(flow.calls, "/api/wallet/delete")).toBe(4);
+    const stillInProgress =
+      "a registration of this wallet was still in progress and may have added it again.";
+    expect(removal.results).toEqual([
+      {
+        daemonUrl: "https://deleted.example/daemon",
+        outcome: "failed",
+        message: stillInProgress,
+      },
+      {
+        daemonUrl: "https://absent.example/daemon",
+        outcome: "failed",
+        message: stillInProgress,
+      },
+      {
+        daemonUrl: "https://limited.example/daemon",
+        outcome: "rate-limited",
+        message: expect.stringMatching(/limiting requests/),
+      },
+      {
+        daemonUrl: "https://failed.example/daemon",
+        outcome: "failed",
+        message: "ZKas daemon returned HTTP 500",
+      },
+    ]);
+    expect(flow.values.get(flow.module.ZKAS_DAEMON_REGISTRATIONS_KEY)).toEqual(
+      [],
+    );
+
+    // The late answer records no registration.
+    watchReply.release(
+      new Response(JSON.stringify({ address: account.address }), {
+        status: 200,
+      }),
+    );
+    await read.catch(() => undefined);
+    expect(flow.values.get(flow.module.ZKAS_DAEMON_REGISTRATIONS_KEY)).toEqual(
+      [],
+    );
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    flow.cleanup();
+  }
+});
