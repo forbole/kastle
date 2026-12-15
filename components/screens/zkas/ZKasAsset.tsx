@@ -1,196 +1,38 @@
-import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { SideMenu } from "@/components/side-menu/SideMenu";
-import useKeyring from "@/hooks/useKeyring";
-import BackupWarning from "@/components/dashboard/BackupWarning";
+import Header from "@/components/GeneralHeader";
 import { formatZkasAmount } from "@/lib/zkas/amount";
-import {
-  clearZKasPaymentRecord,
-  getZKasHistory,
-  getZKasPaymentRecord,
-  getZKasPublicAccount,
-  getZKasState,
-} from "@/lib/zkas/popup-client";
-import type { ZKasHistory } from "@/lib/zkas/client";
-import type { ZKasPaymentRecord } from "@/lib/zkas/payment-journal";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
 import { useSettings } from "@/hooks/useSettings";
+import useZKasAccountState from "@/hooks/useZKasAccountState";
 import ZKasHistoryEntry from "./ZKasHistoryEntry";
 
+/** ZKAS detail: balance, address, payment recovery, daemon and recent activity. */
 export default function ZKasAsset() {
   const navigate = useNavigate();
-  const { account: kaspaAccount, wallet, walletSettings } = useWalletManager();
-  const { keyringLock } = useKeyring();
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const { wallet } = useWalletManager();
   const [settings, setSettings] = useSettings();
   const showBalance = !settings?.hideBalances;
-  const [address, setAddress] = useState("");
-  const [balance, setBalance] = useState<string>();
-  const [message, setMessage] = useState("Loading shielded account…");
-  const [ready, setReady] = useState(false);
-  const [history, setHistory] = useState<ZKasHistory>();
-  const [historyError, setHistoryError] = useState("");
-  const [paymentRecord, setPaymentRecord] =
-    useState<ZKasPaymentRecord | null>();
-  const [paymentError, setPaymentError] = useState("");
-
-  useEffect(() => {
-    let active = true;
-    setAddress("");
-    setBalance(undefined);
-    setReady(false);
-    setHistory(undefined);
-    setHistoryError("");
-    setPaymentRecord(undefined);
-    setPaymentError("");
-    setMessage("Loading shielded account…");
-    const load = async () => {
-      try {
-        const account = await getZKasPublicAccount();
-        if (!active) return;
-        setAddress(account.address);
-        if (account.network !== "mainnet") {
-          setMessage(
-            "Testnet receive only: the pinned signer cannot authorize testnet payments.",
-          );
-        }
-        try {
-          const record = await getZKasPaymentRecord();
-          if (!active) return;
-          if (
-            record &&
-            (record.selection.walletId !== account.walletId ||
-              record.selection.accountIndex !== account.accountIndex ||
-              record.selection.network !== account.network)
-          ) {
-            throw new Error(
-              "Selected ZKas account changed. Refresh this screen.",
-            );
-          }
-          setPaymentRecord(record);
-        } catch (cause) {
-          if (active)
-            setPaymentError(
-              cause instanceof Error
-                ? cause.message
-                : "Unable to load payment recovery state",
-            );
-        }
-        try {
-          const state = await getZKasState(account);
-          if (!active) return;
-          setBalance(formatZkasAmount(state.balanceSompi));
-          if (state.missingHistory)
-            setMessage("Wallet history is incomplete. Balance is not final.");
-          else if (!state.synced)
-            setMessage("ZKas daemon is still syncing. Balance is not final.");
-          else if (account.network === "mainnet") {
-            setMessage("Shielded balance synced");
-            setReady(true);
-          }
-          try {
-            const recent = await getZKasHistory(account);
-            if (active) setHistory(recent);
-          } catch (cause) {
-            if (active)
-              setHistoryError(
-                cause instanceof Error &&
-                  /ZKas daemon returned HTTP (404|501)$/.test(cause.message)
-                  ? "The connected ZKas daemon does not provide transaction history."
-                  : cause instanceof Error
-                    ? cause.message
-                    : "Unable to load ZKas history",
-              );
-          }
-        } catch (error) {
-          if (active)
-            setMessage(
-              error instanceof Error
-                ? error.message
-                : "Unable to read ZKas balance",
-            );
-        }
-      } catch (error) {
-        if (active)
-          setMessage(
-            error instanceof Error
-              ? error.message
-              : "Unable to load ZKas account",
-          );
-      }
-    };
-    void load();
-    return () => {
-      active = false;
-    };
-  }, [
-    walletSettings?.selectedWalletId,
-    walletSettings?.selectedAccountIndex,
-    settings?.networkId,
-    settings?.activeChain,
-    settings?.preview,
-    settings?.zkasDaemonUrls,
-  ]);
-
-  const clearPayment = async () => {
-    if (
-      !paymentRecord ||
-      !window.confirm(
-        "I checked ZKas history and understand this payment may have been broadcast. Clear the warning and allow another send?",
-      )
-    )
-      return;
-    try {
-      await clearZKasPaymentRecord(paymentRecord);
-      setPaymentRecord(null);
-      setPaymentError("");
-    } catch (cause) {
-      setPaymentError(
-        cause instanceof Error
-          ? cause.message
-          : "Unable to clear payment warning",
-      );
-    }
-  };
+  const {
+    address,
+    balance,
+    message,
+    ready,
+    history,
+    historyError,
+    paymentRecord,
+    paymentError,
+    clearPayment,
+  } = useZKasAccountState({ history: true });
+  const toDashboard = () => navigate("/dashboard");
 
   return (
     <div className="flex h-full flex-col overflow-y-auto p-4 text-white">
-      <BackupWarning />
-      <SideMenu isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} />
-      <div className="mb-4 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          className="rounded-lg border border-daintree-700 px-3 py-2 text-sm font-semibold"
-          onClick={() => setIsMenuOpen(true)}
-        >
-          {kaspaAccount?.name ?? "Account"}
-        </button>
-        <span className="font-bold">ZKAS</span>
-        <div className="flex">
-          <button
-            type="button"
-            aria-label="Settings"
-            className="p-2"
-            onClick={() => navigate("/settings")}
-          >
-            <i className="hn hn-cog text-[20px]" />
-          </button>
-          <button
-            type="button"
-            aria-label="Lock wallet"
-            className="p-2"
-            onClick={async () => {
-              await keyringLock();
-              navigate("/unlock");
-            }}
-          >
-            <i className="hn hn-lock-alt text-[20px]" />
-          </button>
-        </div>
-      </div>
-      <p className="mb-3 text-center text-xs text-icy-blue-400">
-        ZKas Mainnet · Experimental
-      </p>
+      <Header
+        title="ZKAS"
+        subtitle="ZKas Mainnet · Experimental"
+        onBack={toDashboard}
+        onClose={toDashboard}
+      />
       <div className="space-y-4">
         <div className="rounded-xl border border-daintree-700 bg-daintree-800 p-5">
           <p className="text-sm text-daintree-400">Shielded balance</p>

@@ -24,6 +24,7 @@ import {
 } from "@/lib/wallet-network";
 import useStorageState from "@/hooks/useStorageState";
 import { hasConfiguredZKasDaemon } from "@/lib/zkas/setup";
+import ZKasDaemonConsent from "@/components/zkas/ZKasDaemonConsent";
 
 export const explorerTxLinks = {
   [NetworkType.Mainnet]: "https://explorer.kaspa.org/txs/",
@@ -50,6 +51,7 @@ export default function Settings() {
   const [networkDropdownOpen, setNetworkDropdownOpen] = useState(false);
   const [lockAfterDropdownOpen, setLockAfterDropdownOpen] = useState(false);
   const [currencyDropdownOpen, setCurrencyDropdownOpen] = useState(false);
+  const [zkasConsentOpen, setZKasConsentOpen] = useState(false);
   const [settings, setSettings] = useSettings();
   const [zkasEnabled, , isZKasGateLoading] = useStorageState<boolean | null>(
     ZKAS_EXPERIMENTAL_KEY,
@@ -239,8 +241,9 @@ export default function Settings() {
                       network.id === ZKAS_MAINNET &&
                       !hasConfiguredZKasDaemon(settings)
                     ) {
+                      // First use: consent to the hosted service in place.
                       setNetworkDropdownOpen(false);
-                      navigate("/zkas/settings");
+                      setZKasConsentOpen(true);
                       return;
                     }
                     if (network.id === ZKAS_MAINNET) await switchZKasNetwork();
@@ -257,6 +260,12 @@ export default function Settings() {
               ))}
           </div>
         </>
+        {zkasConsentOpen && (
+          <ZKasDaemonConsent
+            onCancel={() => setZKasConsentOpen(false)}
+            onDone={() => navigate("/dashboard")}
+          />
+        )}
 
         {/* Change password */}
         <SettingItem

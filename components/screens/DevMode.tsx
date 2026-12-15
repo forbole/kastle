@@ -121,10 +121,8 @@ export default function DevMode() {
       });
       await storage.setItem(ZKAS_EXPERIMENTAL_KEY, enabled);
     });
-    if (enabled) {
-      navigate("/zkas/settings");
-    }
   };
+  const experimentalOn = Boolean(settings?.preview && zkasEnabled !== false);
 
   return (
     <div className="flex h-full flex-col gap-4 p-6">
@@ -151,7 +149,7 @@ export default function DevMode() {
         </div>
         <div className="flex items-center text-base">
           <input
-            checked={Boolean(settings?.preview && zkasEnabled !== false)}
+            checked={experimentalOn}
             disabled={isSettingsLoading || isZKasGateLoading}
             onChange={(e) => {
               void updateExperimental(e.target.checked);
@@ -161,6 +159,11 @@ export default function DevMode() {
           />
         </div>
       </div>
+      {experimentalOn && (
+        <p role="status" className="text-sm text-daintree-200">
+          ZKas Mainnet is now available in Settings → Network.
+        </p>
+      )}
 
       {import.meta.env.DEV && (
         <div className="flex flex-col gap-2 rounded-xl border border-gray-700 bg-[#1E343D] p-5">

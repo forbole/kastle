@@ -146,9 +146,14 @@ test("a fresh install (no stored settings) can enable Experimental features", as
     const { errors, toggle } = await openDevMode(page, {});
     expect((await read(page)).store).toEqual({});
 
-    // Controlled input: the screen navigates away once the write lands.
+    // Controlled input: it shows checked, with the hint, once the write lands.
+    // The screen stays put: ZKas Mainnet is picked in Settings → Network.
     await toggle.click();
-    await expect(page.getByText("ZKas settings")).toBeVisible();
+    await expect(toggle).toBeChecked();
+    await expect(
+      page.getByText("ZKas Mainnet is now available in Settings → Network."),
+    ).toBeVisible();
+    await expect(page.getByText("ZKas settings")).toHaveCount(0);
 
     const { store, rejections } = await read(page);
     // The complete initial settings were written, not a partial object.
@@ -205,9 +210,14 @@ test("stored settings still win over a stale loaded snapshot", async () => {
       later,
     );
 
-    // Controlled input: the screen navigates away once the write lands.
+    // Controlled input: it shows checked, with the hint, once the write lands.
+    // The screen stays put: ZKas Mainnet is picked in Settings → Network.
     await toggle.click();
-    await expect(page.getByText("ZKas settings")).toBeVisible();
+    await expect(toggle).toBeChecked();
+    await expect(
+      page.getByText("ZKas Mainnet is now available in Settings → Network."),
+    ).toBeVisible();
+    await expect(page.getByText("ZKas settings")).toHaveCount(0);
 
     const { store, rejections } = await read(page);
     expect(store["local:settings"]).toEqual({

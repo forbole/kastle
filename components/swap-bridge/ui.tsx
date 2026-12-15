@@ -593,49 +593,66 @@ export function ProviderRow({
   );
 }
 
-/** Pre-first-use T&C gate (Figma "Dropdown Menu/bottom sheet"); Cancel leaves the flow. */
-export function TermsGate({ kind }: { kind: "Swap" | "Bridge" }) {
-  const navigate = useNavigate();
-  const [accepted, setAccepted, loading] = useStorageState(
-    `local:${kind.toLowerCase()}_terms_accepted`,
-    false,
-  );
+/**
+ * The T&C sheet (Figma "Dropdown Menu/bottom sheet"): title, an optional
+ * scrolling block, an agree checkbox, then Cancel / Confirm. Confirm stays
+ * disabled until the box is checked; while busy, nothing can be pressed.
+ */
+export function TermsSheet({
+  title,
+  agreement,
+  checkboxLabel,
+  children,
+  error,
+  busy,
+  busyLabel,
+  onCancel,
+  onConfirm,
+}: {
+  title: string;
+  /** The text beside the checkbox. */
+  agreement: ReactNode;
+  /** The checkbox's accessible name. */
+  checkboxLabel: string;
+  /** Scrolls above the checkbox row. */
+  children?: ReactNode;
+  error?: string;
+  busy?: boolean;
+  /** Replaces "Confirm" while busy. */
+  busyLabel?: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
   const [checked, setChecked] = useState(false);
-  if (loading || accepted) return null;
   return (
     <Modal
-      label={`${kind} Terms & Conditions`}
-      // Escape is Cancel: the gate must not just vanish.
-      onCancel={() => navigate("/dashboard")}
+      label={title}
+      // Escape is Cancel: the sheet must not just vanish.
+      onCancel={() => {
+        if (!busy) onCancel();
+      }}
       focusDialog
       className="max-h-full rounded-t-2xl border border-daintree-700 bg-daintree-800 py-4 drop-shadow-lg backdrop:bg-transparent"
     >
       <div className="px-2 pb-2 pt-4">
-        <h2 className="pl-2 text-lg font-semibold text-gray-200">
-          {kind} Terms & Conditions
-        </h2>
+        <h2 className="pl-2 text-lg font-semibold text-gray-200">{title}</h2>
       </div>
       <div className="py-2">
         <div className="h-px w-full bg-daintree-700" />
       </div>
+      {children && (
+        <div className="no-scrollbar min-h-0 overflow-y-auto px-6 pt-2">
+          {children}
+        </div>
+      )}
       <div className="flex items-center justify-between gap-2 px-6 pb-10 pt-2 text-sm text-white">
-        <span>
-          I have read and agree to the {kind}{" "}
-          <a
-            href="https://kastle.cc/term-and-conditions"
-            target="_blank"
-            rel="noreferrer"
-            className="text-icy-blue-400 underline"
-          >
-            T&C
-          </a>
-          .
-        </span>
+        <span>{agreement}</span>
         <button
           type="button"
           role="checkbox"
           aria-checked={checked}
-          aria-label={`Agree to the ${kind} T&C`}
+          aria-label={checkboxLabel}
+          disabled={busy}
           onClick={() => setChecked(!checked)}
           className={twMerge(
             "flex size-4 flex-none items-center justify-center rounded border",
@@ -647,28 +664,70 @@ export function TermsGate({ kind }: { kind: "Swap" | "Bridge" }) {
           {checked && <Check size={14} className="text-white" />}
         </button>
       </div>
+      {error && (
+        <p
+          role="alert"
+          className="flex items-center gap-2 px-6 pb-2 text-sm font-medium text-red-500"
+        >
+          <AlertCircle size={16} className="flex-none" />
+          {error}
+        </p>
+      )}
       <div className="flex items-center gap-3 px-4 pb-6 pt-3">
         <button
           type="button"
+          disabled={busy}
           className="rounded-lg px-5 py-[22px] text-[15px] font-semibold text-daintree-400"
-          onClick={() => navigate("/dashboard")}
+          onClick={onCancel}
         >
           Cancel
         </button>
         <button
           type="button"
-          disabled={!checked}
-          onClick={() =>
-            setAccepted(true).catch(() =>
-              toast.error("Couldn't save your choice. Please try again."),
-            )
-          }
+          disabled={!checked || busy}
+          onClick={onConfirm}
           className="flex-1 rounded-full bg-icy-blue-400 px-4 py-3.5 text-[15px] font-semibold text-white disabled:bg-icy-blue-700/30 disabled:text-white/20"
         >
-          Confirm
+          {busy && busyLabel ? busyLabel : "Confirm"}
         </button>
       </div>
     </Modal>
+  );
+}
+
+/** Pre-first-use T&C gate (Figma "Dropdown Menu/bottom sheet"); Cancel leaves the flow. */
+export function TermsGate({ kind }: { kind: "Swap" | "Bridge" }) {
+  const navigate = useNavigate();
+  const [accepted, setAccepted, loading] = useStorageState(
+    `local:${kind.toLowerCase()}_terms_accepted`,
+    false,
+  );
+  if (loading || accepted) return null;
+  return (
+    <TermsSheet
+      title={`${kind} Terms & Conditions`}
+      checkboxLabel={`Agree to the ${kind} T&C`}
+      agreement={
+        <>
+          I have read and agree to the {kind}{" "}
+          <a
+            href="https://kastle.cc/term-and-conditions"
+            target="_blank"
+            rel="noreferrer"
+            className="text-icy-blue-400 underline"
+          >
+            T&C
+          </a>
+          .
+        </>
+      }
+      onCancel={() => navigate("/dashboard")}
+      onConfirm={() =>
+        setAccepted(true).catch(() =>
+          toast.error("Couldn't save your choice. Please try again."),
+        )
+      }
+    />
   );
 }
 
