@@ -233,6 +233,7 @@ export class ZKasClient {
   private readonly fetcher: typeof fetch;
   private readonly guard?: () => Promise<void>;
   private readonly beforeWatch?: () => Promise<void>;
+  private readonly sendWatch?: <T>(send: () => Promise<T>) => Promise<T>;
 
   constructor(config: {
     baseUrl: string;
@@ -242,6 +243,8 @@ export class ZKasClient {
     guard?: () => Promise<void>;
     /** Runs before a watch registration is sent, and when one already exists. */
     beforeWatch?: () => Promise<void>;
+    /** Wraps the whole watch registration, from `beforeWatch` to its reply. */
+    sendWatch?: <T>(send: () => Promise<T>) => Promise<T>;
   }) {
     this.baseUrl = validatedBaseUrl(config.baseUrl);
     if (config.token !== undefined && !/^[0-9a-fA-F]{32}$/.test(config.token)) {
@@ -252,6 +255,7 @@ export class ZKasClient {
     this.fetcher = config.fetch ?? globalThis.fetch.bind(globalThis);
     this.guard = config.guard;
     this.beforeWatch = config.beforeWatch;
+    this.sendWatch = config.sendWatch;
   }
 
   private async fetchOnce<T>(
@@ -410,14 +414,17 @@ export class ZKasClient {
     if (status.has_wallet) {
       if (address === expectedAddress) await this.beforeWatch?.();
     } else {
-      await this.beforeWatch?.();
-      const watch = watchSchema.parse(
-        await this.request("/api/wallet/watch", {
-          fvk_hex: fvkHex,
-          birthday: effectiveBirthday,
-          recoverable_history: true,
-        }),
-      );
+      const send = async () => {
+        await this.beforeWatch?.();
+        return watchSchema.parse(
+          await this.request("/api/wallet/watch", {
+            fvk_hex: fvkHex,
+            birthday: effectiveBirthday,
+            recoverable_history: true,
+          }),
+        );
+      };
+      const watch = await (this.sendWatch ? this.sendWatch(send) : send());
       address = watch.address;
     }
     const expectedPrefix = this.network === "mainnet" ? "zkas:" : "zkastest:";
