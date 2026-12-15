@@ -83,6 +83,7 @@ async function openDevMode(page: Page, initial: Store) {
     const watchers = new Map<string, Set<(v: unknown) => void>>();
     const self = window as unknown as {
       __store: () => Store;
+      __poke: (key: string, value: unknown) => void;
       __rejections: string[];
       storage: unknown;
     };
@@ -91,6 +92,8 @@ async function openDevMode(page: Page, initial: Store) {
       self.__rejections.push(String(event.reason?.message ?? event.reason)),
     );
     self.__store = () => Object.fromEntries(store);
+    // Another window's write the provider has not seen: no watcher fires.
+    self.__poke = (key, value) => store.set(key, value);
     // WXT semantics: a missing key reads as `fallback ?? null` and is NOT
     // written; watchers fire on every set.
     self.storage = {
@@ -166,7 +169,7 @@ test("a fresh install (no stored settings) can enable Experimental features", as
   }
 });
 
-test("stored settings still win over the loaded snapshot", async () => {
+test("stored settings still win over a stale loaded snapshot", async () => {
   const browser = await chromium.launch({
     headless: true,
     executablePath: process.env.KASTLE_TEST_CHROMIUM_EXECUTABLE,
@@ -186,12 +189,32 @@ test("stored settings still win over the loaded snapshot", async () => {
       "local:settings": stored,
     });
 
+    // The provider loaded `stored`; a later write it never saw lands next,
+    // so its in-memory snapshot is stale when the toggle is clicked.
+    const later = {
+      ...stored,
+      currency: "GBP",
+      lockTimeout: 99,
+      activeChain: "zkas",
+    };
+    await page.evaluate(
+      (value) =>
+        (
+          window as unknown as { __poke: (k: string, v: unknown) => void }
+        ).__poke("local:settings", value),
+      later,
+    );
+
     // Controlled input: the screen navigates away once the write lands.
     await toggle.click();
     await expect(page.getByText("ZKas settings")).toBeVisible();
 
     const { store, rejections } = await read(page);
-    expect(store["local:settings"]).toEqual({ ...stored, preview: true });
+    expect(store["local:settings"]).toEqual({
+      ...later,
+      preview: true,
+      activeChain: "kaspa",
+    });
     expect(store["local:zkas-experimental-enabled"]).toBe(true);
     expect(rejections).toEqual([]);
     expect(errors).toEqual([]);

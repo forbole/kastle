@@ -6,7 +6,11 @@ import { sentryScrubHooks } from "@/lib/sentry-scrub.ts";
 import { useNavigate } from "react-router-dom";
 import { ZKAS_EXPERIMENTAL_KEY } from "@/lib/wallet-network";
 import useStorageState from "@/hooks/useStorageState";
-import { SETTINGS_KEY, type Settings } from "@/contexts/SettingsContext";
+import {
+  initialSettings,
+  SETTINGS_KEY,
+  type Settings,
+} from "@/contexts/SettingsContext";
 import { withSettingsLock } from "@/lib/settings-storage";
 
 /**
@@ -106,10 +110,10 @@ export default function DevMode() {
   const updateExperimental = async (enabled: boolean) => {
     await withSettingsLock(async () => {
       // A fresh install has no stored settings yet: the provider shows
-      // initialSettings as a read fallback without writing them.
+      // initialSettings as a read fallback without writing them. This is
+      // the fallback the provider hands updateSettingsLocked.
       const current =
-        (await storage.getItem<Settings>(SETTINGS_KEY)) ?? settings;
-      if (!current) throw new Error("Settings are unavailable");
+        (await storage.getItem<Settings>(SETTINGS_KEY)) ?? initialSettings;
       await storage.setItem(SETTINGS_KEY, {
         ...current,
         preview: enabled,
