@@ -161,6 +161,7 @@ export function BottomSheet({
 function Modal({
   label,
   onCancel,
+  onClose,
   onBackdropClick,
   focusDialog,
   className,
@@ -168,6 +169,12 @@ function Modal({
 }: {
   label: string;
   onCancel: () => void;
+  /**
+   * The browser closed the dialog by itself. Chromium lets Escape's cancel be
+   * prevented once per user activation, so a second Escape closes the dialog
+   * anyway. Defaults to onCancel.
+   */
+  onClose?: (dialog: HTMLDialogElement) => void;
   onBackdropClick?: () => void;
   /** Focus the dialog itself instead of its first focusable child. */
   focusDialog?: boolean;
@@ -175,14 +182,19 @@ function Modal({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const unmounting = useRef(false);
   // Layout effect: its cleanup runs while the dialog is still attached, so
   // close() can restore focus.
   useLayoutEffect(() => {
     const dialog = ref.current!;
+    unmounting.current = false;
     dialog.showModal();
     // showModal() focuses the first focusable child (a link, in the T&C gate).
     if (focusDialog) dialog.focus();
-    return () => dialog.close();
+    return () => {
+      unmounting.current = true;
+      dialog.close();
+    };
   }, [focusDialog]);
   return (
     <dialog
@@ -191,7 +203,16 @@ function Modal({
       aria-label={label}
       onCancel={(e) => {
         e.preventDefault();
-        onCancel();
+        // A cancel that cannot be prevented is followed by close; see onClose.
+        if (e.cancelable) onCancel();
+      }}
+      onClose={(e) => {
+        const dialog = e.currentTarget;
+        // Our own close() on unmount, or a close the dialog has since reopened
+        // from (StrictMode remounts it).
+        if (unmounting.current || dialog.open) return;
+        if (onClose) onClose(dialog);
+        else onCancel();
       }}
       onClick={(e) => {
         // Backdrop clicks target the dialog itself, above the sheet.
@@ -595,7 +616,8 @@ export function ProviderRow({
 
 // TermsSheet spacing. "regular" is the Figma sheet the Swap and Bridge gates
 // show; "compact" trims the padding so a long block of terms, the checkbox,
-// an error and the buttons all fit the 375 × 600 popup without scrolling.
+// an error and the buttons all fit the 375 × 600 popup without scrolling,
+// with room left for text that wraps wider (Linux sets 12 px text ~3 % wider).
 const TERMS_SHEET_LAYOUT = {
   regular: {
     dialog:
@@ -612,13 +634,13 @@ const TERMS_SHEET_LAYOUT = {
   },
   compact: {
     dialog:
-      "max-h-full rounded-t-2xl border border-daintree-700 bg-daintree-800 pb-3 pt-1 drop-shadow-lg backdrop:bg-transparent",
+      "max-h-full rounded-t-2xl border border-daintree-700 bg-daintree-800 pb-2 drop-shadow-lg backdrop:bg-transparent",
     header: "px-2 pb-1 pt-2",
     divider: "py-1",
     // Should a long error still crowd it, the overflow shows a scrollbar.
-    body: "thin-scrollbar min-h-0 overflow-y-auto px-4 pt-2",
+    body: "thin-scrollbar min-h-0 overflow-y-auto px-4 pt-1",
     agreement:
-      "flex items-center justify-between gap-2 px-4 py-2 text-sm text-white",
+      "flex items-center justify-between gap-2 px-4 pb-4 pt-2 text-sm text-white",
     error: "flex items-center gap-2 px-4 pb-1 text-sm font-medium text-red-500",
     actions: "flex items-center gap-3 px-4 pt-1",
     cancel:
@@ -667,6 +689,15 @@ export function TermsSheet({
       // Escape is Cancel: the sheet must not just vanish.
       onCancel={() => {
         if (!busy) onCancel();
+      }}
+      // While busy the sheet stays: reopen it. Otherwise this is Cancel too.
+      onClose={(dialog) => {
+        if (!busy) {
+          onCancel();
+          return;
+        }
+        dialog.showModal();
+        dialog.focus();
       }}
       focusDialog
       className={layout.dialog}

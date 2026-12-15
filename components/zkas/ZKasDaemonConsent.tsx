@@ -85,18 +85,17 @@ export default function ZKasDaemonConsent({
       onCancel={onCancel}
       onConfirm={() => void confirm()}
     >
-      <div className="flex flex-col gap-1.5 text-sm text-daintree-300">
+      <div className="flex flex-col gap-1 text-sm text-daintree-300">
         <p>
           ZKas is a shielded network. To show your balance and prepare payments,
-          Kastle shares the viewing key of each wallet you use on ZKas with the
-          wallet service at {daemonHost}. Your spending key stays in Kastle and
-          payments are signed here.
+          Kastle shares each ZKas wallet’s viewing key with the wallet service
+          at {daemonHost}. Your spending key stays in Kastle.
         </p>
-        <HostedDaemonTerms className="ml-4 list-disc space-y-0.5 text-xs" />
+        <HostedDaemonTerms className="ml-4 list-disc text-xs" />
         <p className="text-xs text-daintree-400">
           Your browser will ask to let Kastle reach {daemonHost} and {indexHost}{" "}
-          (transaction history). To use your own service instead, cancel and
-          open Settings → ZKas daemon.
+          (transaction history). To use your own service, cancel and open
+          Settings → ZKas daemon.
         </p>
       </div>
     </TermsSheet>
