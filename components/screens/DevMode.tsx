@@ -161,7 +161,7 @@ export default function DevMode() {
       </div>
       {experimentalOn && (
         <p role="status" className="text-sm text-daintree-200">
-          ZKas Mainnet is now available in Settings → Network.
+          ZKas Mainnet is available in Settings → Network.
         </p>
       )}
 

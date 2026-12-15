@@ -1,5 +1,7 @@
 import { chromium, expect, test, type Page } from "@playwright/test";
 import { build, stop } from "esbuild";
+import postcss from "postcss";
+import tailwindcss from "tailwindcss";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 
@@ -16,6 +18,10 @@ const mocks: Record<string, string> = {
     };
     export const getZKasDaemonBirthday = async (url, network) => {
       window.__calls.push('birthday:' + url + ':' + network);
+      // The test resolves __hold to let a held connect go on.
+      if (window.__hold) await window.__hold;
+      // Another window picks a different account while this one connects.
+      if (window.__moveSelection) window.__moveSelection();
       if (window.__birthdayFailures > 0) {
         window.__birthdayFailures -= 1;
         throw new Error('ZKas daemon returned HTTP 503');
@@ -32,7 +38,10 @@ const mocks: Record<string, string> = {
       return {
         account: { name: 'Account 1', address: 'kaspa:qaccount' },
         walletSettings: window.__walletSettings,
-        refreshKaspaAddresses: async (network) => { window.__calls.push('refresh:' + network); },
+        refreshKaspaAddresses: async (network) => {
+          window.__calls.push('refresh:' + network);
+          if (window.__refreshFailure) throw new Error(window.__refreshFailure);
+        },
       };
     }`,
   "@/components/Toast": `export default {
@@ -183,7 +192,9 @@ async function open(
     permits = [] as boolean[],
     birthdayFailures = 0,
     registerFailure = null as Store | null,
+    refreshFailure = "",
     route = "/settings",
+    styles = "",
   } = {},
 ) {
   const errors: string[] = [];
@@ -201,8 +212,11 @@ async function open(
         __account: seed.account,
         __birthdayFailures: seed.birthdayFailures,
         __registerFailure: seed.registerFailure,
+        __refreshFailure: seed.refreshFailure,
         __walletSettings: seed.store["local:wallet-settings"],
         __store: () => Object.fromEntries(store),
+        // A write from elsewhere: not counted, no watcher fires.
+        __setRaw: (key: string, value: unknown) => store.set(key, value),
         __permit: (answer: boolean) => permits.push(answer),
         storage: {
           getItem: async (key: string, opts?: { fallback?: unknown }) =>
@@ -240,15 +254,19 @@ async function open(
       permits,
       birthdayFailures,
       registerFailure,
+      refreshFailure,
     },
   );
   await page.route("**/*", async (route) => {
-    if (new URL(route.request().url()).pathname === "/app.js")
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/app.js")
       await route.fulfill({ contentType: "text/javascript", body: script });
+    else if (path === "/app.css")
+      await route.fulfill({ contentType: "text/css", body: styles });
     else
       await route.fulfill({
         contentType: "text/html",
-        body: '<div id="root"></div><script src="/app.js"></script>',
+        body: `${styles ? '<link rel="stylesheet" href="/app.css">' : ""}<div id="root"></div><script src="/app.js"></script>`,
       });
   });
   // https: navigator.locks needs a secure context.
@@ -512,7 +530,7 @@ test("a daemon that does not answer keeps the sheet open, saves nothing, and Con
     await confirmButton(page).click();
 
     await expect(sheet(page).getByRole("alert")).toHaveText(
-      "Couldn't connect to the ZKas wallet service: ZKas daemon returned HTTP 503. Nothing was changed.",
+      "Couldn't connect to the ZKas wallet service: ZKas daemon returned HTTP 503. Nothing was saved.",
     );
     const failed = await state(page);
     expect(failed.store).toEqual(before.store);
@@ -589,6 +607,209 @@ test("with no ZKas account (Ledger) Confirm skips registration but saves and swi
   }
 });
 
+// Waits for React to commit what the last input caused.
+const settle = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      ),
+  );
+
+test("while connecting, Cancel, Escape and the checkbox do nothing; afterwards they work again", async () => {
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    const errors = await open(page, { birthdayFailures: 1 });
+    await expect(
+      page.getByRole("button", { name: "Network Mainnet" }),
+    ).toBeVisible();
+    const before = await state(page);
+    await pickNetwork(page, ZKAS);
+    await agree(page).click();
+    await page.evaluate(() => {
+      const self = window as unknown as {
+        __hold?: Promise<void>;
+        __release?: () => void;
+      };
+      self.__hold = new Promise((release) => {
+        self.__release = release;
+      });
+    });
+    await confirmButton(page).click();
+
+    const connecting = sheet(page).getByRole("button", {
+      name: "Connecting…",
+    });
+    await expect(connecting).toBeDisabled();
+    const cancel = sheet(page).getByRole("button", { name: "Cancel" });
+    await expect(cancel).toBeDisabled();
+    await expect(agree(page)).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await settle(page);
+    await expect(sheet(page)).toBeVisible();
+    await expect(connecting).toBeVisible();
+    expect((await state(page)).calls).toEqual([
+      "selected",
+      `birthday:${HOSTED_DAEMON}:mainnet`,
+    ]);
+
+    // The held connect now fails: the sheet is live again.
+    await page.evaluate(() =>
+      (window as unknown as { __release: () => void }).__release(),
+    );
+    await expect(sheet(page).getByRole("alert")).toBeVisible();
+    await expect(confirmButton(page)).toBeEnabled();
+    await expect(cancel).toBeEnabled();
+    await expect(agree(page)).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(sheet(page)).toHaveCount(0);
+    const after = await state(page);
+    expect(after.store).toEqual(before.store);
+    expect(after.writes).toBe(before.writes);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("an account change seen inside the lock keeps the sheet open, saves nothing, and Confirm retries", async () => {
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    const errors = await open(page);
+    await expect(
+      page.getByRole("button", { name: "Network Mainnet" }),
+    ).toBeVisible();
+    const before = await state(page);
+    await page.evaluate(() => {
+      const self = window as unknown as {
+        __moveSelection: (() => void) | null;
+        __setRaw: (key: string, value: unknown) => void;
+        __walletSettings: Record<string, unknown>;
+      };
+      self.__moveSelection = () => {
+        self.__moveSelection = null;
+        self.__setRaw("local:wallet-settings", {
+          ...self.__walletSettings,
+          selectedAccountIndex: 1,
+        });
+      };
+    });
+    await pickNetwork(page, ZKAS);
+    await agree(page).click();
+    await confirmButton(page).click();
+
+    await expect(sheet(page).getByRole("alert")).toHaveText(
+      "Couldn't connect to the ZKas wallet service: Selected ZKas account changed. Review and retry. Nothing was saved.",
+    );
+    await expect(sheet(page)).toBeVisible();
+    const failed = await state(page);
+    expect(failed.store["local:settings"]).toEqual(SETTINGS);
+    expect(failed.writes).toBe(before.writes);
+    expect(failed.calls).toEqual([
+      "selected",
+      `birthday:${HOSTED_DAEMON}:mainnet`,
+    ]);
+    expect(failed.toasts).toEqual([]);
+
+    // The other window picks the first account again; Confirm retries.
+    await page.evaluate(() => {
+      const self = window as unknown as {
+        __setRaw: (key: string, value: unknown) => void;
+        __walletSettings: unknown;
+      };
+      self.__setRaw("local:wallet-settings", self.__walletSettings);
+    });
+    await confirmButton(page).click();
+    await expect(page.getByText("Dashboard")).toBeVisible();
+    const { store, calls } = await state(page);
+    expect(store["local:settings"]).toMatchObject({
+      activeChain: "zkas",
+      zkasDaemonUrls: { mainnet: HOSTED_DAEMON },
+      zkasHistoryIndexUrls: { mainnet: HOSTED_INDEX },
+    });
+    expect(calls.at(-1)).toEqual([
+      "register",
+      ACCOUNT,
+      HOSTED_DAEMON,
+      0,
+      HOSTED_INDEX,
+    ]);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+const TESTNET = { ...SETTINGS, networkId: "testnet-10" };
+
+test("from Testnet, Confirm sets up the hosted service, switches to ZKas Mainnet and refreshes the Kaspa addresses for Mainnet", async () => {
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    const errors = await open(page, { settings: TESTNET });
+    await expect(
+      page.getByRole("button", { name: "Network Testnet T10" }),
+    ).toBeVisible();
+    await pickNetwork(page, ZKAS);
+    await agree(page).click();
+    await confirmButton(page).click();
+
+    await expect(page.getByText("Dashboard")).toBeVisible();
+    const { permissions, calls, toasts, store } = await state(page);
+    expect(permissions).toEqual([
+      ["https://wallet.zkas.info/*", "https://matjam.mooncake.space/*"],
+    ]);
+    // The address refresh waits until the switch is saved and registered.
+    expect(calls).toEqual([
+      "selected",
+      `birthday:${HOSTED_DAEMON}:mainnet`,
+      ["register", ACCOUNT, HOSTED_DAEMON, 0, HOSTED_INDEX],
+      "refresh:mainnet",
+    ]);
+    expect(toasts).toEqual([]);
+    expect(store["local:settings"]).toEqual({
+      ...TESTNET,
+      activeChain: "zkas",
+      networkId: "mainnet",
+      zkasDaemonUrls: { mainnet: HOSTED_DAEMON },
+      zkasHistoryIndexUrls: { mainnet: HOSTED_INDEX },
+    });
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a failed Kaspa address refresh after the switch says so and still closes the sheet", async () => {
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    const errors = await open(page, {
+      settings: TESTNET,
+      refreshFailure: "Couldn't load Kaspa addresses",
+    });
+    await pickNetwork(page, ZKAS);
+    await agree(page).click();
+    await confirmButton(page).click();
+
+    await expect(page.getByText("Dashboard")).toBeVisible();
+    await expect(sheet(page)).toHaveCount(0);
+    const { calls, toasts, store } = await state(page);
+    expect(calls.at(-1)).toBe("refresh:mainnet");
+    expect(toasts).toEqual(["error:Couldn't load Kaspa addresses"]);
+    expect(store["local:settings"]).toMatchObject({
+      activeChain: "zkas",
+      networkId: "mainnet",
+      zkasDaemonUrls: { mainnet: HOSTED_DAEMON },
+    });
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
 // Comments may mention "await"; only code counts.
 const code = (source: string) => source.replace(/\/\/.*$/gm, "");
 
@@ -608,6 +829,32 @@ test("the permission request runs before any await in the click path", () => {
   );
   expect(confirm.length).toBeGreaterThan(0);
   expect(confirm).not.toMatch(/\bawait\b/);
+  // The sheet hands its click to confirm() synchronously.
+  expect(code(consent)).toContain("onConfirm={() => void confirm()}");
+
+  // The shared sheet's Confirm calls onConfirm itself, not a wrapper.
+  const ui = code(readFileSync("components/swap-bridge/ui.tsx", "utf8"));
+  const sheetSource = ui.slice(
+    ui.indexOf("export function TermsSheet("),
+    ui.indexOf("export function TermsGate("),
+  );
+  expect(sheetSource.length).toBeGreaterThan(0);
+  expect(sheetSource).toContain("onClick={onConfirm}");
+  expect(sheetSource.match(/onConfirm\b/g)).toHaveLength(3);
+  expect(sheetSource).not.toMatch(/\b(await|async)\b/);
+
+  // ZKas settings' Save reaches connect() with no await on the way.
+  const settings = code(
+    readFileSync("components/screens/zkas/ZKasSettings.tsx", "utf8"),
+  );
+  const save = settings.slice(
+    settings.indexOf("const save = async"),
+    settings.indexOf("connect({", settings.indexOf("const save = async")),
+  );
+  expect(save.length).toBeGreaterThan(0);
+  expect(save).toContain("setSaving(true)");
+  // The slice ends at "await connect(": that await is the click's first.
+  expect(save.replace(/\bawait\s*$/, "")).not.toMatch(/\bawait\b/);
 });
 
 test("the Bridge T&C gate keeps its look and behaviour on the shared sheet", async () => {
@@ -631,12 +878,134 @@ test("the Bridge T&C gate keeps its look and behaviour on the shared sheet", asy
     );
     const confirm = gate.getByRole("button", { name: "Confirm" });
     await expect(confirm).toBeDisabled();
-    await gate
-      .getByRole("checkbox", { name: "Agree to the Bridge T&C" })
-      .click();
+    const checkbox = gate.getByRole("checkbox", {
+      name: "Agree to the Bridge T&C",
+    });
+    // The gate keeps the regular spacing; only the ZKas consent is compact.
+    await expect(gate).toHaveClass(/(^| )py-4( |$)/);
+    await expect(checkbox.locator("..")).toHaveClass(
+      "flex items-center justify-between gap-2 px-6 pb-10 pt-2 text-sm text-white",
+    );
+    await expect(gate.getByRole("button", { name: "Cancel" })).toHaveClass(
+      "rounded-lg px-5 py-[22px] text-[15px] font-semibold text-daintree-400",
+    );
+    await checkbox.click();
     await expect(confirm).toBeEnabled();
     await gate.getByRole("button", { name: "Cancel" }).click();
     await expect(page.getByText("Dashboard")).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+// The real stylesheet (Tailwind over entrypoints/main.css, Figtree inlined),
+// so the sheet can be measured at the popup's 375 × 600.
+let popupStyles = "";
+async function stylesheet() {
+  if (popupStyles) return popupStyles;
+  const root = process.cwd();
+  const from = resolve(root, "entrypoints/main.css");
+  const { css } = await postcss([
+    tailwindcss({ config: resolve(root, "tailwind.config.js") }),
+  ]).process(readFileSync(from, "utf8"), { from });
+  const result = await build({
+    stdin: { contents: css, resolveDir: dirname(from), loader: "css" },
+    bundle: true,
+    write: false,
+    loader: { ".woff2": "dataurl", ".woff": "dataurl" },
+  });
+  stop();
+  popupStyles = result.outputFiles[0].text;
+  return popupStyles;
+}
+
+const POPUP = { width: 375, height: 600 };
+
+async function measure(page: Page) {
+  await page.evaluate(async () => {
+    await Promise.all(
+      ["400", "500", "600"].map((weight) =>
+        document.fonts.load(`${weight} 14px Figtree`),
+      ),
+    );
+    await document.fonts.ready;
+  });
+  return sheet(page).evaluate((dialog) => {
+    // The block that scrolls: the nearest overflow-y:auto above the terms.
+    let block = dialog.querySelector('[aria-label="Hosted service terms"]');
+    while (block && getComputedStyle(block).overflowY !== "auto")
+      block = block.parentElement;
+    const box = dialog.getBoundingClientRect();
+    return {
+      figtree: document.fonts.check("14px Figtree"),
+      dialogTop: box.top,
+      dialogBottom: box.bottom,
+      viewport: innerHeight,
+      scrollHeight: block!.scrollHeight,
+      clientHeight: block!.clientHeight,
+    };
+  });
+}
+
+async function expectAllInView(page: Page, label: string) {
+  const fit = await measure(page);
+  test
+    .info()
+    .annotations.push({ type: label, description: JSON.stringify(fit) });
+  expect(fit.figtree).toBe(true);
+  expect(fit.dialogTop).toBeGreaterThanOrEqual(0);
+  expect(fit.dialogBottom).toBeLessThanOrEqual(fit.viewport);
+  // Nothing hides below the fold of the terms block.
+  expect(fit.scrollHeight).toBeLessThanOrEqual(fit.clientHeight);
+  const parts = [
+    sheet(page).getByRole("heading", { name: "ZKas Terms & Conditions" }),
+    sheet(page).getByText(/^ZKas is a shielded network\./),
+    ...TERMS.map((term) =>
+      sheet(page).getByRole("listitem").filter({ hasText: term }),
+    ),
+    sheet(page).getByText(
+      /^Your browser will ask .* Settings → ZKas daemon\.$/,
+    ),
+    sheet(page).getByText("I have read and agree to these terms."),
+    agree(page),
+    sheet(page).getByRole("button", { name: "Cancel" }),
+    confirmButton(page),
+  ];
+  // Fully on screen and not clipped by the scrolling block.
+  for (const part of parts) await expect(part).toBeInViewport({ ratio: 1 });
+}
+
+test("at the popup's 375 × 600 the whole ZKas consent shows, with and without an error", async () => {
+  const styles = await stylesheet();
+  const browser = await launch();
+  try {
+    const page = await browser.newPage({ viewport: POPUP });
+    const errors = await open(page, {
+      styles,
+      permits: [false],
+      birthdayFailures: 1,
+      settings: TESTNET,
+    });
+    await pickNetwork(page, ZKAS);
+    await expect(sheet(page)).toBeVisible();
+    await expectAllInView(page, "open");
+
+    await agree(page).click();
+    await confirmButton(page).click();
+    await expect(sheet(page).getByRole("alert")).toContainText(
+      "Kastle needs browser permission",
+    );
+    await expectAllInView(page, "denied");
+    await expect(sheet(page).getByRole("alert")).toBeInViewport({ ratio: 1 });
+
+    // A failed connect's alert too.
+    await confirmButton(page).click();
+    await expect(sheet(page).getByRole("alert")).toContainText(
+      "Couldn't connect to the ZKas wallet service",
+    );
+    await expectAllInView(page, "daemon-down");
+    await expect(sheet(page).getByRole("alert")).toBeInViewport({ ratio: 1 });
     expect(errors).toEqual([]);
   } finally {
     await browser.close();

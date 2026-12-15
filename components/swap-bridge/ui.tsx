@@ -593,6 +593,39 @@ export function ProviderRow({
   );
 }
 
+// TermsSheet spacing. "regular" is the Figma sheet the Swap and Bridge gates
+// show; "compact" trims the padding so a long block of terms, the checkbox,
+// an error and the buttons all fit the 375 × 600 popup without scrolling.
+const TERMS_SHEET_LAYOUT = {
+  regular: {
+    dialog:
+      "max-h-full rounded-t-2xl border border-daintree-700 bg-daintree-800 py-4 drop-shadow-lg backdrop:bg-transparent",
+    header: "px-2 pb-2 pt-4",
+    divider: "py-2",
+    body: "no-scrollbar min-h-0 overflow-y-auto px-6 pt-2",
+    agreement:
+      "flex items-center justify-between gap-2 px-6 pb-10 pt-2 text-sm text-white",
+    error: "flex items-center gap-2 px-6 pb-2 text-sm font-medium text-red-500",
+    actions: "flex items-center gap-3 px-4 pb-6 pt-3",
+    cancel:
+      "rounded-lg px-5 py-[22px] text-[15px] font-semibold text-daintree-400",
+  },
+  compact: {
+    dialog:
+      "max-h-full rounded-t-2xl border border-daintree-700 bg-daintree-800 pb-3 pt-1 drop-shadow-lg backdrop:bg-transparent",
+    header: "px-2 pb-1 pt-2",
+    divider: "py-1",
+    // Should a long error still crowd it, the overflow shows a scrollbar.
+    body: "thin-scrollbar min-h-0 overflow-y-auto px-4 pt-2",
+    agreement:
+      "flex items-center justify-between gap-2 px-4 py-2 text-sm text-white",
+    error: "flex items-center gap-2 px-4 pb-1 text-sm font-medium text-red-500",
+    actions: "flex items-center gap-3 px-4 pt-1",
+    cancel:
+      "rounded-lg px-5 py-3.5 text-[15px] font-semibold text-daintree-400",
+  },
+};
+
 /**
  * The T&C sheet (Figma "Dropdown Menu/bottom sheet"): title, an optional
  * scrolling block, an agree checkbox, then Cancel / Confirm. Confirm stays
@@ -606,6 +639,7 @@ export function TermsSheet({
   error,
   busy,
   busyLabel,
+  compact,
   onCancel,
   onConfirm,
 }: {
@@ -620,10 +654,13 @@ export function TermsSheet({
   busy?: boolean;
   /** Replaces "Confirm" while busy. */
   busyLabel?: string;
+  /** Tighter spacing, for terms that must fit the popup unscrolled. */
+  compact?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
   const [checked, setChecked] = useState(false);
+  const layout = TERMS_SHEET_LAYOUT[compact ? "compact" : "regular"];
   return (
     <Modal
       label={title}
@@ -632,20 +669,16 @@ export function TermsSheet({
         if (!busy) onCancel();
       }}
       focusDialog
-      className="max-h-full rounded-t-2xl border border-daintree-700 bg-daintree-800 py-4 drop-shadow-lg backdrop:bg-transparent"
+      className={layout.dialog}
     >
-      <div className="px-2 pb-2 pt-4">
+      <div className={layout.header}>
         <h2 className="pl-2 text-lg font-semibold text-gray-200">{title}</h2>
       </div>
-      <div className="py-2">
+      <div className={layout.divider}>
         <div className="h-px w-full bg-daintree-700" />
       </div>
-      {children && (
-        <div className="no-scrollbar min-h-0 overflow-y-auto px-6 pt-2">
-          {children}
-        </div>
-      )}
-      <div className="flex items-center justify-between gap-2 px-6 pb-10 pt-2 text-sm text-white">
+      {children && <div className={layout.body}>{children}</div>}
+      <div className={layout.agreement}>
         <span>{agreement}</span>
         <button
           type="button"
@@ -665,19 +698,16 @@ export function TermsSheet({
         </button>
       </div>
       {error && (
-        <p
-          role="alert"
-          className="flex items-center gap-2 px-6 pb-2 text-sm font-medium text-red-500"
-        >
+        <p role="alert" className={layout.error}>
           <AlertCircle size={16} className="flex-none" />
           {error}
         </p>
       )}
-      <div className="flex items-center gap-3 px-4 pb-6 pt-3">
+      <div className={layout.actions}>
         <button
           type="button"
           disabled={busy}
-          className="rounded-lg px-5 py-[22px] text-[15px] font-semibold text-daintree-400"
+          className={layout.cancel}
           onClick={onCancel}
         >
           Cancel

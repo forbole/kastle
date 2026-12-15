@@ -151,7 +151,7 @@ test("a fresh install (no stored settings) can enable Experimental features", as
     await toggle.click();
     await expect(toggle).toBeChecked();
     await expect(
-      page.getByText("ZKas Mainnet is now available in Settings → Network."),
+      page.getByText("ZKas Mainnet is available in Settings → Network."),
     ).toBeVisible();
     await expect(page.getByText("ZKas settings")).toHaveCount(0);
 
@@ -215,7 +215,7 @@ test("stored settings still win over a stale loaded snapshot", async () => {
     await toggle.click();
     await expect(toggle).toBeChecked();
     await expect(
-      page.getByText("ZKas Mainnet is now available in Settings → Network."),
+      page.getByText("ZKas Mainnet is available in Settings → Network."),
     ).toBeVisible();
     await expect(page.getByText("ZKas settings")).toHaveCount(0);
 

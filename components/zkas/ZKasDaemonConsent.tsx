@@ -51,7 +51,7 @@ export default function ZKasDaemonConsent({
       setError(
         cause instanceof Error && cause.name === "ZKasPermissionDenied"
           ? "Kastle needs browser permission to reach the ZKas wallet service. Nothing was changed — press Confirm to try again."
-          : `Couldn't connect to the ZKas wallet service: ${reason(cause)}. Nothing was changed.`,
+          : `Couldn't connect to the ZKas wallet service: ${reason(cause)}. Nothing was saved.`,
       );
       setBusy(false);
       return;
@@ -81,17 +81,18 @@ export default function ZKasDaemonConsent({
       error={error}
       busy={busy}
       busyLabel="Connecting…"
+      compact
       onCancel={onCancel}
       onConfirm={() => void confirm()}
     >
-      <div className="flex flex-col gap-3 pb-2 text-sm text-daintree-300">
+      <div className="flex flex-col gap-1.5 text-sm text-daintree-300">
         <p>
           ZKas is a shielded network. To show your balance and prepare payments,
           Kastle shares the viewing key of each wallet you use on ZKas with the
           wallet service at {daemonHost}. Your spending key stays in Kastle and
           payments are signed here.
         </p>
-        <HostedDaemonTerms className="ml-4 list-disc space-y-1 text-xs" />
+        <HostedDaemonTerms className="ml-4 list-disc space-y-0.5 text-xs" />
         <p className="text-xs text-daintree-400">
           Your browser will ask to let Kastle reach {daemonHost} and {indexHost}{" "}
           (transaction history). To use your own service instead, cancel and
