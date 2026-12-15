@@ -9,14 +9,22 @@ export const zkasGetAccountHandler: Handler = async (
   sendResponse,
 ) => {
   const account = await zkasKeyService.publicAccount();
-  const connections = await zkasConnectionStore.list();
-  if (
-    !message.origin ||
-    !hasZKasConnection(connections, message.origin, account)
-  ) {
-    throw new Error("Connect this website to ZKas first");
-  }
+  // A grant change while the selection check is awaited, such as the website
+  // being disconnected, must stop this response, as it does for daemon reads.
+  const generation = zkasConnectionStore.getGeneration();
+  const assertConnected = async () => {
+    const connections = await zkasConnectionStore.list();
+    if (
+      !message.origin ||
+      zkasConnectionStore.getGeneration() !== generation ||
+      !hasZKasConnection(connections, message.origin, account)
+    ) {
+      throw new Error("Connect this website to ZKas first");
+    }
+  };
+  await assertConnected();
   await zkasKeyService.checkSelection(account);
+  await assertConnected();
   sendResponse(
     ApiUtils.createApiResponse(message.id, {
       address: account.address,

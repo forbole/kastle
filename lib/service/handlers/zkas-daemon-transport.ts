@@ -15,6 +15,7 @@ import {
 import { zkasKeyService, type ZKasCredentials } from "@/lib/zkas/key-service";
 import { hasZKasConnection, zkasConnectionStore } from "@/lib/zkas/connection";
 import { requireHistoryIndexOrigin } from "@/lib/zkas/history-config";
+import { zkasWalletRemovals } from "@/lib/zkas/wallet-removal";
 import { ExtensionService, type Message } from "../extension-service";
 import { Method } from "../methods";
 
@@ -498,6 +499,8 @@ async function accountOperation<T>(
     assertLive(signal);
     if (!matchesAccount(credentials, expected))
       throw new Error("Selected ZKas account changed");
+    // Every operation here registers first; a wallet being removed may not.
+    zkasWalletRemovals.assertNotRemoving(credentials.walletId);
     if (!credentials.daemonUrl)
       throw new Error("Configure a ZKas daemon first");
     const origin = canonicalDaemonBearerOrigin(credentials.daemonUrl);
@@ -541,13 +544,17 @@ async function accountOperation<T>(
             options?.onSubmitFetchAttempt,
           ),
           guard: assertCurrent,
-          beforeWatch: () =>
-            zkasDaemonRegistrations.add({
+          beforeWatch: () => {
+            zkasWalletRemovals.assertNotRemoving(credentials.walletId);
+            return zkasDaemonRegistrations.add({
               walletId: credentials.walletId,
               accountIndex: credentials.accountIndex,
               network: credentials.network,
               daemonUrl: origin,
-            }),
+            });
+          },
+          sendWatch: (send) =>
+            zkasWalletRemovals.watch(credentials.walletId, send),
         });
         const result = await operation(client, credentials, assertCurrent);
         await assertCurrent();
@@ -786,6 +793,9 @@ export async function forgetWalletOnDaemons(
   const keyring = ExtensionService.getInstance().getKeyring();
   if (!keyring.isUnlocked()) throw new Error("Unlock Kastle first");
   const session = keyring.getSessionVersion();
+  // From here no read may register this wallet again, and a watch already
+  // sent must settle before the delete, or it could re-register the key.
+  const drained = await zkasWalletRemovals.begin(walletId, operationTimeoutMs);
   const records = (await zkasDaemonRegistrations.list()).filter(
     (record) => record.walletId === walletId,
   );
@@ -829,7 +839,18 @@ export async function forgetWalletOnDaemons(
   }
   // The secret is about to go, so these records could never be used again.
   await zkasDaemonRegistrations.removeWallet(walletId);
-  return results;
+  if (drained) return results;
+  // A watch still unanswered could land after the delete; never claim success.
+  return results.map((result) =>
+    result.outcome === "deleted" || result.outcome === "absent"
+      ? {
+          daemonUrl: result.daemonUrl,
+          outcome: "failed",
+          message:
+            "a registration of this wallet was still in progress and may have added it again.",
+        }
+      : result,
+  );
 }
 
 export async function daemonForgetWallet(

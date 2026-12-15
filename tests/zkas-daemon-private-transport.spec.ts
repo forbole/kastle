@@ -355,8 +355,11 @@ async function fixture(targetOrigin = origin) {
   let bearerChangedAfterFetch = false;
   let unauthorized = false;
   let oversized = false;
-  // Per-route status override: return a Response to replace the default reply.
-  let override: ((route: string) => Response | undefined) | undefined;
+  // Per-route status override: return a Response to replace the default reply,
+  // or a pending one to hold the reply open.
+  let override:
+    | ((route: string) => Response | Promise<Response> | undefined)
+    | undefined;
   const basePath = new URL(targetOrigin).pathname.replace(/\/$/, "");
   const calls: {
     path: string;
@@ -488,7 +491,9 @@ async function fixture(targetOrigin = origin) {
     setOversized: () => {
       oversized = true;
     },
-    setOverride: (next: (route: string) => Response | undefined) => {
+    setOverride: (
+      next: (route: string) => Response | Promise<Response> | undefined,
+    ) => {
       override = next;
     },
     useRealFetch: () => {
@@ -1478,10 +1483,14 @@ test("remove-wallet delete: status table, and only registered daemons are asked"
   for (const item of cases) {
     const flow = await fixture(hosted);
     try {
-      // Nothing registered yet: no daemon is sent the viewing key.
-      expect(await flow.invoke(flow.module.daemonForgetWallet, forget)).toEqual(
-        { results: [] },
-      );
+      // A wallet with nothing registered: no daemon is sent its viewing key.
+      // (Another ID, because a wallet once removed may never register again.)
+      expect(
+        await flow.invoke(flow.module.daemonForgetWallet, {
+          ...forget,
+          walletId: "wallet-unregistered",
+        }),
+      ).toEqual({ results: [] });
       expect(flow.calls).toHaveLength(0);
 
       await flow.invoke(flow.module.daemonRegister, register);
@@ -1516,5 +1525,164 @@ test("remove-wallet delete: status table, and only registered daemons are asked"
     } finally {
       flow.cleanup();
     }
+  }
+});
+
+function held<T>() {
+  let release!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+const daemonStatus = (hasWallet: boolean) =>
+  new Response(
+    JSON.stringify({
+      has_wallet: hasWallet,
+      address: hasWallet ? account.address : null,
+      network: "mainnet",
+      node_connected: true,
+      daa_score: 765,
+      synced: true,
+    }),
+    { status: 200 },
+  );
+const readState = {
+  method: Method.ZKAS_DAEMON_STATE,
+  expectedAccount: account,
+};
+const beingRemoved = /being removed/;
+
+test("removal refuses a read or registration issued after it starts, without calling the daemon", async () => {
+  const flow = await fixture(hosted);
+  try {
+    await flow.invoke(flow.module.daemonRegister, register);
+    const deleteReply = held<Response>();
+    flow.setOverride((route) =>
+      route === "/api/wallet/delete" ? deleteReply.promise : undefined,
+    );
+    flow.calls.length = 0;
+    const removal = flow.invoke(flow.module.daemonForgetWallet, forget);
+    await expect.poll(() => countOf(flow.calls, "/api/wallet/delete")).toBe(1);
+
+    await expect(
+      flow.invoke(flow.module.daemonState, readState),
+    ).rejects.toThrow(beingRemoved);
+    await expect(
+      flow.invoke(flow.module.daemonRegister, register),
+    ).rejects.toThrow(beingRemoved);
+    expect(flow.calls.map((call) => call.path)).toEqual(["/api/wallet/delete"]);
+
+    deleteReply.release(new Response(null, { status: 200 }));
+    expect(await removal).toEqual({
+      results: [{ daemonUrl: hosted, outcome: "deleted" }],
+    });
+  } finally {
+    flow.cleanup();
+  }
+});
+
+test("removal waits for a watch sent before it began, and deletes only after it is answered", async () => {
+  const flow = await fixture(hosted);
+  try {
+    const events: string[] = [];
+    const watchReply = held<Response>();
+    flow.setOverride((route) => {
+      if (route === "/api/wallet/watch") {
+        events.push("watch sent");
+        return watchReply.promise;
+      }
+      if (route === "/api/wallet/delete") {
+        events.push("delete sent");
+        return new Response(null, { status: 200 });
+      }
+      return undefined;
+    });
+    const read = flow.invoke(flow.module.daemonState, readState);
+    await expect.poll(() => [...events]).toEqual(["watch sent"]);
+
+    const removal = flow.invoke(flow.module.daemonForgetWallet, forget);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(events).toEqual(["watch sent"]);
+
+    events.push("watch answered");
+    watchReply.release(
+      new Response(JSON.stringify({ address: account.address }), {
+        status: 200,
+      }),
+    );
+    expect(await read).toMatchObject({
+      address: account.address,
+      balanceSompi: "42",
+    });
+    expect(await removal).toEqual({
+      results: [{ daemonUrl: hosted, outcome: "deleted" }],
+    });
+    expect(events).toEqual(["watch sent", "watch answered", "delete sent"]);
+    expect(flow.values.get(flow.module.ZKAS_DAEMON_REGISTRATIONS_KEY)).toEqual(
+      [],
+    );
+  } finally {
+    flow.cleanup();
+  }
+});
+
+test("a read that reaches registration after removal began is refused and records nothing", async () => {
+  for (const hasWallet of [false, true]) {
+    const flow = await fixture(hosted);
+    try {
+      const statusReply = held<Response>();
+      flow.setOverride((route) =>
+        route === "/api/status" ? statusReply.promise : undefined,
+      );
+      const read = flow.invoke(flow.module.daemonState, readState);
+      await expect.poll(() => countOf(flow.calls, "/api/status")).toBe(1);
+
+      // Nothing was registered yet, so removal finishes at once; the wallet
+      // stays marked for the local cleanup that follows.
+      expect(await flow.invoke(flow.module.daemonForgetWallet, forget)).toEqual(
+        { results: [] },
+      );
+      statusReply.release(daemonStatus(hasWallet));
+      await expect(read, `has_wallet ${hasWallet}`).rejects.toThrow(
+        beingRemoved,
+      );
+      expect(flow.calls.map((call) => call.path)).toEqual(["/api/status"]);
+      expect(
+        flow.values.get(flow.module.ZKAS_DAEMON_REGISTRATIONS_KEY) ?? [],
+      ).toEqual([]);
+    } finally {
+      flow.cleanup();
+    }
+  }
+});
+
+test("removing one wallet leaves reads and registration of another unchanged", async () => {
+  const flow = await fixture(hosted);
+  try {
+    expect(
+      await flow.invoke(flow.module.daemonForgetWallet, {
+        ...forget,
+        walletId: "wallet-2",
+      }),
+    ).toEqual({ results: [] });
+    expect(await flow.invoke(flow.module.daemonState, readState)).toMatchObject(
+      { address: account.address, balanceSompi: "42" },
+    );
+    expect(flow.calls.map((call) => call.path)).toEqual([
+      "/api/status",
+      "/api/wallet/watch",
+      "/api/wallet/balance",
+    ]);
+    expect(flow.values.get(flow.module.ZKAS_DAEMON_REGISTRATIONS_KEY)).toEqual([
+      {
+        walletId: account.walletId,
+        accountIndex: 0,
+        network: "mainnet",
+        daemonUrl: hosted,
+      },
+    ]);
+  } finally {
+    flow.cleanup();
   }
 });

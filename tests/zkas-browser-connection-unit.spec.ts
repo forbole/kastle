@@ -1,4 +1,9 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
+import { build, stop } from "esbuild";
 import {
   addZKasConnection,
   hasZKasConnection,
@@ -133,4 +138,126 @@ test("two origins reusing one page request ID cannot share an approval channel",
   expect(first.pageRequestId).toBe(second.pageRequestId);
   expect(first.approvalId).not.toBe(second.approvalId);
   expect(first.origin).not.toBe(second.origin);
+});
+
+/**
+ * The real get-account handler and the real connection store in one bundle,
+ * with only the response envelope and the key service replaced.
+ */
+async function builtGetAccount() {
+  const mocks: Record<string, string> = {
+    "@/api/background/utils":
+      "export const ApiUtils={createApiResponse:(id,response)=>({id,response})};",
+    "@/lib/zkas/key-service":
+      "export const zkasKeyService={publicAccount:async()=>globalThis.__accountDeps.account,checkSelection:(...args)=>globalThis.__accountDeps.checkSelection(...args)};",
+  };
+  const result = await build({
+    stdin: {
+      contents: `export { zkasGetAccountHandler } from "${resolve("api/background/handlers/zkas/get-account.ts")}";
+export { zkasConnectionStore } from "${resolve("lib/zkas/connection.ts")}";`,
+      resolveDir: resolve("."),
+      loader: "ts",
+    },
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "es2022",
+    write: false,
+    plugins: [
+      {
+        name: "get-account-boundaries",
+        setup(plugin) {
+          plugin.onResolve({ filter: /.*/ }, (args) =>
+            mocks[args.path]
+              ? { path: args.path, namespace: "account-mock" }
+              : undefined,
+          );
+          plugin.onLoad(
+            { filter: /.*/, namespace: "account-mock" },
+            (args) => ({
+              contents: mocks[args.path],
+              loader: "js",
+            }),
+          );
+        },
+      },
+    ],
+  });
+  const dir = mkdtempSync(join(tmpdir(), "zkas-get-account-"));
+  const file = join(dir, "account.mjs");
+  writeFileSync(file, result.outputFiles[0].contents);
+  stop();
+  return {
+    module: (await import(
+      pathToFileURL(file).href
+    )) as typeof import("@/api/background/handlers/zkas/get-account") & {
+      zkasConnectionStore: typeof import("@/lib/zkas/connection").zkasConnectionStore;
+    },
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+test("a website disconnected while the selection check is awaited gets no address", async () => {
+  const values = new Map<string, unknown>();
+  let releaseSelection = () => {};
+  let selectionStarted = () => {};
+  const started = new Promise<void>((resolve) => {
+    selectionStarted = resolve;
+  });
+  const account = { ...selected, address: "zkas:dummy-address" };
+  Object.assign(globalThis, {
+    storage: {
+      getItem: async (key: string) => values.get(key) ?? null,
+      setItem: async (key: string, value: unknown) => {
+        values.set(key, value);
+      },
+    },
+    __accountDeps: {
+      account,
+      checkSelection: () =>
+        new Promise<void>((resolve) => {
+          releaseSelection = resolve;
+          selectionStarted();
+        }),
+    },
+  });
+  const { module, cleanup } = await builtGetAccount();
+  try {
+    const store = module.zkasConnectionStore;
+    const responses: unknown[] = [];
+    const request = () =>
+      module.zkasGetAccountHandler(
+        1,
+        { id: "page-1", origin } as never,
+        (value) => responses.push(value),
+        {} as never,
+      );
+
+    // Connected throughout: the page gets its address.
+    await store.add(origin, selected);
+    const connected = request();
+    await started;
+    releaseSelection();
+    await connected;
+    expect(responses).toEqual([
+      {
+        id: "page-1",
+        response: { address: account.address, network: "mainnet" },
+      },
+    ]);
+
+    // Disconnected while the selection check is still open: rejected.
+    responses.length = 0;
+    const revoked = new Promise<void>((resolve) => {
+      selectionStarted = resolve;
+    });
+    const pending = request();
+    await revoked;
+    await store.remove(origin);
+    releaseSelection();
+    await expect(pending).rejects.toThrow("Connect this website to ZKas first");
+    expect(responses).toEqual([]);
+  } finally {
+    cleanup();
+  }
 });
