@@ -441,6 +441,19 @@ test("the picker search matches the KCC-20 symbol", async ({ page }) => {
   await expect(page.getByText("No result found")).toBeVisible();
 });
 
+// Every way into the picker is a Kaspa-network screen, and /zkas/send sits
+// behind ZKasOnly, so a ZKAS row here could only bounce to the dashboard.
+test("the picker has no ZKAS row", async ({ page }) => {
+  await page.goto(`${base}/?route=/asset-select`);
+  await expect(pickerRow(page, /KASPY/)).toBeVisible();
+  await expect(pickerRow(page, /^ZKAS$/)).toHaveCount(0);
+  await expect(page.getByAltText("ZKas")).toHaveCount(0);
+
+  await page.getByPlaceholder("Search token").fill("zk");
+  await expect(page.getByText("No result found")).toBeVisible();
+  await expect(pickerRow(page, /^ZKAS$/)).toHaveCount(0);
+});
+
 test("the picker shows no empty state while KCC-20 is loading", async ({
   page,
 }) => {

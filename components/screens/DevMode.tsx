@@ -105,7 +105,10 @@ export default function DevMode() {
 
   const updateExperimental = async (enabled: boolean) => {
     await withSettingsLock(async () => {
-      const current = await storage.getItem<Settings>(SETTINGS_KEY);
+      // A fresh install has no stored settings yet: the provider shows
+      // initialSettings as a read fallback without writing them.
+      const current =
+        (await storage.getItem<Settings>(SETTINGS_KEY)) ?? settings;
       if (!current) throw new Error("Settings are unavailable");
       await storage.setItem(SETTINGS_KEY, {
         ...current,
