@@ -2,7 +2,9 @@
 // its wallet, RPC, signer and UTXO hooks swapped for ./stubs.tsx, inside a
 // memory router with stub success / failure routes. Mode "real-signer" keeps
 // the real useKaspaHotWalletSigner and useKaspaLedgerSigner and swaps only the
-// background signer, the Ledger transport and the Ledger device. Every mode
+// background signer, the Ledger transport and the Ledger device. Mode
+// "real-utxo" keeps the real hooks/useKasFeeEstimate (useUtxoEntries on real
+// SWR) over the stub RPC client's getUtxosByAddresses. Every mode
 // records lib/consolidate and resolve-derivation through the ./*-spy.ts files.
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
@@ -42,7 +44,9 @@ const spies = {
 
 export default defineConfig(({ mode }) => {
   const swapped = Object.entries(hooks).filter(
-    ([from]) => mode !== "real-signer" || !signerHooks.includes(from),
+    ([from]) =>
+      (mode !== "real-signer" || !signerHooks.includes(from)) &&
+      (mode !== "real-utxo" || from !== "hooks/useKasFeeEstimate"),
   );
   return {
     root: here,
@@ -56,7 +60,13 @@ export default defineConfig(({ mode }) => {
             ? `export * from ${JSON.stringify(stubs)}; export { ${id.slice(6)} as default } from ${JSON.stringify(stubs)};`
             : null,
       },
-      Unimport.vite({ presets: ["react"] }),
+      Unimport.vite({
+        presets: ["react"],
+        // a WXT auto-import the real hooks/useKasFeeEstimate relies on
+        imports: [
+          { name: "useRpcClientStateful", from: "stub:useRpcClientStateful" },
+        ],
+      }),
       react(),
     ],
     resolve: {

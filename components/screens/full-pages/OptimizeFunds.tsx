@@ -15,6 +15,7 @@ import {
   EntryScreen,
   loadLiveEntries,
   planConsolidationRound,
+  readUtxoEntries,
   runConsolidation,
   scrubReportText,
   SignerMismatchError,
@@ -312,10 +313,24 @@ export default function OptimizeFunds() {
         if (walletSigner) log.signerCheck = "ok";
         log.stage = "plan:utxo-query";
         const live = await loadLiveEntries(async () => {
-          log.utxoQuery = "threw";
-          const fetched = await revalidateEntries();
-          log.utxoQuery = fetched ? "ok" : "no-data";
-          log.fetchedCount = fetched?.length;
+          const fetched = await readUtxoEntries(
+            async () => {
+              log.utxoQuery = "threw";
+              const revalidated = await revalidateEntries();
+              log.utxoQuery = Array.isArray(revalidated) ? "ok" : "no-data";
+              return revalidated;
+            },
+            // only when SWR gave no answer: one direct read, no retry
+            async () => {
+              log.utxoFallback = "threw";
+              const { entries } = await rpcClient.getUtxosByAddresses([
+                address,
+              ]);
+              log.utxoFallback = Array.isArray(entries) ? "ok" : "no-data";
+              return entries;
+            },
+          );
+          log.fetchedCount = fetched.length;
           return fetched;
         }, spentOutpoints);
         log.liveCount = live.length;
