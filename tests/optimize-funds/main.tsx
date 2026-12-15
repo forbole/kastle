@@ -85,6 +85,11 @@ function Succeeded() {
       .toString(),
   };
   const q = new URLSearchParams(location.search);
+  // spent=all: every one of A's entries; spent=N: A's first N
+  const spentCount =
+    q.get("spent") === "all"
+      ? Number(q.get("entries") ?? 200)
+      : Number(q.get("spent") ?? 0);
   const pick = (name: string) => {
     const v = q.get(name);
     return v === "A" || v === "B" || v === "L" ? addresses[v] : undefined;
@@ -111,7 +116,11 @@ function Succeeded() {
       [addresses.L]: 81,
     },
     utxoQuery: (q.get("utxo") ?? undefined) as HarnessState["utxoQuery"],
-    calls: { getAddress: 0, signTx: 0, submit: 0, revalidate: 0 },
+    node: (q.get("node") ?? "ok") as HarnessState["node"],
+    nodeDelayMs: Number(q.get("delay") ?? 0),
+    connected: true,
+    dropOnCheck: q.get("drop") === "check",
+    calls: { getAddress: 0, signTx: 0, submit: 0, revalidate: 0, nodeUtxo: 0 },
     signedIsLegacy: [],
     isLegacyBy: {},
     seedPhrase: q.get("seed") === "other" ? OTHER_MNEMONIC : MNEMONIC,
@@ -142,17 +151,16 @@ function Succeeded() {
       initialEntries: [
         {
           pathname: "/optimize-funds",
-          // spent=all: a Retry from the incomplete screen whose previous
-          // round already spent every one of A's entries (stubs.tsx `entry`)
-          state:
-            q.get("spent") === "all"
-              ? {
-                  spentOutpoints: Array.from(
-                    { length: Number(q.get("entries") ?? 200) },
-                    (_, i) => `${(i + 1).toString(16).padStart(64, "0")}:0`,
-                  ),
-                }
-              : undefined,
+          // a Retry from the incomplete screen whose previous round already
+          // spent `spentCount` of A's entries (stubs.tsx `entry`)
+          state: spentCount
+            ? {
+                spentOutpoints: Array.from(
+                  { length: spentCount },
+                  (_, i) => `${(i + 1).toString(16).padStart(64, "0")}:0`,
+                ),
+              }
+            : undefined,
         },
       ],
     },
