@@ -45,6 +45,8 @@ const modules = {
   "hooks/wallet/useWalletManager": "useWalletManager",
   "hooks/useKeyring": "useKeyring",
   "hooks/useBackupWarning": "useBackupWarning",
+  // Resuming an interrupted ZKas setup (tests/zkas-network-consent).
+  "hooks/useResumeZKasConnect": "useResumeZKasConnect",
   "hooks/useRpcClientStateful": "useRpcClientStateful",
   "hooks/useFeatureFlags": "useFeatureFlags",
   "hooks/useAnalytics": "useAnalytics",

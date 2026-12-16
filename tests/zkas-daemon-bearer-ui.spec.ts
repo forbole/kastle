@@ -174,6 +174,9 @@ async function settingsBundle(
       ? "export const DEFAULT_ZKAS_DAEMON_ORIGIN = 'https://zkwd.mooncake.space'; export const DEFAULT_ZKAS_HISTORY_INDEX_ORIGIN = 'https://matjam.mooncake.space'; export const canonicalHistoryDaemonOrigin = x => x; export const canonicalHistoryIndexOrigin = x => x; export const historyIndexHostPattern = x => `${new URL(x).protocol}//${new URL(x).hostname}/*`;"
       : "export const DEFAULT_ZKAS_DAEMON_ORIGIN = 'https://zkwd.mooncake.space'; export const DEFAULT_ZKAS_HISTORY_INDEX_ORIGIN = 'https://matjam.mooncake.space'; export const canonicalHistoryDaemonOrigin = x => x; export const canonicalHistoryIndexOrigin = x => x; export const historyIndexHostPattern = x => x;",
     "@/lib/network-type": "export const NetworkType = { Mainnet: 'mainnet' };",
+    // The pending-setup record, in memory.
+    "@/lib/zkas/pending-connect":
+      "let rec = null; export const startPendingZKasConnect = (f) => { const pending = { ...f, id: 'pending-1', createdAt: Date.now() }; rec = pending; return { pending, saved: Promise.resolve(true) }; }; export const readPendingZKasConnect = async () => rec; export const clearPendingZKasConnect = async (id) => { if (rec?.id === id) rec = null; }; export const isPendingZKasConnectExpired = () => false; export const withZKasConnectLock = (fn) => fn();",
   };
   const result = await build({
     stdin: {

@@ -193,6 +193,8 @@ export function useWalletManager() {
 export function useKeyring() {
   return { keyringLock: async () => {} };
 }
+export function useResumeZKasConnect() {}
+
 export function useBackupWarning() {
   return { showWarning: false };
 }
