@@ -117,6 +117,7 @@ export const TokenConfirmView = ({
   feeTooltip,
   isConfirming = false,
   chipLabel = "Kaspa",
+  sender,
   onNext,
   onBack,
 }: {
@@ -135,6 +136,8 @@ export const TokenConfirmView = ({
   isConfirming?: boolean;
   // The chip on both address rows: the network, or the token standard.
   chipLabel?: string;
+  // The sending address; defaults to the selected Kaspa account's.
+  sender?: string;
   onNext?: () => void;
   onBack?: () => void;
 }) => {
@@ -172,7 +175,7 @@ export const TokenConfirmView = ({
                 </span>
               </div>
               <span className="break-all text-xs text-daintree-400">
-                {account?.address}
+                {sender ?? account?.address}
               </span>
             </div>
           )}

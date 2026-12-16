@@ -961,8 +961,16 @@ test("the router mounts WalletDashboard at /dashboard and ZKasAsset at /zkas-ass
   expect(router).toContain('path: "zkas/send"');
   // Swap and Bridge: rendered in "the router sends a spending seed back …".
 
-  const send = readFileSync("components/screens/zkas/ZKasSend.tsx", "utf8");
+  // The shared send screens: details goes back where it came from, confirm
+  // back to details (tests/zkas-send.spec.ts renders both).
+  expect(router).toContain(
+    'import ZKasSend from "@/components/send/zkas-send/ZKasSend";',
+  );
+  expect(existsSync("components/screens/zkas/ZKasSend.tsx")).toBe(false);
+  const send = readFileSync("components/send/zkas-send/ZKasSend.tsx", "utf8");
+  expect(send).toContain("const goBack = () => navigate(-1);");
+  expect(send).toContain("<TokenSendDetails asset={asset} onBack={goBack} />");
   expect(send).toContain(
-    'step === "confirm" ? setStep("details") : navigate(-1)',
+    'onBack={isConfirming ? undefined : () => setStep("details")}',
   );
 });
