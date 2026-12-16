@@ -12,6 +12,9 @@ import type { ZKasPaymentRecord } from "@/lib/zkas/payment-journal";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
 import { useSettings } from "@/hooks/useSettings";
 
+export const ZKAS_HISTORY_UNSUPPORTED =
+  "The connected ZKas daemon does not provide transaction history.";
+
 /**
  * The selected ZKas account as the ZKAS screens show it: address, shielded
  * balance, a status line, the payment-recovery record and (on request) recent
@@ -29,6 +32,7 @@ export default function useZKasAccountState({
   const [settings] = useSettings();
   const [address, setAddress] = useState("");
   const [balance, setBalance] = useState<string>();
+  const [balanceSompi, setBalanceSompi] = useState<bigint>();
   const [message, setMessage] = useState("Loading shielded account…");
   const [ready, setReady] = useState(false);
   const [history, setHistory] = useState<ZKasHistory>();
@@ -43,6 +47,7 @@ export default function useZKasAccountState({
     let active = true;
     setAddress("");
     setBalance(undefined);
+    setBalanceSompi(undefined);
     setReady(false);
     setHistory(undefined);
     setHistoryError("");
@@ -87,6 +92,7 @@ export default function useZKasAccountState({
           const state = await getZKasState(account);
           if (!active) return;
           setBalance(formatZkasAmount(state.balanceSompi));
+          setBalanceSompi(state.balanceSompi);
           if (state.missingHistory)
             setMessage("Wallet history is incomplete. Balance is not final.");
           else if (!state.synced)
@@ -104,7 +110,7 @@ export default function useZKasAccountState({
               setHistoryError(
                 cause instanceof Error &&
                   /ZKas daemon returned HTTP (404|501)$/.test(cause.message)
-                  ? "The connected ZKas daemon does not provide transaction history."
+                  ? ZKAS_HISTORY_UNSUPPORTED
                   : cause instanceof Error
                     ? cause.message
                     : "Unable to load ZKas history",
@@ -170,6 +176,7 @@ export default function useZKasAccountState({
   return {
     address,
     balance,
+    balanceSompi,
     message,
     ready,
     history,

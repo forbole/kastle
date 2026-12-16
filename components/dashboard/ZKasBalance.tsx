@@ -1,4 +1,5 @@
 import { useNavigate } from "react-router-dom";
+import ZKasPaymentNotice from "@/components/zkas/ZKasPaymentNotice";
 
 /**
  * The shielded ZKAS balance and the line under it: the account status,
@@ -56,16 +57,11 @@ export default function ZKasBalance({
           </button>
         )}
         {notice && (
-          <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
-            <span>{notice}</span>
-            <button
-              type="button"
-              className="flex-none font-semibold underline"
-              onClick={() => navigate("/zkas-asset")}
-            >
-              Review
-            </button>
-          </div>
+          <ZKasPaymentNotice
+            notice={notice}
+            actionLabel="Review"
+            onAction={() => navigate("/zkas-asset")}
+          />
         )}
       </div>
     </>

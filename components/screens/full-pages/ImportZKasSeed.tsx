@@ -60,10 +60,7 @@ export default function ImportZKasSeed({ onBack }: { onBack: () => void }) {
         daemonUrl = requireZKasDaemonUrl(settings, "mainnet");
         await registerSelectedZKasWallet(importedAccount, daemonUrl, 0);
       } catch (cause) {
-        internalToast.info(
-          zkasRegistrationPendingNotice(cause, daemonUrl),
-          () => navigate("/zkas/settings"),
-        );
+        internalToast.info(zkasRegistrationPendingNotice(cause, daemonUrl));
       }
       navigate("/accounts-imported");
     } catch (cause) {
@@ -91,21 +88,6 @@ export default function ImportZKasSeed({ onBack }: { onBack: () => void }) {
         backup.
       </p>
       <div className="space-y-1 text-sm">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            if (seedInput.current) seedInput.current.value = "";
-            setSeedHex("");
-            setPreview(undefined);
-            navigate("/zkas/settings", {
-              state: { pairingReturn: "import-zkas-seed" },
-            });
-          }}
-          className="text-icy-blue-400 disabled:opacity-50"
-        >
-          Configure ZKas daemon credential
-        </button>
         <p className="text-xs text-daintree-400">
           Leaving this screen clears the entered seed and address preview.
         </p>

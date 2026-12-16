@@ -66,6 +66,7 @@ type Zk = {
   record?: Record<string, unknown> | null;
   state?: { balanceSompi: string; synced: boolean; missingHistory: boolean };
   holdState?: boolean;
+  history?: Record<string, unknown>;
 };
 
 const SOMPI = "1234500000";
@@ -123,6 +124,12 @@ const navButton = (page: Page, label: string) =>
   page.locator(
     `button[aria-label="${label}"], button[aria-label^="${label}. "]`,
   );
+
+// The ZKAS detail page: the shared History | Token info tabs.
+const detail = (page: Page) =>
+  page.getByRole("tablist", { name: "Asset details" });
+const sendZkas = (page: Page) =>
+  page.getByRole("button", { name: "Send ZKAS", exact: true });
 
 // Labels of the action row and of the tab row, in order.
 const actionLabels = (page: Page) =>
@@ -233,9 +240,7 @@ test("Send, Receive and the ZKAS row open their screens; the detail goes back to
   await expect(row(page).locator('[data-part="balance"]')).toHaveText(BALANCE);
 
   await row(page).click();
-  await expect(
-    page.getByRole("heading", { name: "Recent activity" }),
-  ).toBeVisible();
+  await expect(detail(page)).toBeVisible();
   // The detail asks for history; the dashboard did not.
   await expect
     .poll(async () => (await calls(page)).filter((c) => c === "history"))
@@ -253,9 +258,7 @@ test("search from the ZKas dashboard finds ZKAS and opens its detail; from Kaspa
   await page.getByRole("button", { name: "Search assets" }).click();
   await page.getByRole("textbox").fill("zkas");
   await zkasResult(page).click();
-  await expect(
-    page.getByRole("heading", { name: "Recent activity" }),
-  ).toBeVisible();
+  await expect(detail(page)).toBeVisible();
 
   await page.goto(`${base}/?connected=1`);
   await page.getByRole("button", { name: "Search assets" }).click();
@@ -400,6 +403,165 @@ test("a payment record error without a record shows its text", async ({
     page.getByText("Selected ZKas account changed. Refresh this screen."),
   ).toBeVisible();
   await expect(action(page, "Send")).toBeDisabled();
+});
+
+// Daemon history as getZKasHistory returns it (already parsed).
+const TX_SENT = "aa".repeat(32);
+const TX_RECEIVED = "bb".repeat(32);
+const TX_PENDING = "cc".repeat(32);
+const HISTORY = {
+  recoverableHistory: true,
+  total: 2,
+  rows: [
+    {
+      kind: "sent",
+      txid: TX_SENT,
+      amountSompi: 150000000,
+      amountSompiExact: "150000000",
+      amountKind: "paid",
+      feeSompi: 10000,
+      feeSompiExact: "10000",
+      feeKnown: true,
+      timestamp: Date.UTC(2026, 10, 12, 11, 4),
+      daaScore: 123456,
+      recipient: "zkas:qrecipient00000000",
+      memo: "lunch",
+    },
+    {
+      kind: "received",
+      txid: TX_RECEIVED,
+      amountSompi: 200000000,
+      amountSompiExact: "200000000",
+      timestamp: Date.UTC(2026, 10, 11, 9, 30),
+      recipient: "zkas:qshieldedaddress0000",
+    },
+  ],
+  pendingOutgoing: [
+    { txid: TX_PENDING, amountSompi: 50000000, amountSompiExact: "50000000" },
+  ],
+};
+
+async function openDetail(page: Page, query = "zkas=1", zk: Zk = {}) {
+  const opened = await open(page, query, zk);
+  await row(page).click();
+  await expect(detail(page)).toBeVisible();
+  return opened;
+}
+
+test("the ZKAS detail is the shared asset page: History and Token info tabs, Send pinned", async ({
+  page,
+}) => {
+  const { errors } = await openDetail(page, "zkas=1", { history: HISTORY });
+  await expect(detail(page).getByRole("tab")).toHaveText([
+    "History",
+    "Token info",
+  ]);
+  await expect(
+    detail(page).getByRole("tab", { name: "History" }),
+  ).toHaveAttribute("aria-selected", "true");
+
+  await detail(page).getByRole("tab", { name: "Token info" }).click();
+  const info = page.getByRole("tabpanel");
+  await expect(info.getByText("Token Info", { exact: true })).toBeVisible();
+  await expect(info.getByText("ZKas Mainnet", { exact: true })).toBeVisible();
+  await expect(
+    info.getByText(`${BALANCE} ZKAS`, { exact: true }),
+  ).toBeVisible();
+
+  await sendZkas(page).click();
+  await expect(landed(page)).toHaveText("/zkas/send");
+  expect(errors).toEqual([]);
+});
+
+test("ZKas history uses the shared rows and detail sheet", async ({ page }) => {
+  const { errors } = await openDetail(page, "zkas=1", { history: HISTORY });
+  const panel = page.getByRole("tabpanel");
+  // Shared designed rows: one button per entry, amount in its titled span.
+  const rows = panel.locator("button:has(span[title])");
+  await expect(rows).toHaveCount(3);
+  await expect(panel.locator("span[title]")).toHaveText([
+    "≈ -0.5 ZKAS",
+    "-1.5 ZKAS",
+    "+2 ZKAS",
+  ]);
+  await expect(panel.getByText("Received", { exact: true })).toBeVisible();
+
+  await rows.nth(1).click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText("Amount reported as");
+  await expect(sheet).toContainText("Total paid");
+  await expect(sheet).toContainText("0.0001 ZKAS");
+  await expect(sheet).toContainText("DAA score");
+  await expect(sheet).toContainText("123456");
+  await expect(sheet).toContainText("lunch");
+  expect(errors).toEqual([]);
+});
+
+test("with balances hidden, ZKas history amounts and fees are unavailable", async ({
+  page,
+}) => {
+  const { errors } = await openDetail(page, "zkas=1&hidden=1", {
+    history: HISTORY,
+  });
+  const panel = page.getByRole("tabpanel");
+  await expect(panel.locator("button")).toHaveCount(3);
+  await expect(panel.locator("span[title]")).toHaveCount(0);
+  await expect(panel).not.toContainText("ZKAS");
+  await panel.locator("button").nth(1).click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toContainText("DAA score");
+  await expect(sheet).not.toContainText("0.0001");
+  await expect(sheet).not.toContainText("1.5");
+  expect(errors).toEqual([]);
+});
+
+test("the ZKAS detail hides Send at a zero balance and while a payment is unresolved", async ({
+  page,
+}) => {
+  await openDetail(page, "zkas=1", {
+    state: { balanceSompi: "0", synced: true, missingHistory: false },
+  });
+  await detail(page).getByRole("tab", { name: "Token info" }).click();
+  await expect(
+    page.getByRole("tabpanel").getByText("0 ZKAS", { exact: true }),
+  ).toBeVisible();
+  await expect
+    .poll(async () => (await calls(page)).includes("record"))
+    .toBe(true);
+  await expect(sendZkas(page)).toHaveCount(0);
+
+  await page.goto("about:blank");
+  await openDetail(page, "zkas=1", {
+    record: {
+      status: "submitting",
+      txid: "ab".repeat(32),
+      selection: { walletId: "w1", accountIndex: 0, network: "mainnet" },
+    },
+  });
+  await expect(page.getByRole("alert").first()).toContainText(
+    "possibly being submitted",
+  );
+  await expect(sendZkas(page)).toHaveCount(0);
+});
+
+test("the ZKAS detail has no daemon settings link", async ({ page }) => {
+  const { errors } = await openDetail(page, "zkas=1", { history: HISTORY });
+  for (const name of ["History", "Token info"]) {
+    await detail(page).getByRole("tab", { name }).click();
+    await expect(
+      page.getByRole("button", { name: /Configure ZKas daemon/ }),
+    ).toHaveCount(0);
+    await expect(page.getByText(/daemon settings/i)).toHaveCount(0);
+  }
+  // Daemon settings live in Settings only.
+  expect(
+    readFileSync("components/screens/zkas/ZKasAsset.tsx", "utf8"),
+  ).not.toContain("zkas/settings");
+  expect(existsSync("components/screens/zkas/ZKasHistoryEntry.tsx")).toBe(
+    false,
+  );
+  expect(errors).toEqual([]);
 });
 
 test("the longest status, Refresh and the notice fit 375 px", async ({
@@ -656,7 +818,7 @@ test("a ZKAS recent search shows and opens from the ZKas dashboard, never from K
   const recentHeading = page.getByRole("heading", { name: "Recent" });
   const zkasRecent = page.locator('[data-recent-remove="zkas"]');
   const kasRecent = page.locator('[data-recent-remove="kas"]');
-  const recentActivity = page.getByRole("heading", { name: "Recent activity" });
+  const recentActivity = detail(page);
 
   // Pick ZKAS once: it is stored as a recent search.
   await searchButton.click();

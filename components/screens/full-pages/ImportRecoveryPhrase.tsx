@@ -126,10 +126,7 @@ export default function ImportRecoveryPhrase() {
           0,
         );
       } catch (cause) {
-        internalToast.info(
-          zkasRegistrationPendingNotice(cause, daemonUrl),
-          () => navigate("/zkas/settings"),
-        );
+        internalToast.info(zkasRegistrationPendingNotice(cause, daemonUrl));
       }
     }
     emitWalletCreated({ method: "import", sender: address ?? undefined });

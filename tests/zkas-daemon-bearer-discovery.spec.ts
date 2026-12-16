@@ -61,7 +61,7 @@ async function screenBundle() {
           {path:'/add-wallet',element:<AddWallet/>},
           {path:'/import-private-key',element:<ImportPrivateKey/>},
           {path:'/zkas/settings',element:<Guard><ZKasSettings/></Guard>},
-          {path:'/zkas-asset',element:<p>ZKas asset</p>},
+          {path:'/settings',element:<p>Settings page</p>},
           {path:'/dashboard',element:<p>Dashboard</p>},
           {path:'/unlock',element:<p>Unlock</p>}
         ],{initialEntries:['/add-wallet']});
@@ -105,7 +105,7 @@ async function screenBundle() {
   return result.outputFiles[0].text;
 }
 
-test("pairing is discoverable before ZKas selection and return flags cannot bypass gates", async () => {
+test("pairing is reached from Settings only and return flags cannot bypass gates", async () => {
   const keyring = new Keyring(`bearer-discovery-${crypto.randomUUID()}`);
   const entries = new Map<string, unknown>();
   Object.assign(globalThis, {
@@ -168,9 +168,27 @@ test("pairing is discoverable before ZKas selection and return flags cannot bypa
         });
     });
     await page.goto("https://dummy-discovery.invalid/");
-    await page
-      .getByRole("button", { name: "Configure ZKas daemon credential" })
-      .click();
+    // Daemon pairing is reached from Settings only: Add Wallet no longer
+    // offers it.
+    await expect(
+      page.getByRole("button", {
+        name: /Import Recovery phrase with passphrase/,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Configure ZKas daemon credential" }),
+    ).toHaveCount(0);
+    const navigate = (path: string, state?: unknown) =>
+      page.evaluate(
+        ([p, st]) =>
+          (
+            window as typeof window & {
+              __router: { navigate: (path: string, options?: object) => void };
+            }
+          ).__router.navigate(p as string, st ? { state: st } : undefined),
+        [path, state] as const,
+      );
+    await navigate("/zkas/settings");
     // Since the streamlined setup (662b9ed), the credential form sits behind
     // the Advanced settings disclosure: closed on arrival, one click to open.
     await expect(
@@ -180,30 +198,11 @@ test("pairing is discoverable before ZKas selection and return flags cannot bypa
     await expect(
       page.getByRole("region", { name: "Daemon transport credential" }),
     ).toBeVisible();
-    expect(
-      await page.evaluate(
-        () =>
-          (
-            window as typeof window & {
-              __router: { state: { location: { state: unknown } } };
-            }
-          ).__router.state.location.state,
-      ),
-    ).toEqual({ pairingReturn: "add-wallet" });
     await page.getByRole("button", { name: "Back" }).click();
-    await expect(
-      page.getByRole("button", { name: "Configure ZKas daemon credential" }),
-    ).toBeVisible();
+    await expect(page.getByText("Settings page")).toBeVisible();
 
-    await page.evaluate(() =>
-      (
-        window as typeof window & {
-          __router: { navigate: (path: string, options?: object) => void };
-        }
-      ).__router.navigate("/import-private-key", {
-        state: { showZKasSeed: true },
-      }),
-    );
+    // Nor does the spending-seed import.
+    await navigate("/import-private-key", { showZKasSeed: true });
     await expect(
       page.getByLabel("ZKas spending seed (64 hexadecimal characters)"),
     ).toBeVisible();
@@ -215,83 +214,20 @@ test("pairing is discoverable before ZKas selection and return flags cannot bypa
     await page
       .getByLabel("ZKas spending seed (64 hexadecimal characters)")
       .fill("a".repeat(64));
-    await page.evaluate(() => {
-      (
-        window as typeof window & { __seedNode: HTMLInputElement | null }
-      ).__seedNode = document.querySelector<HTMLInputElement>("#zkas-seed");
-    });
-    await page
-      .getByRole("button", { name: "Configure ZKas daemon credential" })
-      .click();
-    expect(
-      await page.evaluate(() => {
-        const node = (
-          window as typeof window & { __seedNode: HTMLInputElement }
-        ).__seedNode;
-        return { valueEmpty: node.value === "", isConnected: node.isConnected };
-      }),
-    ).toEqual({ valueEmpty: true, isConnected: false });
-    expect(
-      await page.evaluate(
-        () =>
-          (
-            window as typeof window & {
-              __router: { state: { location: { state: unknown } } };
-            }
-          ).__router.state.location.state,
-      ),
-    ).toEqual({ pairingReturn: "import-zkas-seed" });
-    await page.getByRole("button", { name: "Back" }).click();
-    await expect(
-      page.getByLabel("ZKas spending seed (64 hexadecimal characters)"),
-    ).toHaveValue("");
-    await page.evaluate(() => {
-      (window as typeof window & { __holdPreview: boolean }).__holdPreview =
-        true;
-    });
-    await page
-      .getByLabel("ZKas spending seed (64 hexadecimal characters)")
-      .fill("b".repeat(64));
-    await page.getByRole("button", { name: "Show derived address" }).click();
     await expect(
       page.getByRole("button", { name: "Configure ZKas daemon credential" }),
-    ).toBeDisabled();
-    await page.evaluate(() =>
-      (
-        window as typeof window & { __releasePreview: () => void }
-      ).__releasePreview(),
-    );
-    await expect(
-      page.getByRole("button", { name: "Configure ZKas daemon credential" }),
-    ).toBeEnabled();
-    await page
-      .getByRole("button", { name: "Configure ZKas daemon credential" })
-      .click();
-    await page.getByRole("button", { name: "Back" }).click();
-    await expect(
-      page.getByLabel("ZKas spending seed (64 hexadecimal characters)"),
-    ).toHaveValue("");
-    await expect(page.getByText("dummy-address")).toHaveCount(0);
-    await page.evaluate(() =>
-      (
-        window as typeof window & {
-          __router: { navigate: (path: string) => void };
-        }
-      ).__router.navigate("/zkas/settings"),
-    );
-    await page.getByRole("button", { name: "Back" }).click();
-    await expect(page.getByText("ZKas asset")).toBeVisible();
-    await page.evaluate(() =>
-      (
-        window as typeof window & {
-          __router: { navigate: (path: string, options?: object) => void };
-        }
-      ).__router.navigate("/zkas/settings", {
-        state: { pairingReturn: "https://untrusted.example" },
-      }),
-    );
-    await page.getByRole("button", { name: "Back" }).click();
-    await expect(page.getByText("ZKas asset")).toBeVisible();
+    ).toHaveCount(0);
+
+    // A return flag, trusted or not, cannot send Back anywhere but Settings.
+    for (const pairingReturn of [
+      "add-wallet",
+      "import-zkas-seed",
+      "https://untrusted.example",
+    ]) {
+      await navigate("/zkas/settings", { pairingReturn });
+      await page.getByRole("button", { name: "Back" }).click();
+      await expect(page.getByText("Settings page")).toBeVisible();
+    }
 
     await page.evaluate(() => {
       (

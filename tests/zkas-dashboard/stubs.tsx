@@ -25,6 +25,8 @@ type Win = Record<string, unknown> & {
     state?: { balanceSompi: string; synced: boolean; missingHistory: boolean };
     // true: getZKasState waits for window.__releaseState().
     holdState?: boolean;
+    // What getZKasHistory returns (already parsed); default: no rows.
+    history?: Record<string, unknown>;
   };
 };
 const w = window as unknown as Win;
@@ -141,7 +143,9 @@ export async function getZKasState() {
 }
 export async function getZKasHistory() {
   w.__calls.push("history");
-  return { rows: [], pendingOutgoing: [], recoverableHistory: true };
+  return (
+    zk().history ?? { rows: [], pendingOutgoing: [], recoverableHistory: true }
+  );
 }
 
 // Wallet: window.__setWallet(type) switches it live, as the side menu does.

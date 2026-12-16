@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import Header from "@/components/GeneralHeader";
 import { useSettings } from "@/hooks/useSettings";
 import useStorageState from "@/hooks/useStorageState";
@@ -22,18 +22,8 @@ import HostedDaemonTerms from "../../zkas/HostedDaemonTerms";
 
 export default function ZKasSettings() {
   const navigate = useNavigate();
-  const location = useLocation();
-  const onBack = () => {
-    const pairingReturn = (location.state as { pairingReturn?: unknown } | null)
-      ?.pairingReturn;
-    if (pairingReturn === "add-wallet") {
-      navigate("/add-wallet");
-    } else if (pairingReturn === "import-zkas-seed") {
-      navigate("/import-private-key", { state: { showZKasSeed: true } });
-    } else {
-      navigate("/zkas-asset");
-    }
-  };
+  // Reached from Settings → ZKas daemon only.
+  const onBack = () => navigate("/settings");
   const [settings, , isSettingsLoading] = useSettings();
   const { walletSettings } = useWalletManager();
   const { connect, network } = useZKasDaemonSetup();
@@ -113,7 +103,7 @@ export default function ZKasSettings() {
     try {
       const { failure } = await connect({ daemonUrl: url, indexUrl });
       if (failure) throw failure.cause;
-      navigate("/zkas-asset");
+      navigate("/settings");
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Unable to save ZKas daemon",

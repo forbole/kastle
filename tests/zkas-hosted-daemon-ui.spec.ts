@@ -226,7 +226,7 @@ test("ZKas settings defaults to the hosted daemon, states its terms, and saves a
       import ZKasSettings from './components/screens/zkas/ZKasSettings';
       const router=createMemoryRouter([
         {path:'/zkas/settings',element:<ZKasSettings/>},
-        {path:'/zkas-asset',element:<p>ZKas asset</p>},
+        {path:'/settings',element:<p>Settings page</p>},
       ],{initialEntries:['/zkas/settings']});
       createRoot(document.getElementById('root')).render(<RouterProvider router={router}/>);
     `,
@@ -346,7 +346,8 @@ test("ZKas settings defaults to the hosted daemon, states its terms, and saves a
     await page
       .getByRole("button", { name: "Share viewing key and connect" })
       .click();
-    await expect(page.getByText("ZKas asset")).toBeVisible();
+    // Daemon settings live in Settings: Save returns there.
+    await expect(page.getByText("Settings page")).toBeVisible();
     expect(
       await page.evaluate(
         () => (window as unknown as { __saved: unknown[] }).__saved,
