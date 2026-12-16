@@ -9,6 +9,13 @@ import useWalletManager from "@/hooks/wallet/useWalletManager";
 import useKaspaBackgroundSigner from "./useKaspaBackgroundSigner";
 import useEvmBackgroundSigner from "./useEvmBackgroundSigner";
 import { useSettings } from "../useSettings";
+import {
+  appendAccountIn,
+  applySelectedAccounts,
+  renameAccountIn,
+  selectAccountIn,
+  type SelectedAccounts,
+} from "@/lib/wallet-settings-updates";
 
 export default function useAccountManager() {
   const { rpcClient, networkId } = useRpcClientStateful();
@@ -63,21 +70,22 @@ export default function useAccountManager() {
       isKastleLegacy: walletIsLegacy,
     });
 
-    wallet.accounts.push({
-      address: kaspaAddress,
-      name: `Account ${nextIndex}`,
-      index: nextIndex,
-      publicKeys: kaspaPublicKeys,
-      evmPublicKey,
-    });
-
-    if (select) {
-      walletSettings.selectedAccountIndex = nextIndex;
-    }
-
-    await setWalletSettings({
-      ...walletSettings,
-    });
+    // The keys are for `nextIndex`; the updater refuses if another window
+    // added an account meanwhile.
+    await setWalletSettings((prev) =>
+      appendAccountIn(
+        prev,
+        walletId,
+        {
+          address: kaspaAddress,
+          name: `Account ${nextIndex}`,
+          index: nextIndex,
+          publicKeys: kaspaPublicKeys,
+          evmPublicKey,
+        },
+        select,
+      ),
+    );
 
     return kaspaAddress;
   };
@@ -91,32 +99,22 @@ export default function useAccountManager() {
       throw new Error("Wallet manager not initialized");
     }
 
-    walletSettings.selectedWalletId = walletId;
-
-    if (accountIndex !== undefined) {
-      walletSettings.selectedAccountIndex = accountIndex;
-    }
-
-    await setWalletSettings({
-      ...walletSettings,
-    });
+    await setWalletSettings((prev) =>
+      selectAccountIn(prev, walletId, accountIndex),
+    );
   };
 
   // Function to update selected accounts in the wallet
+  // Function to update selected accounts in the wallet, and its legacy flag
+  // when given: one write, so the two cannot conflict with each other.
   const updateSelectedAccounts = async ({
     walletId,
     accounts,
+    isLegacyWalletEnabled,
   }: {
     walletId: string;
-    accounts: Record<
-      string,
-      {
-        address: string;
-        publicKeys: string[];
-        evmPublicKey?: `0x${string}`;
-        active: boolean;
-      }
-    >;
+    accounts: SelectedAccounts;
+    isLegacyWalletEnabled?: boolean;
   }) => {
     if (!rpcClient || !networkId) {
       throw new Error("RPC client and settings not loaded");
@@ -125,69 +123,15 @@ export default function useAccountManager() {
       throw new Error("Wallet manager not initialized");
     }
 
-    const wallet = walletSettings.wallets.find((w) => w.id === walletId);
-    if (!wallet) {
-      throw new Error("Wallet not found");
-    }
-
-    let updatedAccounts = wallet.accounts;
-
-    // Filtering out accounts set to false
-    updatedAccounts = updatedAccounts.filter((a) => accounts[`${a.index}`]);
-
-    // Adding selected accounts
-    Object.entries(accounts).forEach(([index, value]) => {
-      if (value.active) {
-        const indexNumber = parseInt(index, 10);
-        const account = updatedAccounts.find((a) => a.index === indexNumber);
-
-        // Account already active
-        if (account) {
-          account.publicKeys = value.publicKeys;
-          account.address = value.address;
-          account.evmPublicKey = value.evmPublicKey;
-          return;
-        }
-
-        updatedAccounts.push({
-          index: indexNumber,
-          name: `Account ${indexNumber}`,
-          address: new PublicKey(value.publicKeys[0])
-            .toAddress(networkId)
-            .toString(),
-          publicKeys: value.publicKeys,
-        });
-      }
-    });
-
-    // Prevent no accounts in wallet
-    if (updatedAccounts.length === 0) {
-      throw new Error("Oops! Please select at least one account to proceed.");
-    }
-
-    // Sort accounts by index
-    updatedAccounts.sort((a, b) => a.index - b.index);
-
-    const isSelectedAccountRemoved =
-      wallet.id === walletSettings.selectedWalletId &&
-      !updatedAccounts.find(
-        (a) => a.index === walletSettings.selectedAccountIndex,
-      );
-
-    // Selected account is not in the list then select the first account
-    if (
-      walletSettings.selectedAccountIndex === null ||
-      isSelectedAccountRemoved
-    ) {
-      walletSettings.selectedAccountIndex = updatedAccounts[0].index;
-    }
-
-    // Update accounts
-    wallet.accounts = updatedAccounts;
-
-    await setWalletSettings({
-      ...walletSettings,
-    });
+    await setWalletSettings((prev) =>
+      applySelectedAccounts(prev, {
+        walletId,
+        accounts,
+        isLegacyWalletEnabled,
+        deriveAddress: (publicKeys) =>
+          new PublicKey(publicKeys[0]).toAddress(networkId).toString(),
+      }),
+    );
   };
 
   // Function to rename an account in the wallet
@@ -212,13 +156,9 @@ export default function useAccountManager() {
       throw new Error("Account not found");
     }
 
-    account.name = name;
-    walletSettings.selectedWalletId = walletId;
-    walletSettings.selectedAccountIndex = accountIndex;
-
-    await setWalletSettings({
-      ...walletSettings,
-    });
+    await setWalletSettings((prev) =>
+      renameAccountIn(prev, walletId, accountIndex, name),
+    );
   };
 
   const getAccountPrivateKey = async ({
