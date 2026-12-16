@@ -12,7 +12,7 @@ import { SuccessStatus } from "@/components/send/SuccessStatus.tsx";
 import { FailStatus } from "@/components/send/FailStatus.tsx";
 import zkasIcon from "@/assets/images/network-logos/zkas.svg";
 import { validateTokenAmount } from "@/lib/decimalAmount";
-import { formatZkasAmount } from "@/lib/zkas/amount";
+import { formatZkasAmount, parseZkasAmount } from "@/lib/zkas/amount";
 import { ZKasSubmissionUncertainError } from "@/lib/zkas/client";
 import {
   getZKasPaymentRecord,
@@ -143,12 +143,21 @@ export default function ZKasSend() {
       balance !== undefined && balance > FEE_CEILING_SOMPI
         ? formatZkasAmount(balance - FEE_CEILING_SOMPI)
         : "0",
-    validateAmount: (value) =>
-      validateTokenAmount(value, {
+    validateAmount: (value) => {
+      const verdict = validateTokenAmount(value, {
         decimals: DECIMALS,
         symbol: SYMBOL,
         spendable: balance ?? 0n,
-      }),
+      });
+      if (verdict !== true) return verdict;
+      // The send parses strictly (no ".5", "5.", "01"): refuse here, not after Confirm.
+      try {
+        parseZkasAmount(value ?? "");
+        return true;
+      } catch (cause) {
+        return cause instanceof Error ? cause.message : "Invalid ZKAS amount";
+      }
+    },
     label: SYMBOL,
     recipient: {
       placeholder: "Enter ZKas address",
@@ -233,6 +242,7 @@ export default function ZKasSend() {
             feeFiat=""
             feeTooltip={FEE_INFO}
             isConfirming={isConfirming}
+            lockWhileConfirming
             onNext={onConfirm}
             // Hidden while the payment is prepared and submitted.
             onBack={isConfirming ? undefined : () => setStep("details")}
@@ -245,12 +255,13 @@ export default function ZKasSend() {
           <SuccessStatus
             transactionIds={txid ? [txid] : undefined}
             token={{ name: SYMBOL }}
-            // No ZKas explorer.
+            // No ZKas explorer: the ID itself, to look up later.
             explorerTxLink={null}
+            showTransactionIds
           />
         )}
         {step === "fail" && (
-          <FailStatus reason={failReason} explorerTxLink={null} />
+          <FailStatus reason={failReason} explorerTxLink={null} wrapReason />
         )}
       </FormProvider>
     </div>

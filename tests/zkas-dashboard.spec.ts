@@ -67,6 +67,7 @@ type Zk = {
   state?: { balanceSompi: string; synced: boolean; missingHistory: boolean };
   holdState?: boolean;
   history?: Record<string, unknown>;
+  historyError?: string;
 };
 
 const SOMPI = "1234500000";
@@ -474,6 +475,8 @@ test("the ZKAS detail is the shared asset page: History and Token info tabs, Sen
 });
 
 test("ZKas history uses the shared rows and detail sheet", async ({ page }) => {
+  // The popup's own viewport: the sheet is fixed to it.
+  await page.setViewportSize({ width: 375, height: 600 });
   const { errors } = await openDetail(page, "zkas=1", { history: HISTORY });
   const panel = page.getByRole("tabpanel");
   // Shared designed rows: one button per entry, amount in its titled span.
@@ -495,6 +498,21 @@ test("ZKas history uses the shared rows and detail sheet", async ({ page }) => {
   await expect(sheet).toContainText("DAA score");
   await expect(sheet).toContainText("123456");
   await expect(sheet).toContainText("lunch");
+  // The whole transaction ID, wrapped inside the popup (the TX ID line above
+  // it is shortened).
+  const txid = sheet.getByText(TX_SENT, { exact: true });
+  await expect(txid).toBeVisible();
+  await expect(txid.locator("xpath=preceding-sibling::span[1]")).toHaveText(
+    "Transaction ID",
+  );
+  const box = await txid.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return {
+      right: r.left >= 0 && r.right <= window.innerWidth,
+      overflow: el.scrollWidth - el.clientWidth,
+    };
+  });
+  expect(box).toEqual({ right: true, overflow: 0 });
   expect(errors).toEqual([]);
 });
 
@@ -543,6 +561,57 @@ test("the ZKAS detail hides Send at a zero balance and while a payment is unreso
     "possibly being submitted",
   );
   await expect(sendZkas(page)).toHaveCount(0);
+});
+
+const SUBMITTING = {
+  status: "submitting",
+  txid: "ab".repeat(32),
+  selection: { walletId: "w1", accountIndex: 0, network: "mainnet" },
+};
+
+for (const c of [
+  { name: "unsupported (404)", historyError: "ZKas daemon returned HTTP 404" },
+  { name: "failing to load", historyError: "Daemon unreachable" },
+]) {
+  test(`with ZKas history ${c.name}, the payment notice still names its possible transaction`, async ({
+    page,
+  }) => {
+    const { errors } = await openDetail(page, "zkas=1", {
+      record: SUBMITTING,
+      historyError: c.historyError,
+    });
+    const notice = page.getByRole("alert").first();
+    await expect(notice).toContainText(
+      `Possible transaction ID: ${"ab".repeat(32)}.`,
+    );
+    await expect(notice).toContainText(
+      "ZKas history is unavailable: check this transaction before another send.",
+    );
+    await expect(notice).not.toContainText("row below");
+    const text = notice.locator("span").first();
+    expect(
+      await text.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const popup = document.getElementById("popup")!.getBoundingClientRect();
+        return (
+          r.left >= popup.left &&
+          r.right <= popup.right &&
+          el.scrollWidth <= el.clientWidth
+        );
+      }),
+    ).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("with ZKas history listed, the payment notice names its transaction and points at its row", async ({
+  page,
+}) => {
+  await openDetail(page, "zkas=1", { record: SUBMITTING, history: HISTORY });
+  const notice = page.getByRole("alert").first();
+  await expect(notice).toContainText(
+    `Possible transaction ID: ${"ab".repeat(32)}. Check its row below before another send.`,
+  );
 });
 
 test("the ZKAS detail has no daemon settings link", async ({ page }) => {

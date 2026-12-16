@@ -15,12 +15,15 @@ interface SuccessProps {
   transactionIds?: string[] | undefined;
   // A token transfer whose form carries no opData (KCC-20).
   token?: { name: string };
+  // Print each transaction ID (wrapped), for a chain with no explorer here.
+  showTransactionIds?: boolean;
 }
 
 export const SuccessStatus = ({
   transactionIds,
   token,
   explorerTxLink: explorerOverride,
+  showTransactionIds = false,
 }: SuccessProps) => {
   const navigate = useNavigate();
   const { watch } = useFormContext<KasSendForm | TokenOperationFormData>();
@@ -91,6 +94,15 @@ export const SuccessStatus = ({
               Success
             </span>
             <span className="px-10 text-sm text-gray-400">{description}</span>
+            {showTransactionIds &&
+              transactionIds?.map((id) => (
+                <span
+                  key={id}
+                  className="break-all px-2 font-mono text-xs text-gray-400"
+                >
+                  Transaction ID: {id}
+                </span>
+              ))}
           </div>
           {explorerTxLink !== null && transactionIds?.length !== 0 && (
             <button

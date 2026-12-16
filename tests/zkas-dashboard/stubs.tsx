@@ -27,6 +27,8 @@ type Win = Record<string, unknown> & {
     holdState?: boolean;
     // What getZKasHistory returns (already parsed); default: no rows.
     history?: Record<string, unknown>;
+    // getZKasHistory throws this message instead.
+    historyError?: string;
   };
 };
 const w = window as unknown as Win;
@@ -143,6 +145,8 @@ export async function getZKasState() {
 }
 export async function getZKasHistory() {
   w.__calls.push("history");
+  const { historyError } = zk();
+  if (historyError) throw new Error(historyError);
   return (
     zk().history ?? { rows: [], pendingOutgoing: [], recoverableHistory: true }
   );

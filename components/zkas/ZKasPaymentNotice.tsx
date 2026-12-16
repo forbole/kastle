@@ -18,7 +18,8 @@ export default function ZKasPaymentNotice({
       role={role}
       className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
     >
-      <span>{notice}</span>
+      {/* A 64-hex transaction ID in the text wraps instead of overflowing. */}
+      <span className="min-w-0 [overflow-wrap:anywhere]">{notice}</span>
       <button
         type="button"
         className="flex-none font-semibold underline"

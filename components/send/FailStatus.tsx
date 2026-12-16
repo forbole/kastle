@@ -19,6 +19,8 @@ interface FailProps {
   reason?: string;
   // built from the thrown value; null when scrubbing failed: no copy control
   report?: DiagnosticReport | null;
+  // The reason carries an unbroken token (a 64-hex txid): let it wrap anywhere.
+  wrapReason?: boolean;
 }
 
 export const FailStatus = ({
@@ -26,6 +28,7 @@ export const FailStatus = ({
   reason,
   report,
   explorerTxLink: explorerOverride,
+  wrapReason = false,
 }: FailProps) => {
   const navigate = useNavigate();
   const { watch } = useFormContext<KasSendForm | TokenOperationFormData>();
@@ -67,7 +70,15 @@ export const FailStatus = ({
               Sorry, Your Majesty.
             </span>
             {reason ? (
-              <span className="px-2 text-sm text-gray-500">{reason}</span>
+              <span
+                className={
+                  wrapReason
+                    ? "px-2 text-sm text-gray-500 [overflow-wrap:anywhere]"
+                    : "px-2 text-sm text-gray-500"
+                }
+              >
+                {reason}
+              </span>
             ) : isKrc20Operation ? (
               <span className="px-2 text-sm text-gray-500">
                 {

@@ -78,6 +78,20 @@ const sends = (page: Page) => page.evaluate(() => window.__zkasSend.sends);
 const explorer = (page: Page) => page.getByText("View in explorer");
 const amountError = (page: Page) => page.locator("span.text-red-500");
 
+// The element lies inside the 375 px popup and does not overflow its own box.
+async function fitsPopup(page: Page, locator: ReturnType<Page["locator"]>) {
+  const box = await locator.evaluate((el) => {
+    const popup = document.getElementById("popup")!.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    return {
+      inside: r.left >= popup.left && r.right <= popup.right,
+      overflow: el.scrollWidth - el.clientWidth,
+      width: popup.width,
+    };
+  });
+  expect(box).toEqual({ inside: true, overflow: 0, width: 375 });
+}
+
 async function fill(page: Page, to: string, value: string) {
   await address(page).fill(to);
   await amount(page).fill(value);
@@ -189,6 +203,26 @@ test("the amount is at most the balance, with at most 8 decimals; Max leaves roo
   await expect(next(page)).toBeEnabled();
 });
 
+test("amounts the ZKas send would refuse (.5, 5., 01, 007.1) never reach Confirm", async ({
+  page,
+}) => {
+  await openDetails(page);
+  await address(page).fill(RECIPIENT);
+  for (const bad of [".5", "5.", "01", "007.1"]) {
+    await amount(page).fill(bad);
+    await expect(amountError(page)).toHaveText(
+      "Enter a positive ZKAS amount with at most 8 decimals",
+    );
+    await expect(next(page)).toBeDisabled();
+  }
+  // The same amounts written plainly are accepted.
+  for (const good of ["0.5", "5", "1", "7.1"]) {
+    await amount(page).fill(good);
+    await expect(amountError(page)).toHaveCount(0);
+    await expect(next(page)).toBeEnabled();
+  }
+});
+
 test("Max at a balance under the fee ceiling fills 0, which cannot be sent", async ({
   page,
 }) => {
@@ -267,10 +301,14 @@ test("confirm shows the ZKas sender and recipient; Confirm sends with the fee ce
   await expect(amount(page)).toHaveValue("1.5");
   await next(page).click();
 
+  await expect(page.getByRole("button", { name: "Close" })).toBeVisible();
   await confirm(page).click();
-  // Signing: a spinner in place of Confirm, and no Back.
+  // Signing: a spinner in place of Confirm, no Back and no Close, and a note
+  // to keep the window open (the outcome shows only here).
   await expect(page.getByRole("status", { name: "loading" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Back" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Close" })).toHaveCount(0);
+  await expect(page.getByText("Sending… Keep this window open.")).toBeVisible();
   expect(await hash(page)).toBe(HASH);
   expect(await sends(page)).toEqual([
     {
@@ -294,6 +332,12 @@ test("confirm shows the ZKas sender and recipient; Confirm sends with the fee ce
     page.getByText("Your ZKAS has been sent to the recipient's address"),
   ).toBeVisible();
   await expect(explorer(page)).toHaveCount(0);
+  // No ZKas explorer: the ID itself, whole and wrapped inside the popup.
+  const txidLine = page.getByText(`Transaction ID: ${"cd".repeat(32)}`, {
+    exact: true,
+  });
+  await expect(txidLine).toBeVisible();
+  await fitsPopup(page, txidLine);
   expect(await hash(page)).toBe(HASH);
   await page.getByRole("button", { name: "Close" }).click();
   await expect(page.getByText("Dashboard")).toBeVisible();
@@ -331,6 +375,28 @@ test("an uncertain outcome says so and names the possible transaction", async ({
   ).toBeVisible();
   await expect(explorer(page)).toHaveCount(0);
   expect(await hash(page)).toBe(HASH);
+  // The 64-hex ID wraps inside the 375 px popup instead of being clipped.
+  const reason = page.getByText(/Possible transaction ID:/);
+  await expect(reason).toHaveCSS("overflow-wrap", "anywhere");
+  await fitsPopup(page, reason);
+});
+
+test("Close is locked only while the payment is sent: after a failure it works again", async ({
+  page,
+}) => {
+  const errors = await openDetails(page, "send=hold-fail");
+  await fill(page, RECIPIENT, "1");
+  await next(page).click();
+  await confirm(page).click();
+  await expect(page.getByRole("button", { name: "Close" })).toHaveCount(0);
+  await page.evaluate(() => window.__zkasSend.release?.());
+  await expect(page.getByText("Sorry, Your Majesty.")).toBeVisible();
+  await expect(page.getByText("Sending… Keep this window open.")).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByText("Dashboard")).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test("an uncertain outcome without a transaction id still warns", async ({

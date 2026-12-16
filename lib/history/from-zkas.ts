@@ -17,6 +17,11 @@ export type ZKasHistoryEntry = {
 };
 
 const NONE = { value: null, quality: "unavailable" } as const;
+
+// The sheet's TX ID line is shortened (with a copy button); this one is whole,
+// so the ID can be read without an explorer.
+const txidRow = (txid: string | null | undefined) =>
+  txid ? [{ label: "Transaction ID", value: txid }] : [];
 const SYMBOL = "ZKAS";
 const DECIMALS = 8;
 
@@ -59,7 +64,7 @@ export function fromZKasRow(
     row.feeKnown === false ||
     (row.feeKnown === undefined && row.feeSompiExact === "0")
   );
-  const rows: ZKasHistoryEntry["rows"] = [];
+  const rows: ZKasHistoryEntry["rows"] = [...txidRow(row.txid)];
   if (row.kind === "coinbase") rows.push({ label: "Type", value: "Coinbase" });
   if (sent && labels.amount !== "Amount")
     rows.push({ label: "Amount reported as", value: labels.amount });
@@ -126,6 +131,7 @@ export function fromZKasPendingSpend(
       status: "pending",
     }),
     rows: [
+      ...txidRow(spend.txid),
       {
         label: "Note",
         value: "The input note value may differ from the payment amount.",
@@ -161,7 +167,10 @@ export function fromZKasPayment(
           : NONE,
       status: "pending",
     }),
-    rows: [{ label: "Payment", value: PAYMENT_STATE[payment.status] }],
+    rows: [
+      ...txidRow(payment.txid),
+      { label: "Payment", value: PAYMENT_STATE[payment.status] },
+    ],
   };
 }
 

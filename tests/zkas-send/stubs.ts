@@ -5,7 +5,7 @@
 //   synced=0 / missing=1   the daemon has not finished the wallet history
 //   record=<status>  Kastle's last payment record (e.g. submitting)
 //   network=testnet  the selected ZKas account is on testnet
-//   send=ok|fail|uncertain|uncertain-notx|hold
+//   send=ok|fail|uncertain|uncertain-notx|hold|hold-fail
 export * from "../kcc20-send/stubs";
 
 export const ZKAS_OWNER = "zkas:qowneraddress0000";
@@ -68,8 +68,9 @@ export async function sendZKasPayment(input: {
 }) {
   z().sends.push({ ...input });
   const mode = query.get("send") ?? "ok";
-  if (mode === "hold") await new Promise<void>((r) => (z().release = r));
-  if (mode === "fail")
+  if (mode === "hold" || mode === "hold-fail")
+    await new Promise<void>((r) => (z().release = r));
+  if (mode === "fail" || mode === "hold-fail")
     throw new Error("The daemon rejected the payment: fee above the ceiling.");
   if (mode === "uncertain")
     throw new ZKasSubmissionUncertainError("ef".repeat(32));

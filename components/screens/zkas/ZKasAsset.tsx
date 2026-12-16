@@ -97,13 +97,24 @@ export default function ZKasAsset() {
   const detailRows = new Map(entries.map((e) => [e.record.id, e.rows]));
   const unsupported = historyError === ZKAS_HISTORY_UNSUPPORTED;
   const noHistory = !loading && !history && !historyError;
+  // Rows render only with a history and no error; otherwise the list shows
+  // its unavailable or error message and the payment's row is not there.
+  const rowsListed = !!history && !historyError;
 
   const historyTab = (
     <div className="flex flex-col gap-2">
       {unresolved && (
         <ZKasPaymentNotice
           role="alert"
-          notice={`A previous ZKas payment is ${paymentState(paymentRecord.status)}. Check its row below before another send.`}
+          notice={`A previous ZKas payment is ${paymentState(paymentRecord.status)}.${
+            paymentRecord.txid
+              ? ` Possible transaction ID: ${paymentRecord.txid}.`
+              : ""
+          } ${
+            rowsListed
+              ? "Check its row below before another send."
+              : "ZKas history is unavailable: check this transaction before another send."
+          }`}
           actionLabel="I checked history; clear warning"
           onAction={() => void clearPayment()}
         />
