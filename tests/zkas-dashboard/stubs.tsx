@@ -145,12 +145,17 @@ export async function getZKasHistory() {
 }
 
 // Wallet: window.__setWallet(type) switches it live, as the side menu does.
-let currentType = walletType;
+// window.__selectWallet(type) moves `walletSettings` only: the context
+// `wallet` and `account` keep the old wallet until __setWallet, as they lag
+// `walletSettings` by a commit in the real WalletManagerContext.
+let current = { settings: walletType, context: walletType };
 const walletListeners = new Set<() => void>();
-w.__setWallet = (type: string) => {
-  currentType = type;
+const setCurrent = (next: typeof current) => {
+  current = next;
   walletListeners.forEach((l) => l());
 };
+w.__setWallet = (type: string) => setCurrent({ settings: type, context: type });
+w.__selectWallet = (type: string) => setCurrent({ ...current, settings: type });
 const subscribeWallet = (l: () => void) => {
   walletListeners.add(l);
   return () => {
@@ -169,14 +174,17 @@ const accountFor = (type: string) =>
           type === "ledger" ? undefined : (`0x04${"11".repeat(64)}` as const),
       };
 export function useWalletManager() {
-  const type = useSyncExternalStore(subscribeWallet, () => currentType);
+  const { settings, context } = useSyncExternalStore(
+    subscribeWallet,
+    () => current,
+  );
   return {
-    wallet: { id: "w1", type },
-    account: accountFor(type),
+    wallet: { id: "w1", type: context },
+    account: accountFor(context),
     walletSettings: {
       selectedWalletId: "w1",
       selectedAccountIndex: 0,
-      wallets: [{ id: "w1", type }],
+      wallets: [{ id: "w1", type: settings }],
     },
     isWalletSettingsLoading: false,
     kaspaBalances: {},
@@ -208,6 +216,13 @@ export function useAnalytics() {
 }
 export function SideMenu({ isOpen }: { isOpen: boolean }) {
   return isOpen ? <p>Wallet switcher</p> : null;
+}
+// The screens behind the router's Swap and Bridge guards.
+export function SwapScreen() {
+  return <p data-testid="guarded">Swap screen</p>;
+}
+export function BridgeScreen() {
+  return <p data-testid="guarded">Bridge screen</p>;
 }
 
 // Kaspa data hooks.

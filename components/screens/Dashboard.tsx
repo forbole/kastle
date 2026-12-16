@@ -70,8 +70,10 @@ export default function Dashboard({ zkas = false }: { zkas?: boolean }) {
   const isMainnet = network === NetworkType.Mainnet;
 
   const isLedger = wallet?.type === "ledger";
-  // A spending-seed wallet holds ZKAS only: no Kaspa keys.
-  const seedOnly = wallet?.type === "zkasSeed";
+  // A spending-seed wallet holds ZKAS only: no Kaspa keys. On Kaspa the
+  // context wallet is a seed one only in the commit after leaving
+  // ChooseKaspaWallet, when the wallet picked is not: no seed copy then.
+  const seedOnly = zkas && wallet?.type === "zkasSeed";
   // Deploy and Mint: off for Ledger and for a spending seed, each with its own tooltip.
   const kaspaOnlyGated = isLedger || seedOnly;
   const [deployHovered, setDeployHovered] = useState(false);

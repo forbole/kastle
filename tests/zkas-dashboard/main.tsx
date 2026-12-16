@@ -13,6 +13,7 @@ import { SettingsProvider } from "@/contexts/SettingsContext";
 import WalletDashboard from "@/components/screens/WalletDashboard";
 import AssetSearch from "@/components/screens/AssetSearch";
 import ZKasAsset from "@/components/screens/zkas/ZKasAsset";
+import { BridgeRoute, SwapRoute } from "./router-guards";
 
 // Every route the dashboard leaves for renders its own path, and Back.
 function Landed() {
@@ -44,6 +45,9 @@ const router = createMemoryRouter(
         { path: "/dashboard", element: <WalletDashboard /> },
         { path: "/asset-search", element: <AssetSearch /> },
         { path: "/zkas-asset", element: <ZKasAsset /> },
+        // The popup router's own guards, over stub screens.
+        { path: "/swap", element: <SwapRoute /> },
+        { path: "/bridge", element: <BridgeRoute /> },
         { path: "*", element: <Landed /> },
       ],
     },

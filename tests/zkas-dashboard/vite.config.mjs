@@ -4,11 +4,37 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import Unimport from "unimport/unplugin";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const repo = path.resolve(here, "../..");
 const stubs = path.join(here, "stubs.tsx");
+const guards = path.join(here, "router-guards.tsx");
+
+// SwapRoute and BridgeRoute, verbatim from the popup router, over the stubs.
+function routerGuards() {
+  const src = readFileSync(
+    path.join(repo, "entrypoints/popup/router.tsx"),
+    "utf8",
+  );
+  const slice = (name) => {
+    const start = src.indexOf(`const ${name} = `);
+    const end = src.indexOf("\n};\n", start);
+    if (start < 0 || end < 0)
+      throw new Error(`zkas-dashboard harness: ${name} not found in router`);
+    return src.slice(start, end + 4);
+  };
+  return `import type { ReactNode } from "react";
+import { Navigate } from "react-router-dom";
+import { useFeatureFlags } from "@/hooks/useFeatureFlags";
+import useWalletManager from "@/hooks/wallet/useWalletManager";
+import { SwapScreen as Swap, BridgeScreen as Bridge } from ${JSON.stringify(stubs)};
+${slice("SwapRoute")}
+${slice("BridgeRoute")}
+export { SwapRoute, BridgeRoute };
+`;
+}
 
 // Repo module (no extension) -> the stub export that stands in as its default.
 // Every stub export is also re-exported by name.
@@ -69,7 +95,9 @@ export default defineConfig({
         id.startsWith("\0stub:")
           ? `export { ${id.slice(6)} as default } from ${JSON.stringify(stubs)};
 export * from ${JSON.stringify(stubs)};`
-          : null,
+          : id.split("?")[0] === guards
+            ? routerGuards()
+            : null,
     },
     Unimport.vite({
       presets: ["react"],
