@@ -13,14 +13,18 @@ import { getChainImage } from "@/lib/layer2";
 import { useRef, useEffect } from "react";
 import useEvmAddress from "@/hooks/evm/useEvmAddress";
 import useSelectedZKasAddress from "@/hooks/useSelectedZKasAddress";
+import useKaspaAccount from "@/hooks/wallet/useKaspaAccount";
 
 export default function AddressesMenu({ onClose }: { onClose: () => void }) {
-  const { wallet, account } = useWalletManager();
+  const { wallet } = useWalletManager();
+  // A spending seed has a ZKas address only: no Kaspa row, no EVM rows.
+  const kaspaAccount = useKaspaAccount();
+  const seedOnly = wallet?.type === "zkasSeed";
   const navigate = useNavigate();
   const [settings] = useSettings();
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const kasAddress = account?.address ?? "";
+  const kasAddress = kaspaAccount?.address ?? "";
   const evmAddress = useEvmAddress();
   const {
     account: zkasAccount,
@@ -50,14 +54,16 @@ export default function AddressesMenu({ onClose }: { onClose: () => void }) {
   return (
     <div ref={menuRef}>
       <div className="absolute left-0 top-12 z-20 cursor-default rounded-2xl border border-daintree-700 bg-daintree-800">
-        <AddressItem
-          address={kasAddress}
-          chainName={
-            settings?.networkId === "mainnet" ? "Kaspa" : "Kaspa Testnet"
-          }
-          imageUrl={kasIcon}
-          redirect={() => navigate("/receive/kaspa")}
-        />
+        {kaspaAccount && (
+          <AddressItem
+            address={kasAddress}
+            chainName={
+              settings?.networkId === "mainnet" ? "Kaspa" : "Kaspa Testnet"
+            }
+            imageUrl={kasIcon}
+            redirect={() => navigate("/receive/kaspa")}
+          />
+        )}
 
         {zkasLoading && (
           <p role="status" className="px-3 py-2 text-xs text-daintree-400">
@@ -79,6 +85,7 @@ export default function AddressesMenu({ onClose }: { onClose: () => void }) {
         )}
 
         {wallet?.type !== "ledger" &&
+          !seedOnly &&
           supportEvmL2s.map((chain) => {
             const chainName = chain.name;
             const chainIdHex = numberToHex(chain.id);

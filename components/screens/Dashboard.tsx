@@ -10,11 +10,6 @@ import {
   Search,
 } from "lucide-react";
 import BottomNav from "@/components/BottomNav";
-import {
-  formatCurrency,
-  formatHoldingUsd,
-  symbolForCurrencyCode,
-} from "@/lib/utils.ts";
 import { twMerge } from "tailwind-merge";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
 import { NetworkType } from "@/contexts/SettingsContext.tsx";
@@ -22,44 +17,100 @@ import { Tooltip } from "react-tooltip";
 import Assets from "@/components/dashboard/Assets";
 import Names from "@/components/dashboard/Names";
 import NftList from "@/components/dashboard/NftList";
-import useTotalBalance from "@/hooks/kasplex/useTotalBalance";
-import useCurrencyValue from "@/hooks/useCurrencyValue.ts";
-import usePortfolioPerformance from "@/hooks/usePortfolioPerformance";
-import HoverTooltip from "../HoverTooltip";
 import KNSText from "@/components/dashboard/KNSText.tsx";
 import AddressesMenu from "../dashboard/AddressesMenu";
 import ManageAssetsMenu from "@/ui/popup/dashboard/ManageAssetsMenu";
 import DashboardFrame, {
   DashboardAction,
 } from "@/components/dashboard/DashboardFrame";
+import KaspaBalance, {
+  KaspaBalancePending,
+} from "@/components/dashboard/KaspaBalance";
+import ZKasBalance from "@/components/dashboard/ZKasBalance";
+import ZKasAssetRow from "@/components/dashboard/ZKasAssetRow";
+import useZKasAccountState from "@/hooks/useZKasAccountState";
+import useKaspaAccount, {
+  needsKaspaWallet,
+  ZKAS_ONLY,
+} from "@/hooks/wallet/useKaspaAccount";
 
-export default function Dashboard() {
+// The one network banner style: testnet and ZKas Mainnet.
+const BANNER = "-mx-3 bg-[#854D0E4D] px-4 py-1.5 text-center text-[#EAB308]";
+
+/**
+ * The wallet dashboard, on Kaspa and on ZKas Mainnet (`zkas`). Both share the
+ * chrome; ZKas swaps the balance, the Send and Receive targets and adds the
+ * ZKAS row. Kaspa data hooks mount only for a Kaspa account: a spending-seed
+ * wallet's `zkas:` address never reaches a Kaspa indexer.
+ */
+export default function Dashboard({ zkas = false }: { zkas?: boolean }) {
   const navigate = useNavigate();
   const { networkId, isConnected } = useRpcClientStateful();
   const [settings] = useSettings();
-  const totalBalance = useTotalBalance();
-  const { amount: totalBalanceCurrency, code: currencyCode } =
-    useCurrencyValue(totalBalance);
   const { wallet } = useWalletManager();
+  const kaspaAccount = useKaspaAccount();
+  const {
+    address: zkasAddress,
+    balance: zkasBalance,
+    message: zkasMessage,
+    ready: zkasReady,
+    paymentRecord,
+    paymentError,
+    reload: reloadZKas,
+    loading: zkasLoading,
+  } = useZKasAccountState({ history: false, enabled: zkas });
   const [isAddressesMenuOpen, setIsAddressesMenuOpen] = useState(false);
 
   const tabs = ["Assets", "NFT", "Names", "Text"] as const;
   const [activeTab, setActiveTab] = useState<(typeof tabs)[number]>("Assets");
 
   const showBalance = !settings?.hideBalances;
-  const totalBalanceFormatted = formatHoldingUsd(
-    totalBalanceCurrency,
-    currencyCode,
-  );
-
-  const { performance, performanceInPercent } = usePortfolioPerformance();
 
   const network = networkId ?? NetworkType.Mainnet;
   const isMainnet = network === NetworkType.Mainnet;
 
   const isLedger = wallet?.type === "ledger";
+  // A spending-seed wallet holds ZKAS only: no Kaspa keys.
+  const seedOnly = wallet?.type === "zkasSeed";
+  // Deploy and Mint: off for Ledger and for a spending seed, each with its own tooltip.
+  const kaspaOnlyGated = isLedger || seedOnly;
   const [deployHovered, setDeployHovered] = useState(false);
   const [mintHovered, setMintHovered] = useState(false);
+  const deployTip = seedOnly
+    ? { id: "seed-deploy", content: needsKaspaWallet("Deploy") }
+    : {
+        id: "deploy",
+        content: "Ledger doesn’t support deploy function currently.",
+      };
+  const mintTip = seedOnly
+    ? { id: "seed-mint", content: needsKaspaWallet("Mint") }
+    : {
+        id: "mint",
+        content: "Ledger doesn’t support mint function currently.",
+      };
+
+  // A payment that may have been broadcast blocks another send until reviewed.
+  const unresolvedPayment =
+    paymentRecord !== undefined &&
+    paymentRecord !== null &&
+    paymentRecord.status !== "success";
+  const canSendZKas =
+    zkasReady && paymentRecord !== undefined && !unresolvedPayment;
+  const zkasNotice = unresolvedPayment
+    ? "A previous ZKas payment needs review before another send."
+    : paymentError && !paymentRecord
+      ? paymentError
+      : "";
+
+  // A Kaspa-only tab: its content for a Kaspa account, one line for a spending seed.
+  const kaspaTab = (content: React.ReactNode) =>
+    kaspaAccount ? (
+      content
+    ) : seedOnly ? (
+      <div className="flex w-full justify-center py-6 text-sm text-daintree-400">
+        {ZKAS_ONLY}
+      </div>
+    ) : null;
 
   return (
     <DashboardFrame
@@ -88,92 +139,83 @@ export default function Dashboard() {
           type="button"
           aria-label="Search assets"
           className="flex size-[46px] items-center justify-center text-white"
-          onClick={() => navigate("/asset-search")}
+          onClick={() =>
+            zkas
+              ? navigate("/asset-search", { state: { zkas: true } })
+              : navigate("/asset-search")
+          }
         >
           <Search size={20} />
         </button>
       }
       banner={
-        !isMainnet && (
-          <div className="-mx-3 bg-[#854D0E4D] px-4 py-1.5 text-center text-[#EAB308]">
-            You’re in testnet mode
-          </div>
-        )
-      }
-      headline={
-        totalBalanceFormatted === undefined ? (
-          <div className="mx-auto h-[54px] w-[160px] animate-pulse self-center rounded-xl bg-daintree-700" />
+        zkas ? (
+          <div className={BANNER}>ZKas Mainnet · Experimental</div>
         ) : (
-          <div className="relative flex items-center">
-            <span className="text-center text-4xl font-semibold text-white">
-              {showBalance
-                ? totalBalanceFormatted
-                : `${symbolForCurrencyCode(currencyCode)}*****`}
-            </span>
-          </div>
+          !isMainnet && <div className={BANNER}>You’re in testnet mode</div>
         )
       }
-      subline={
-        /* Performance */
-        <div className="min-h-[44px] pt-2">
-          {showBalance && (
-            <HoverTooltip
-              id="performance"
-              text={"Your wallet’s total value change over the past 24 hours."}
-              tooltipWidth="292px"
-              place="bottom"
-              style={{
-                fontSize: "14px",
-                lineBreak: "normal",
-                textAlign: "center",
-              }}
-            >
-              <div
-                className={twMerge(
-                  "flex items-center gap-2 text-sm font-medium",
-                  performance < 0 ? "text-[#EF4444]" : "text-[#14B8A6]",
-                )}
-              >
-                <span className="min-w-[60px] text-right">
-                  {performance >= 0 ? "+" : "-"}{" "}
-                  {formatCurrency(Math.abs(performance), currencyCode)}{" "}
-                </span>
-                <span
-                  className={twMerge(
-                    "min-w-[60px] rounded-md px-1.5 py-1",
-                    performance < 0 ? "bg-[#991B1B4D]/30" : "bg-[#115E594D]/30",
-                  )}
-                >
-                  {performance >= 0 && "+"}
-                  {performanceInPercent}%
-                </span>
-              </div>
-            </HoverTooltip>
-          )}
-        </div>
+      balance={
+        zkas ? (
+          <ZKasBalance
+            hidden={!showBalance}
+            balance={zkasBalance}
+            message={zkasMessage}
+            ready={zkasReady}
+            loading={zkasLoading}
+            notice={zkasNotice}
+            onRefresh={reloadZKas}
+          />
+        ) : kaspaAccount ? (
+          <KaspaBalance />
+        ) : (
+          <KaspaBalancePending />
+        )
       }
       actions={
         <>
-          <DashboardAction
-            icon={ArrowUp}
-            label="Send"
-            onClick={() => navigate("/asset-select")}
-            disabled={!isConnected}
-            pending={!isConnected}
-          />
+          {zkas ? (
+            <>
+              <DashboardAction
+                icon={ArrowUp}
+                label="Send"
+                onClick={() => navigate("/zkas/send")}
+                disabled={!canSendZKas}
+                pending={zkasLoading}
+              />
 
-          <DashboardAction
-            icon={ArrowDown}
-            label="Receive"
-            onClick={() => navigate("/receive/select-address")}
-            disabled={!isConnected}
-            pending={!isConnected}
-          />
+              <DashboardAction
+                icon={ArrowDown}
+                label="Receive"
+                onClick={() => navigate("/receive/zkas")}
+                disabled={!zkasAddress}
+                pending={zkasLoading}
+              />
+            </>
+          ) : (
+            <>
+              <DashboardAction
+                icon={ArrowUp}
+                label="Send"
+                onClick={() => navigate("/asset-select")}
+                disabled={!isConnected}
+                pending={!isConnected}
+              />
+
+              <DashboardAction
+                icon={ArrowDown}
+                label="Receive"
+                onClick={() => navigate("/receive/select-address")}
+                disabled={!isConnected}
+                pending={!isConnected}
+              />
+            </>
+          )}
 
           {/* Deploy */}
-          {isLedger && (
+          {kaspaOnlyGated && (
             <Tooltip
-              id="deploy"
+              id={deployTip.id}
               style={{
                 backgroundColor: "#203C49",
                 fontSize: "12px",
@@ -187,10 +229,10 @@ export default function Dashboard() {
           <div
             className={twMerge(
               "flex cursor-pointer flex-col items-center gap-2",
-              isLedger && "opacity-40",
+              kaspaOnlyGated && "opacity-40",
             )}
             onClick={() => {
-              if (isLedger) {
+              if (kaspaOnlyGated) {
                 return;
               }
 
@@ -200,13 +242,13 @@ export default function Dashboard() {
               browser.tabs.create({ url: url.toString() });
             }}
             onMouseEnter={() => {
-              if (isLedger) setDeployHovered(true);
+              if (kaspaOnlyGated) setDeployHovered(true);
             }}
             onMouseLeave={() => {
-              if (isLedger) setDeployHovered(false);
+              if (kaspaOnlyGated) setDeployHovered(false);
             }}
-            data-tooltip-id="deploy"
-            data-tooltip-content="Ledger doesn’t support deploy function currently."
+            data-tooltip-id={deployTip.id}
+            data-tooltip-content={deployTip.content}
           >
             <div className="flex h-[46px] w-[46px] items-center justify-center rounded-full bg-white/10">
               <Pencil size={20} className="text-white" />
@@ -215,9 +257,9 @@ export default function Dashboard() {
           </div>
 
           {/* Mint */}
-          {isLedger && (
+          {kaspaOnlyGated && (
             <Tooltip
-              id="mint"
+              id={mintTip.id}
               style={{
                 backgroundColor: "#203C49",
                 fontSize: "12px",
@@ -231,10 +273,10 @@ export default function Dashboard() {
           <div
             className={twMerge(
               "flex cursor-pointer flex-col items-center gap-2",
-              isLedger && "opacity-40",
+              kaspaOnlyGated && "opacity-40",
             )}
             onClick={() => {
-              if (isLedger) {
+              if (kaspaOnlyGated) {
                 return;
               }
 
@@ -244,13 +286,13 @@ export default function Dashboard() {
               browser.tabs.create({ url: url.toString() });
             }}
             onMouseEnter={() => {
-              if (isLedger) setMintHovered(true);
+              if (kaspaOnlyGated) setMintHovered(true);
             }}
             onMouseLeave={() => {
-              if (isLedger) setMintHovered(false);
+              if (kaspaOnlyGated) setMintHovered(false);
             }}
-            data-tooltip-id="mint"
-            data-tooltip-content="Ledger doesn’t support mint function currently."
+            data-tooltip-id={mintTip.id}
+            data-tooltip-content={mintTip.content}
           >
             <div className="flex h-[46px] w-[46px] items-center justify-center rounded-full bg-white/10">
               <Gavel size={20} className="text-white" />
@@ -265,17 +307,34 @@ export default function Dashboard() {
       tabsAside={
         <div className="ml-auto">
           <ManageAssetsMenu
-            isVisible={activeTab === "Assets"}
+            isVisible={activeTab === "Assets" && !seedOnly}
             onManageAssets={() => navigate("/manage-assets")}
           />
         </div>
       }
       bottomNav={<BottomNav />}
     >
-      {activeTab === "Assets" && <Assets />}
-      {activeTab === "NFT" && <NftList />}
-      {activeTab === "Names" && <Names />}
-      {activeTab === "Text" && <KNSText />}
+      {activeTab === "Assets" &&
+        (zkas ? (
+          <div
+            className={twMerge(
+              "flex flex-col items-stretch gap-2",
+              !kaspaAccount && "mb-4",
+            )}
+          >
+            <ZKasAssetRow
+              noAccount={!zkasAddress && !zkasLoading}
+              hidden={!showBalance}
+              balance={zkasBalance}
+            />
+            {kaspaAccount && <Assets />}
+          </div>
+        ) : (
+          kaspaTab(<Assets />)
+        ))}
+      {activeTab === "NFT" && kaspaTab(<NftList />)}
+      {activeTab === "Names" && kaspaTab(<Names />)}
+      {activeTab === "Text" && kaspaTab(<KNSText />)}
     </DashboardFrame>
   );
 }
