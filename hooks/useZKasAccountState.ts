@@ -16,12 +16,14 @@ import { useSettings } from "@/hooks/useSettings";
  * The selected ZKas account as the ZKAS screens show it: address, shielded
  * balance, a status line, the payment-recovery record and (on request) recent
  * history. Reloads when the wallet, account, network or daemon changes, and
- * on `reload()`.
+ * on `reload()`. With `enabled` false it stays idle and calls nothing.
  */
 export default function useZKasAccountState({
   history: withHistory,
+  enabled = true,
 }: {
   history: boolean;
+  enabled?: boolean;
 }) {
   const { walletSettings } = useWalletManager();
   const [settings] = useSettings();
@@ -46,8 +48,9 @@ export default function useZKasAccountState({
     setHistoryError("");
     setPaymentRecord(undefined);
     setPaymentError("");
-    setMessage("Loading shielded account…");
-    setLoading(true);
+    setMessage(enabled ? "Loading shielded account…" : "");
+    setLoading(enabled);
+    if (!enabled) return;
     const load = async () => {
       try {
         const account = await getZKasPublicAccount();
@@ -136,8 +139,10 @@ export default function useZKasAccountState({
     settings?.networkId,
     settings?.activeChain,
     settings?.preview,
-    settings?.zkasDaemonUrls,
+    // By value: every settings write hands back a fresh object.
+    JSON.stringify(settings?.zkasDaemonUrls),
     withHistory,
+    enabled,
     generation,
   ]);
 

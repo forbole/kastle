@@ -49,14 +49,14 @@ export function DashboardAction({
 /**
  * The wallet dashboard's chrome, shared by Kaspa and ZKas: backup warning,
  * side menu, account chip, settings and lock, the balance eye, the action
- * row and the tab row. The chain's screen fills the slots.
+ * row and the tab row. The dashboard fills the slots for the active network;
+ * `balance` (headline and the line under it) renders right under the eye.
  */
 export default function DashboardFrame<Tab extends string>({
   addresses,
   search,
   banner,
-  headline,
-  subline,
+  balance,
   actions,
   tabs,
   activeTab,
@@ -71,8 +71,8 @@ export default function DashboardFrame<Tab extends string>({
   search?: ReactNode;
   /** Full-width strip under the header. */
   banner?: ReactNode;
-  headline: ReactNode;
-  subline?: ReactNode;
+  /** Headline balance and the line under it. */
+  balance: ReactNode;
   actions: ReactNode;
   tabs: readonly Tab[];
   activeTab: Tab;
@@ -159,9 +159,7 @@ export default function DashboardFrame<Tab extends string>({
               {showBalance ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
 
-            {headline}
-
-            {subline}
+            {balance}
           </div>
 
           {/* Action Buttons */}

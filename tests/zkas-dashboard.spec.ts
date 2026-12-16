@@ -1,466 +1,793 @@
-import { chromium, expect, test, type Page } from "@playwright/test";
-import { build, stop } from "esbuild";
+import { expect, test, type Page } from "@playwright/test";
+import { build } from "vite";
+import http from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { formatZkasAmount } from "@/lib/zkas/amount";
 
-// The dashboard on ZKas Mainnet. The real ZKasDashboard, DashboardFrame,
-// TokenRow, ZKasAsset (the detail it opens), GeneralHeader and the account
-// state hook run under the real SettingsProvider over an in-memory WXT
-// `storage`. Stubbed: the popup client (the background boundary), the wallet
-// manager, keyring, side menu and backup warning.
-const mocks: Record<string, string> = {
-  "@/lib/zkas/popup-client": `
-    export const getZKasPublicAccount = async () => {
-      window.__calls.push('account');
-      if (window.__accountError) throw new Error(window.__accountError);
-      return window.__account;
-    };
-    export const getZKasPaymentRecord = async () => {
-      window.__calls.push('record');
-      return window.__record;
-    };
-    export const clearZKasPaymentRecord = async () => {
-      window.__calls.push('clear');
-    };
-    export const getZKasState = async () => {
-      window.__calls.push('state');
-      return { ...window.__state, balanceSompi: BigInt(window.__state.balanceSompi) };
-    };
-    export const getZKasHistory = async () => {
-      window.__calls.push('history');
-      return { rows: [], pendingOutgoing: [], recoverableHistory: true };
-    };`,
-  "@/hooks/wallet/useWalletManager": `
-    export default function useWalletManager() {
-      return {
-        account: { name: 'Shielded', address: 'zkas:qselected' },
-        wallet: { id: 'w1', type: 'zkasSeed' },
-        walletSettings: { selectedWalletId: 'w1', selectedAccountIndex: 0 },
-      };
-    }`,
-  "@/hooks/useKeyring":
-    "export default function useKeyring() { return { keyringLock: async () => {} }; }",
-  "@/components/side-menu/SideMenu":
-    "export function SideMenu({isOpen}) { return isOpen ? <p>Wallet switcher</p> : null; }",
-  "@/components/dashboard/BackupWarning":
-    "export default function BackupWarning() { return null; }",
-};
+// One dashboard for Kaspa and ZKas Mainnet. The harness in tests/zkas-dashboard
+// renders the real WalletDashboard, Dashboard, DashboardFrame, asset list,
+// tabs, bottom nav, addresses menu, search and ZKAS detail under the real
+// SettingsProvider, over a storage stub that deep-clones as extension storage
+// does. Stubbed: the popup client (the background boundary), the wallet
+// manager, keyring, RPC state and every Kaspa data hook, each of which records
+// the address it receives.
 
-const entry = `
-  import * as React from 'react';
-  import {createRoot} from 'react-dom/client';
-  import {createMemoryRouter, Link, RouterProvider} from 'react-router-dom';
-  import {SettingsProvider} from '@/contexts/SettingsContext';
-  import {useSettings} from '@/hooks/useSettings';
-  import ZKasDashboard from '@/components/screens/zkas/ZKasDashboard';
-  import ZKasAsset from '@/components/screens/zkas/ZKasAsset';
-  // WXT auto-imports these in the extension build.
-  Object.assign(window, {useCallback: React.useCallback, useContext: React.useContext});
-  const landed = (name) => <div><p>{name}</p><Link to="/dashboard">Home</Link></div>;
-  const router = createMemoryRouter([
-    {path: '/dashboard', element: <ZKasDashboard/>},
-    {path: '/zkas-asset', element: <ZKasAsset/>},
-    {path: '/zkas/send', element: landed('ZKas send screen')},
-    {path: '/receive/zkas', element: landed('ZKas receive screen')},
-    {path: '/zkas/settings', element: landed('ZKas daemon screen')},
-    {path: '/asset-search', element: landed('Asset search screen')},
-  ], {initialEntries: ['/dashboard']});
-  // As the popup's WalletDashboard: nothing renders until settings load.
-  function SettingsLoaded({children}) {
-    const [, , isLoading] = useSettings();
-    return isLoading ? null : children;
-  }
-  createRoot(document.getElementById('root')).render(
-    <SettingsProvider><SettingsLoaded><RouterProvider router={router}/></SettingsLoaded></SettingsProvider>,
-  );
-`;
+let base: string;
+let server: http.Server;
 
-const stripExt = (path: string) => path.replace(/\.(tsx?|jsx?)$/, "");
-
-async function bundle() {
-  const root = process.cwd();
-  const result = await build({
-    stdin: { contents: entry, resolveDir: root, loader: "tsx" },
-    bundle: true,
-    platform: "browser",
-    format: "iife",
-    jsx: "automatic",
-    write: false,
-    define: { "import.meta.env.DEV": "false" },
-    loader: { ".png": "dataurl", ".svg": "dataurl" },
-    plugins: [
-      {
-        name: "dashboard-boundaries",
-        setup(plugin) {
-          plugin.onResolve({ filter: /\.css$/ }, () => ({
-            path: "css",
-            namespace: "dashboard-css",
-          }));
-          plugin.onLoad({ filter: /.*/, namespace: "dashboard-css" }, () => ({
-            contents: "",
-            loader: "js",
-          }));
-          // A relative import of a stubbed module is stubbed too.
-          plugin.onResolve({ filter: /^\.\.?\// }, (args) => {
-            if (!args.importer || args.importer.startsWith("dashboard-mock"))
-              return undefined;
-            const key = stripExt(
-              `@/${relative(root, resolve(dirname(args.importer), args.path))}`,
-            );
-            return key in mocks
-              ? { path: key, namespace: "dashboard-mock" }
-              : undefined;
-          });
-          plugin.onResolve({ filter: /^@\// }, (args) => {
-            const key = stripExt(args.path);
-            if (key in mocks) return { path: key, namespace: "dashboard-mock" };
-            const rel = args.path.slice(2);
-            const found = [
-              rel,
-              `${rel}.ts`,
-              `${rel}.tsx`,
-              `${rel}/index.ts`,
-              `${rel}/index.tsx`,
-            ].find(
-              (candidate) =>
-                existsSync(resolve(root, candidate)) &&
-                statSync(resolve(root, candidate)).isFile(),
-            );
-            return found ? { path: resolve(root, found) } : undefined;
-          });
-          plugin.onLoad(
-            { filter: /.*/, namespace: "dashboard-mock" },
-            (args) => ({
-              contents: mocks[args.path],
-              loader: "tsx",
-              resolveDir: root,
-            }),
-          );
-        },
-      },
-    ],
-  });
-  stop();
-  return result.outputFiles[0].text;
-}
-
-let script = "";
 test.beforeAll(async () => {
-  test.setTimeout(120_000);
-  script = await bundle();
+  test.setTimeout(180_000);
+  const outDir = path.join(tmpdir(), `kastle-zkas-dashboard-${process.pid}`);
+  // vite.build sets NODE_ENV=production for this worker; React specs that
+  // later run in the same worker need act(), so restore it.
+  const nodeEnv = process.env.NODE_ENV;
+  try {
+    await build({
+      configFile: path.resolve("tests/zkas-dashboard/vite.config.mjs"),
+      build: { outDir },
+    });
+  } finally {
+    if (nodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = nodeEnv;
+  }
+  server = http.createServer((req, res) => {
+    const p = path.resolve(
+      outDir,
+      "." + decodeURIComponent((req.url ?? "/").split("?")[0]),
+    );
+    if (!p.startsWith(outDir + path.sep) && p !== outDir) {
+      res.writeHead(403).end();
+      return;
+    }
+    const file =
+      existsSync(p) && statSync(p).isFile()
+        ? p
+        : path.join(outDir, "index.html");
+    res.writeHead(200, {
+      "content-type":
+        {
+          ".js": "text/javascript",
+          ".css": "text/css",
+          ".woff2": "font/woff2",
+        }[path.extname(file)] ?? "text/html",
+    });
+    res.end(readFileSync(file));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
+test.afterAll(() => server?.close());
 
-type Store = Record<string, unknown>;
-
-const ACCOUNT = {
-  walletId: "w1",
-  accountIndex: 0,
-  network: "mainnet",
-  address: "zkas:qshieldedaddress0000",
+type Zk = {
+  account?: Record<string, unknown> | null;
+  accountError?: string;
+  record?: Record<string, unknown> | null;
+  state?: { balanceSompi: string; synced: boolean; missingHistory: boolean };
+  holdState?: boolean;
 };
+
 const SOMPI = "1234500000";
 const BALANCE = formatZkasAmount(BigInt(SOMPI));
-const SETTINGS = {
-  networkId: "mainnet",
-  currency: "USD",
-  lockTimeout: 5,
-  hideBalances: false,
-  preview: true,
-  activeChain: "zkas",
-  zkasDaemonUrls: { mainnet: "https://wallet.zkas.info/daemon" },
-};
+const SEED_ADDRESS = "zkas:qseedaccount0000";
+const ZKAS_ONLY = "This wallet holds ZKAS only.";
 
-async function open(
-  page: Page,
-  {
-    settings = SETTINGS as Store,
-    account = ACCOUNT as Store | null,
-    accountError = "",
-    state = { balanceSompi: SOMPI, synced: true, missingHistory: false },
-    record = null as Store | null,
-  } = {},
-) {
+// query: the harness knobs (tests/zkas-dashboard/stubs.tsx).
+async function open(page: Page, query = "zkas=1", zk: Zk = {}) {
   const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  await page.addInitScript(
-    (seed) => {
-      const store = new Map<string, unknown>(Object.entries(seed.store));
-      const watchers = new Map<string, Set<(v: unknown) => void>>();
-      Object.assign(window, {
-        __calls: [] as string[],
-        __account: seed.account,
-        __accountError: seed.accountError,
-        __state: seed.state,
-        __record: seed.record,
-        __store: () => Object.fromEntries(store),
-        storage: {
-          getItem: async (key: string, opts?: { fallback?: unknown }) =>
-            store.has(key) ? store.get(key) : (opts?.fallback ?? null),
-          setItem: async (key: string, value: unknown) => {
-            store.set(key, value);
-            for (const cb of watchers.get(key) ?? []) cb(value);
-          },
-          watch: (key: string, cb: (v: unknown) => void) => {
-            if (!watchers.has(key)) watchers.set(key, new Set());
-            watchers.get(key)!.add(cb);
-            return () => watchers.get(key)!.delete(cb);
-          },
-        },
-      });
-    },
-    {
-      store: {
-        "local:settings": settings,
-        "local:zkas-experimental-enabled": true,
-      } as Store,
-      account,
-      accountError,
-      state,
-      record,
-    },
-  );
-  await page.route("**/*", async (route) => {
-    if (new URL(route.request().url()).pathname === "/app.js")
-      await route.fulfill({ contentType: "text/javascript", body: script });
-    else
-      await route.fulfill({
-        contentType: "text/html",
-        body: '<div id="root"></div><script src="/app.js"></script>',
-      });
-  });
-  // https: navigator.locks needs a secure context.
-  await page.goto("https://zkas-dashboard.invalid/");
-  return errors;
+  const requests: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("request", (r) => requests.push(r.url()));
+  await page.addInitScript((seed) => {
+    (window as unknown as { __zk: Zk }).__zk = seed;
+  }, zk);
+  await page.goto(`${base}/?${query}`);
+  return { errors, requests };
 }
 
-const calls = (page: Page) =>
-  page.evaluate(() => (window as unknown as { __calls: string[] }).__calls);
+const win = <T>(page: Page, key: string) =>
+  page.evaluate((k) => (window as unknown as Record<string, T>)[k], key);
+const calls = (page: Page) => win<string[]>(page, "__calls");
+const kaspaAddresses = (page: Page) => win<string[]>(page, "__kaspaAddresses");
+const mounted = (page: Page) => win<string[]>(page, "__mounted");
+const writeSettings = (page: Page, patch: Record<string, unknown>) =>
+  page.evaluate((p) => {
+    const w = window as unknown as {
+      __store: (k: string) => Record<string, unknown>;
+      __write: (k: string, v: unknown) => void;
+    };
+    w.__write("local:settings", { ...w.__store("local:settings"), ...p });
+  }, patch);
+const ZKAS = { preview: true, activeChain: "zkas", networkId: "mainnet" };
+const KASPA = { activeChain: "kaspa", networkId: "mainnet" };
 
 const headline = (page: Page) => page.locator("span.text-4xl");
+const status = (page: Page) => page.getByTestId("zkas-status");
 const row = (page: Page) => page.getByTestId("zkas-row");
 const action = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
-// The frame's eye toggle (the Kaspa dashboard's markup, unlabelled).
+// The frame's eye toggle (classic markup, unlabelled).
 const eye = (page: Page) => page.locator("button.mx-auto.p-4");
+// Right half of the account chip: copy icon and chevron.
+const chip = (page: Page) => page.locator("div.rounded-r-lg");
+const banner = (page: Page, text: string) =>
+  page.getByText(text, { exact: true });
+const gear = (page: Page) =>
+  page.getByRole("button", { name: "Manage Assets" });
+// A search result: its name, then "Asset".
+const zkasResult = (page: Page) =>
+  page.getByRole("button", { name: /^ZKAS\b/ });
+const landed = (page: Page) => page.getByTestId("landed");
+const navButton = (page: Page, label: string) =>
+  page.locator(
+    `button[aria-label="${label}"], button[aria-label^="${label}. "]`,
+  );
 
-async function launch() {
-  return chromium.launch({
-    headless: true,
-    executablePath: process.env.KASTLE_TEST_CHROMIUM_EXECUTABLE,
+// Labels of the action row and of the tab row, in order.
+const actionLabels = (page: Page) =>
+  page
+    .locator("div.justify-center.gap-5 > *:not([role=tooltip])")
+    .evaluateAll((els) =>
+      els.map((el) => el.textContent?.trim()).filter(Boolean),
+    );
+const tabLabels = (page: Page) =>
+  page
+    .locator("span.cursor-pointer.border-b-2")
+    .evaluateAll((els) => els.map((el) => el.textContent));
+const tab = (page: Page, name: string) =>
+  page.locator("span.cursor-pointer.border-b-2", { hasText: name });
+
+// Deploy and Mint: the classic div, its tooltip attributes and opacity.
+const kaspaAction = (page: Page, label: string) =>
+  page.locator("div.cursor-pointer.flex-col", { hasText: label });
+
+test("a synced account shows its shielded balance in ZKAS on the classic chrome", async ({
+  page,
+}) => {
+  const { errors } = await open(page);
+  await expect(status(page)).toHaveText("Shielded balance synced");
+  await expect(headline(page)).toHaveText(`${BALANCE} ZKAS`);
+  // Header: chip with copy/chevron, Search assets, settings and lock.
+  await expect(chip(page)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Search assets" }),
+  ).toBeVisible();
+  await expect(
+    page.locator("button:not([aria-label]):has(svg.lucide-settings)"),
+  ).toHaveCount(1);
+  await expect(page.locator("button:has(svg.lucide-lock)")).toHaveCount(1);
+  // The ZKas banner, in the testnet banner's style; no testnet banner, no
+  // fiat headline, no performance row.
+  await expect(banner(page, "ZKas Mainnet · Experimental")).toBeVisible();
+  await expect(banner(page, "You’re in testnet mode")).toHaveCount(0);
+  await expect(headline(page)).not.toContainText("$");
+  await expect(page.locator('[data-tooltip-id="performance"]')).toHaveCount(0);
+  expect(await mounted(page)).toEqual([]);
+  // Actions, tabs and the bottom nav are the classic ones.
+  expect(await actionLabels(page)).toEqual([
+    "Send",
+    "Receive",
+    "Deploy",
+    "Mint",
+  ]);
+  expect(await tabLabels(page)).toEqual(["Assets", "NFT", "Names", "Text"]);
+  await expect(gear(page)).toBeVisible();
+  for (const label of ["Home", "Swap", "Bridge"])
+    await expect(navButton(page, label)).toHaveAttribute("aria-label", label);
+  await expect(action(page, "Send")).toBeEnabled();
+  await expect(action(page, "Receive")).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Refresh" })).toHaveCount(0);
+  // The gear is on Assets only.
+  for (const name of ["NFT", "Names", "Text"]) {
+    await tab(page, name).click();
+    await expect(gear(page)).toHaveCount(0);
+  }
+  await tab(page, "Assets").click();
+  await expect(gear(page)).toBeVisible();
+  // The dashboard never asks for history.
+  expect(await calls(page)).toEqual(["account", "record", "state"]);
+  expect(errors).toEqual([]);
+});
+
+test("the ZKas banner and the testnet banner share one style", async ({
+  page,
+}) => {
+  await open(page);
+  const zkas = await banner(page, "ZKas Mainnet · Experimental").getAttribute(
+    "class",
+  );
+  await page.goto(`${base}/?testnet=1`);
+  await expect(banner(page, "You’re in testnet mode")).toHaveAttribute(
+    "class",
+    zkas!,
+  );
+});
+
+test("Send, Receive and the ZKAS row open their screens; the detail goes back to the dashboard", async ({
+  page,
+}) => {
+  const { errors } = await open(page);
+  await expect(action(page, "Send")).toBeEnabled();
+
+  await action(page, "Send").click();
+  await expect(landed(page)).toHaveText("/zkas/send");
+  await page.getByRole("button", { name: "Go back" }).click();
+
+  await action(page, "Receive").click();
+  await expect(landed(page)).toHaveText("/receive/zkas");
+  await page.getByRole("button", { name: "Go back" }).click();
+
+  // ZKAS is the first row, KAS follows.
+  await expect(row(page)).toBeVisible();
+  const order = await page.evaluate(() => {
+    const zkas = document.querySelector('[data-testid="zkas-row"]')!;
+    const kas = document.querySelector('[data-testid="kas-row"]')!;
+    return !!(
+      zkas.compareDocumentPosition(kas) & Node.DOCUMENT_POSITION_FOLLOWING
+    );
+  });
+  expect(order).toBe(true);
+  expect(await row(page).evaluate((el) => el.tagName)).toBe("BUTTON");
+  await expect(row(page).locator('[data-part="ticker"]')).toHaveText("ZKAS");
+  await expect(row(page).locator('[data-part="balance"]')).toHaveText(BALANCE);
+
+  await row(page).click();
+  await expect(
+    page.getByRole("heading", { name: "Recent activity" }),
+  ).toBeVisible();
+  // The detail asks for history; the dashboard did not.
+  await expect
+    .poll(async () => (await calls(page)).filter((c) => c === "history"))
+    .toEqual(["history"]);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(row(page)).toBeVisible();
+  await expect(action(page, "Send")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("search from the ZKas dashboard finds ZKAS and opens its detail; from Kaspa it does not", async ({
+  page,
+}) => {
+  const { errors } = await open(page);
+  await page.getByRole("button", { name: "Search assets" }).click();
+  await page.getByRole("textbox").fill("zkas");
+  await zkasResult(page).click();
+  await expect(
+    page.getByRole("heading", { name: "Recent activity" }),
+  ).toBeVisible();
+
+  await page.goto(`${base}/?connected=1`);
+  await page.getByRole("button", { name: "Search assets" }).click();
+  await page.getByRole("textbox").fill("zkas");
+  await expect(page.getByText(/No result/i).first()).toBeVisible();
+  await expect(zkasResult(page)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("hidden balances mask the headline and the row; the eye shows them", async ({
+  page,
+}) => {
+  const { errors } = await open(page, "zkas=1&hidden=1");
+  await expect(status(page)).toHaveText("Shielded balance synced");
+  await expect(headline(page)).toHaveText("***** ZKAS");
+  await expect(row(page).locator('[data-part="balance"]')).toHaveText("*****");
+  await expect(row(page)).not.toContainText(BALANCE);
+
+  await eye(page).click();
+  await expect(headline(page)).toHaveText(`${BALANCE} ZKAS`);
+  await expect(row(page).locator('[data-part="balance"]')).toHaveText(BALANCE);
+  expect(
+    await page.evaluate(() =>
+      (window as unknown as { __store: (k: string) => unknown }).__store(
+        "local:settings",
+      ),
+    ),
+  ).toMatchObject({ hideBalances: false });
+
+  await eye(page).click();
+  await expect(headline(page)).toHaveText("***** ZKAS");
+  // The toggle writes settings, a fresh object each time: no reload.
+  await page.waitForTimeout(500);
+  await expect(status(page)).toHaveText("Shielded balance synced");
+  expect(await calls(page)).toEqual(["account", "record", "state"]);
+  expect(errors).toEqual([]);
+});
+
+test("while syncing, Send waits, Receive works and Refresh reloads the state", async ({
+  page,
+}) => {
+  const { errors } = await open(page, "zkas=1", {
+    state: { balanceSompi: SOMPI, synced: false, missingHistory: false },
+  });
+  await expect(status(page)).toHaveText(
+    "ZKas is still syncing. Balance is not final.",
+  );
+  await expect(headline(page)).toHaveText(`${BALANCE} ZKAS`);
+  await expect(action(page, "Send")).toBeDisabled();
+  await expect(action(page, "Receive")).toBeEnabled();
+  const refresh = page.getByRole("button", { name: "Refresh" });
+  await expect(refresh).toBeEnabled();
+  expect((await calls(page)).filter((c) => c === "state")).toHaveLength(1);
+
+  await refresh.click();
+  await expect
+    .poll(async () => (await calls(page)).filter((c) => c === "state"))
+    .toHaveLength(2);
+  await expect(status(page)).toHaveText(
+    "ZKas is still syncing. Balance is not final.",
+  );
+  expect(errors).toEqual([]);
+});
+
+test("while the state loads, Refresh is off and Send and Receive pulse", async ({
+  page,
+}) => {
+  const { errors } = await open(page, "zkas=1", {
+    state: { balanceSompi: SOMPI, synced: false, missingHistory: false },
+    holdState: true,
+  });
+  const refresh = page.getByRole("button", { name: "Refresh" });
+  const pulse = (name: string) => action(page, name).locator("> div");
+  const release = () =>
+    page.evaluate(() =>
+      (window as unknown as { __releaseState: () => void }).__releaseState(),
+    );
+  await expect.poll(() => calls(page)).toEqual(["account", "record", "state"]);
+  await expect(refresh).toBeDisabled();
+  for (const name of ["Send", "Receive"])
+    await expect(pulse(name)).toHaveClass(/animate-pulse/);
+
+  await release();
+  await expect(status(page)).toHaveText(
+    "ZKas is still syncing. Balance is not final.",
+  );
+  await expect(refresh).toBeEnabled();
+  for (const name of ["Send", "Receive"])
+    await expect(pulse(name)).not.toHaveClass(/animate-pulse/);
+
+  // Refresh: off and pulsing again until the new state lands.
+  await refresh.click();
+  await expect
+    .poll(async () => (await calls(page)).filter((c) => c === "state"))
+    .toHaveLength(2);
+  await expect(refresh).toBeDisabled();
+  for (const name of ["Send", "Receive"])
+    await expect(pulse(name)).toHaveClass(/animate-pulse/);
+  await release();
+  await expect(refresh).toBeEnabled();
+  await expect(pulse("Send")).not.toHaveClass(/animate-pulse/);
+  expect(errors).toEqual([]);
+});
+
+test("an unresolved payment blocks Send and Review opens the recovery on the detail", async ({
+  page,
+}) => {
+  const { errors } = await open(page, "zkas=1", {
+    record: {
+      status: "submitting",
+      txid: "ab".repeat(32),
+      selection: { walletId: "w1", accountIndex: 0, network: "mainnet" },
+    },
+  });
+  await expect(status(page)).toHaveText("Shielded balance synced");
+  await expect(action(page, "Send")).toBeDisabled();
+  await expect(
+    page.getByText("A previous ZKas payment needs review before another send."),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Review" }).click();
+  await expect(
+    page.getByRole("button", { name: "I checked history; clear warning" }),
+  ).toBeVisible();
+  await expect(page.getByRole("alert").first()).toContainText(
+    "possibly being submitted",
+  );
+  expect(errors).toEqual([]);
+});
+
+test("a payment record error without a record shows its text", async ({
+  page,
+}) => {
+  await open(page, "zkas=1", {
+    record: {
+      status: "submitting",
+      txid: "ab".repeat(32),
+      selection: { walletId: "other", accountIndex: 0, network: "mainnet" },
+    },
+  });
+  await expect(
+    page.getByText("Selected ZKas account changed. Refresh this screen."),
+  ).toBeVisible();
+  await expect(action(page, "Send")).toBeDisabled();
+});
+
+test("the longest status, Refresh and the notice fit 375 px", async ({
+  page,
+}) => {
+  await open(page, "zkas=1", {
+    state: { balanceSompi: SOMPI, synced: false, missingHistory: true },
+    record: {
+      status: "submitting",
+      txid: "ab".repeat(32),
+      selection: { walletId: "w1", accountIndex: 0, network: "mainnet" },
+    },
+  });
+  await expect(status(page)).toHaveText(
+    "Wallet history is incomplete. Balance is not final.",
+  );
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Review" })).toBeVisible();
+  const fit = await page.evaluate(() => {
+    const popup = document.getElementById("popup")!.getBoundingClientRect();
+    const scroller = document.querySelector(".overflow-y-scroll")!;
+    const out = [
+      ...document.querySelectorAll(
+        '[data-testid="zkas-status"], [data-testid="zkas-status"] ~ *',
+      ),
+    ]
+      .map((el) => el.getBoundingClientRect())
+      .filter((b) => b.left < popup.left || b.right > popup.right);
+    return {
+      width: popup.width,
+      overflow: scroller.scrollWidth - scroller.clientWidth,
+      out: out.length,
+    };
+  });
+  expect(fit).toEqual({ width: 375, overflow: 0, out: 0 });
+});
+
+test("with no ZKas account the dashboard explains and disables both actions", async ({
+  page,
+}) => {
+  // A Ledger: no ZKas account; the classic list and the Ledger gating stay.
+  const { errors } = await open(page, "zkas=1&wallet=ledger", {
+    account: null,
+    accountError: "The selected wallet has no ZKas account",
+  });
+  await expect(status(page)).toHaveText(
+    "The selected wallet has no ZKas account",
+  );
+  await expect(headline(page)).toHaveText("—");
+  await expect(action(page, "Send")).toBeDisabled();
+  await expect(action(page, "Receive")).toBeDisabled();
+  await expect(
+    page.getByText(
+      "Choose a ZKas wallet from the wallet switcher, or import a spending seed in Import Wallet.",
+    ),
+  ).toBeVisible();
+  await expect(row(page)).toHaveCount(0);
+  await expect(page.getByTestId("kas-row")).toBeVisible();
+  for (const label of ["Deploy", "Mint"]) {
+    await expect(kaspaAction(page, label)).toHaveClass(/opacity-40/);
+    await expect(kaspaAction(page, label)).toHaveAttribute(
+      "data-tooltip-content",
+      `Ledger doesn’t support ${label.toLowerCase()} function currently.`,
+    );
+  }
+  for (const label of ["Swap", "Bridge"])
+    await expect(navButton(page, label)).toHaveAttribute(
+      "aria-label",
+      `${label}. Ledger doesn't support ${label} function currently.`,
+    );
+  expect(await calls(page)).toEqual(["account"]);
+  expect(errors).toEqual([]);
+});
+
+test("a spending-seed wallet: ZKAS only, Kaspa actions gated, no Kaspa hook or request gets its address", async ({
+  page,
+}) => {
+  const { errors, requests } = await open(page, "zkas=1&wallet=zkasSeed");
+  await expect(status(page)).toHaveText("Shielded balance synced");
+  // Same chrome.
+  await expect(chip(page)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Search assets" }),
+  ).toBeVisible();
+  await expect(banner(page, "ZKas Mainnet · Experimental")).toBeVisible();
+  expect(await tabLabels(page)).toEqual(["Assets", "NFT", "Names", "Text"]);
+  // Assets is the ZKAS row only, and nothing to manage.
+  await expect(row(page)).toBeVisible();
+  await expect(page.getByTestId("kas-row")).toHaveCount(0);
+  await expect(gear(page)).toHaveCount(0);
+  for (const name of ["NFT", "Names", "Text"]) {
+    await tab(page, name).click();
+    await expect(page.getByText(ZKAS_ONLY, { exact: true })).toBeVisible();
+    await expect(gear(page)).toHaveCount(0);
+  }
+  await tab(page, "Assets").click();
+  // Deploy, Mint, Swap and Bridge are off, with the seed copy.
+  for (const label of ["Deploy", "Mint"]) {
+    await expect(kaspaAction(page, label)).toHaveClass(/opacity-40/);
+    await expect(kaspaAction(page, label)).toHaveAttribute(
+      "data-tooltip-content",
+      `${ZKAS_ONLY} ${label} needs a Kaspa wallet.`,
+    );
+    await kaspaAction(page, label).click();
+  }
+  expect(await win<string[]>(page, "__opened")).toEqual([]);
+  for (const label of ["Swap", "Bridge"]) {
+    await expect(navButton(page, label)).toHaveAttribute(
+      "aria-label",
+      `${label}. ${ZKAS_ONLY} ${label} needs a Kaspa wallet.`,
+    );
+    await expect(navButton(page, label)).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    // aria-disabled: Playwright will not click it, a user still can.
+    await navButton(page, label).dispatchEvent("click");
+    await expect(row(page)).toBeVisible();
+  }
+  // The addresses menu has the ZKas row only.
+  await chip(page).click();
+  await expect(page.getByText("ZKas Mainnet", { exact: true })).toBeVisible();
+  for (const name of ["Kaspa", "Kasplex", "Igra"])
+    await expect(page.getByText(new RegExp(`^${name}`))).toHaveCount(0);
+  await chip(page).click();
+  // Search: no Kaspa candidate, ZKAS still.
+  await page.getByRole("button", { name: "Search assets" }).click();
+  await page.getByRole("textbox").fill("kas");
+  await expect(zkasResult(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: /^KAS\b/ })).toHaveCount(0);
+
+  expect(await kaspaAddresses(page)).toEqual([]);
+  expect(await mounted(page)).toEqual([]);
+  const bare = SEED_ADDRESS.slice("zkas:".length);
+  expect(requests.filter((u) => u.includes(bare))).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("switching networks live: Kaspa makes no ZKas call, ZKas loads once, back on Kaspa none; the tab stays", async ({
+  page,
+}) => {
+  const { errors } = await open(page, "connected=1");
+  await expect(page.getByTestId("kas-row")).toBeVisible();
+  await tab(page, "NFT").click();
+  expect(await calls(page)).toEqual([]);
+
+  await writeSettings(page, ZKAS);
+  await expect(status(page)).toHaveText("Shielded balance synced");
+  await expect(banner(page, "ZKas Mainnet · Experimental")).toBeVisible();
+  expect(await calls(page)).toEqual(["account", "record", "state"]);
+  await expect(tab(page, "NFT")).toHaveClass(/border-cyan-500/);
+
+  await writeSettings(page, KASPA);
+  await expect(banner(page, "ZKas Mainnet · Experimental")).toHaveCount(0);
+  await expect(status(page)).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(await calls(page)).toEqual(["account", "record", "state"]);
+  await expect(tab(page, "NFT")).toHaveClass(/border-cyan-500/);
+  expect(errors).toEqual([]);
+});
+
+test("a switch to Kaspa while the state loads drops the stale result", async ({
+  page,
+}) => {
+  const { errors } = await open(page, "zkas=1&connected=1", {
+    holdState: true,
+  });
+  await expect.poll(() => calls(page)).toEqual(["account", "record", "state"]);
+  await writeSettings(page, KASPA);
+  await expect(banner(page, "ZKas Mainnet · Experimental")).toHaveCount(0);
+  await page.evaluate(() =>
+    (window as unknown as { __releaseState: () => void }).__releaseState(),
+  );
+  await page.waitForTimeout(500);
+  await expect(status(page)).toHaveCount(0);
+  await expect(headline(page)).not.toContainText("ZKAS");
+  await expect(row(page)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("on Kaspa a spending-seed wallet is asked to choose a Kaspa wallet", async ({
+  page,
+}) => {
+  const { errors } = await open(page, "wallet=zkasSeed");
+  await expect(
+    page.getByRole("heading", { name: "Choose a Kaspa wallet" }),
+  ).toBeVisible();
+  expect(await calls(page)).toEqual([]);
+  expect(await kaspaAddresses(page)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("leaving Choose a Kaspa wallet: while the context still holds the seed account, no Kaspa hook mounts", async ({
+  page,
+}) => {
+  const { errors } = await open(page, "wallet=zkasSeed&connected=1");
+  await expect(
+    page.getByRole("heading", { name: "Choose a Kaspa wallet" }),
+  ).toBeVisible();
+  // The switcher picks a recovery-phrase wallet: walletSettings names it, the
+  // context wallet and account are still the seed ones (one commit in the app;
+  // held here until __setWallet).
+  await page.evaluate(() =>
+    (
+      window as unknown as { __selectWallet: (t: string) => void }
+    ).__selectWallet("mnemonic"),
+  );
+  await expect(
+    page.getByRole("heading", { name: "Choose a Kaspa wallet" }),
+  ).toHaveCount(0);
+  const skeleton = page.locator("div.h-\\[54px\\].animate-pulse");
+  await expect(skeleton).toHaveCount(1);
+  await page.waitForTimeout(300);
+  await expect(skeleton).toHaveCount(1);
+  await expect(headline(page)).toHaveCount(0);
+  await expect(page.getByTestId("kas-row")).toHaveCount(0);
+  expect(await mounted(page)).toEqual([]);
+  expect(await kaspaAddresses(page)).toEqual([]);
+  // A Kaspa dashboard: no seed copy, Deploy and Mint not seed-gated.
+  await expect(page.getByText(ZKAS_ONLY, { exact: true })).toHaveCount(0);
+  for (const label of ["Deploy", "Mint"]) {
+    await expect(kaspaAction(page, label)).not.toHaveClass(/opacity-40/);
+    await expect(kaspaAction(page, label)).not.toHaveAttribute(
+      "data-tooltip-content",
+      new RegExp(ZKAS_ONLY),
+    );
+  }
+
+  // The context catches up: the classic dashboard, Kaspa addresses only.
+  await page.evaluate(() =>
+    (window as unknown as { __setWallet: (t: string) => void }).__setWallet(
+      "mnemonic",
+    ),
+  );
+  await expect(page.getByTestId("kas-row")).toBeVisible();
+  await expect(headline(page)).toHaveText("$0.00");
+  await expect(skeleton).toHaveCount(0);
+  expect(await mounted(page)).toEqual([
+    "useTotalBalance",
+    "usePortfolioPerformance",
+  ]);
+  const seen = await kaspaAddresses(page);
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.filter((a) => !a.endsWith(" kaspa:qowner"))).toEqual([]);
+  expect(await calls(page)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a ZKAS recent search shows and opens from the ZKas dashboard, never from Kaspa", async ({
+  page,
+}) => {
+  const { errors } = await open(page, "zkas=1&connected=1");
+  const searchButton = page.getByRole("button", { name: "Search assets" });
+  const recentHeading = page.getByRole("heading", { name: "Recent" });
+  const zkasRecent = page.locator('[data-recent-remove="zkas"]');
+  const kasRecent = page.locator('[data-recent-remove="kas"]');
+  const recentActivity = page.getByRole("heading", { name: "Recent activity" });
+
+  // Pick ZKAS once: it is stored as a recent search.
+  await searchButton.click();
+  await page.getByRole("textbox").fill("zkas");
+  await zkasResult(page).click();
+  await expect(recentActivity).toBeVisible();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(row(page)).toBeVisible();
+
+  // On ZKas it is listed and opens the detail.
+  await searchButton.click();
+  await expect(recentHeading).toBeVisible();
+  await expect(zkasRecent).toHaveCount(1);
+  await zkasResult(page).click();
+  await expect(recentActivity).toBeVisible();
+
+  // On Kaspa (same account, same recents key) it is not listed, though the
+  // list loads: a KAS pick shows next to where it would be.
+  await page.goto(`${base}/?connected=1`);
+  await searchButton.click();
+  await page.getByRole("textbox").fill("kas");
+  await page
+    .getByRole("button", { name: /^KAS\b/ })
+    .first()
+    .click();
+  await expect(landed(page)).toHaveText("/kas-asset");
+  await page.getByRole("button", { name: "Go back" }).click();
+  await searchButton.click();
+  await expect(recentHeading).toBeVisible();
+  await expect(kasRecent).toHaveCount(1);
+  await expect(zkasRecent).toHaveCount(0);
+  await expect(zkasResult(page)).toHaveCount(0);
+  // Both are still stored: the filter is in the view, not the store.
+  expect(
+    await page.evaluate(() =>
+      Object.entries(localStorage)
+        .filter(([k]) => k.includes("recentAssetSearches:mainnet:kaspa:"))
+        .flatMap(([, v]) =>
+          (JSON.parse(v) as { id: string }[]).map((i) => i.id),
+        ),
+    ),
+  ).toEqual(["kas", "zkas"]);
+  expect(errors).toEqual([]);
+});
+
+for (const v of [
+  { path: "/swap", screen: "Swap screen" },
+  { path: "/bridge", screen: "Bridge screen" },
+]) {
+  test(`the router sends a spending seed back from ${v.path}`, async ({
+    page,
+  }) => {
+    // The router's own SwapRoute/BridgeRoute (tests/zkas-dashboard/router-guards.tsx).
+    const { errors } = await open(page, `route=${v.path}&zkas=1`);
+    await expect(page.getByTestId("guarded")).toHaveText(v.screen);
+
+    await page.goto(`${base}/?route=${v.path}&zkas=1&wallet=zkasSeed`);
+    await expect(status(page)).toHaveText("Shielded balance synced");
+    await expect(row(page)).toBeVisible();
+    await expect(page.getByTestId("guarded")).toHaveCount(0);
+
+    await page.goto(`${base}/?route=${v.path}&wallet=zkasSeed`);
+    await expect(
+      page.getByRole("heading", { name: "Choose a Kaspa wallet" }),
+    ).toBeVisible();
+    await expect(page.getByTestId("guarded")).toHaveCount(0);
+
+    await page.goto(`${base}/?route=${v.path}&connected=1&wallet=ledger`);
+    await expect(page.getByTestId("kas-row")).toBeVisible();
+    await expect(page.getByTestId("guarded")).toHaveCount(0);
+    expect(await kaspaAddresses(page)).not.toContainEqual(
+      expect.stringContaining("zkas:"),
+    );
+    expect(errors).toEqual([]);
   });
 }
 
-test("a synced account shows its shielded balance in ZKAS with only ZKas actions", async () => {
-  const browser = await launch();
-  try {
-    const page = await browser.newPage();
-    const errors = await open(page);
-    await expect(page.getByRole("status")).toHaveText(
-      "Shielded balance synced",
-    );
-    await expect(headline(page)).toHaveText(`${BALANCE} ZKAS`);
-    await expect(page.getByText("ZKas Mainnet · Experimental")).toBeVisible();
-    await expect(page.getByText("You’re in testnet mode")).toHaveCount(0);
-    // Kaspa-only chrome is absent.
-    await expect(page.getByText("Deploy", { exact: true })).toHaveCount(0);
-    await expect(page.getByText("Mint", { exact: true })).toHaveCount(0);
+for (const v of [
+  { key: "mainnet", query: "connected=1" },
+  { key: "testnet", query: "connected=1&testnet=1" },
+  { key: "Ledger", query: "connected=1&wallet=ledger" },
+]) {
+  test(`Kaspa ${v.key}: the classic dashboard, no ZKas element or call`, async ({
+    page,
+  }) => {
+    const { errors } = await open(page, v.query);
+    await expect(page.getByTestId("kas-row")).toBeVisible();
+    await expect(chip(page)).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Search assets" }),
-    ).toHaveCount(0);
-    for (const tab of ["NFT", "Names", "Text"])
-      await expect(page.getByText(tab, { exact: true })).toHaveCount(0);
-    await expect(page.getByText("Assets", { exact: true })).toBeVisible();
-    // The one asset row: ZKAS with the same balance.
-    await expect(row(page).locator('[data-part="ticker"]')).toHaveText("ZKAS");
-    await expect(row(page).locator('[data-part="balance"]')).toHaveText(
-      BALANCE,
+    ).toBeVisible();
+    expect(await actionLabels(page)).toEqual([
+      "Send",
+      "Receive",
+      "Deploy",
+      "Mint",
+    ]);
+    expect(await tabLabels(page)).toEqual(["Assets", "NFT", "Names", "Text"]);
+    await expect(gear(page)).toBeVisible();
+    await expect(banner(page, "You’re in testnet mode")).toHaveCount(
+      v.key === "testnet" ? 1 : 0,
     );
-    await expect(action(page, "Send")).toBeEnabled();
-    await expect(action(page, "Receive")).toBeEnabled();
-    await expect(page.getByRole("button", { name: "Refresh" })).toHaveCount(0);
-    // The dashboard never asks for history.
-    expect(await calls(page)).toEqual(["account", "record", "state"]);
-    expect(errors).toEqual([]);
-  } finally {
-    await browser.close();
-  }
-});
-
-test("hidden balances mask the headline and the row; the eye shows them", async () => {
-  const browser = await launch();
-  try {
-    const page = await browser.newPage();
-    const errors = await open(page, {
-      settings: { ...SETTINGS, hideBalances: true },
-    });
-    await expect(page.getByRole("status")).toHaveText(
-      "Shielded balance synced",
+    await expect(banner(page, "ZKas Mainnet · Experimental")).toHaveCount(0);
+    await expect(status(page)).toHaveCount(0);
+    await expect(row(page)).toHaveCount(0);
+    await expect(headline(page)).toHaveText("$0.00");
+    await expect(page.locator('[data-tooltip-id="performance"]')).toHaveCount(
+      1,
     );
-    await expect(headline(page)).toHaveText("***** ZKAS");
-    await expect(row(page).locator('[data-part="balance"]')).toHaveText(
-      "*****",
-    );
-    await expect(row(page)).not.toContainText(BALANCE);
-
-    await eye(page).click();
-    await expect(headline(page)).toHaveText(`${BALANCE} ZKAS`);
-    await expect(row(page).locator('[data-part="balance"]')).toHaveText(
-      BALANCE,
-    );
-    expect(
-      await page.evaluate(
-        () =>
-          (window as unknown as { __store: () => Store }).__store()[
-            "local:settings"
-          ],
-      ),
-    ).toMatchObject({ hideBalances: false });
-
-    await eye(page).click();
-    await expect(headline(page)).toHaveText("***** ZKAS");
-    expect(errors).toEqual([]);
-  } finally {
-    await browser.close();
-  }
-});
-
-test("Send, Receive and the ZKAS row open their screens; the detail goes back to the dashboard", async () => {
-  const browser = await launch();
-  try {
-    const page = await browser.newPage();
-    const errors = await open(page);
-    await expect(action(page, "Send")).toBeEnabled();
+    expect(await mounted(page)).toEqual([
+      "useTotalBalance",
+      "usePortfolioPerformance",
+    ]);
 
     await action(page, "Send").click();
-    await expect(page.getByText("ZKas send screen")).toBeVisible();
-    await page.getByRole("link", { name: "Home" }).click();
-
+    await expect(landed(page)).toHaveText("/asset-select");
+    await page.getByRole("button", { name: "Go back" }).click();
     await action(page, "Receive").click();
-    await expect(page.getByText("ZKas receive screen")).toBeVisible();
-    await page.getByRole("link", { name: "Home" }).click();
-
-    await row(page).click();
-    await expect(
-      page.getByRole("heading", { name: "Recent activity" }),
-    ).toBeVisible();
-    await expect(page.getByText("ZKAS", { exact: true })).toBeVisible();
-    await expect(
-      page.getByText("ZKas Mainnet · Experimental", { exact: true }),
-    ).toBeVisible();
-    await expect(page.getByText(ACCOUNT.address)).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Configure ZKas daemon" }),
-    ).toBeVisible();
-    // The detail asks for history; the dashboard did not.
-    await expect
-      .poll(async () => (await calls(page)).filter((c) => c === "history"))
-      .toEqual(["history"]);
-
-    await page.getByRole("button", { name: "Back", exact: true }).click();
-    await expect(row(page)).toBeVisible();
-    await expect(action(page, "Send")).toBeVisible();
+    await expect(landed(page)).toHaveText("/receive/select-address");
+    expect(await calls(page)).toEqual([]);
+    expect(
+      (await kaspaAddresses(page)).filter((a) => a.includes("zkas:")),
+    ).toEqual([]);
     expect(errors).toEqual([]);
-  } finally {
-    await browser.close();
-  }
-});
+  });
+}
 
-test("while syncing, Send waits, Receive works and Refresh reloads the state", async () => {
-  const browser = await launch();
-  try {
-    const page = await browser.newPage();
-    const errors = await open(page, {
-      state: { balanceSompi: SOMPI, synced: false, missingHistory: false },
-    });
-    await expect(page.getByRole("status")).toHaveText(
-      "ZKas is still syncing. Balance is not final.",
-    );
-    await expect(headline(page)).toHaveText(`${BALANCE} ZKAS`);
-    await expect(action(page, "Send")).toBeDisabled();
-    await expect(action(page, "Receive")).toBeEnabled();
-    const refresh = page.getByRole("button", { name: "Refresh" });
-    await expect(refresh).toBeEnabled();
-    expect((await calls(page)).filter((c) => c === "state")).toHaveLength(1);
-
-    await refresh.click();
-    await expect
-      .poll(async () => (await calls(page)).filter((c) => c === "state"))
-      .toHaveLength(2);
-    await expect(page.getByRole("status")).toHaveText(
-      "ZKas is still syncing. Balance is not final.",
-    );
-    expect(errors).toEqual([]);
-  } finally {
-    await browser.close();
-  }
-});
-
-test("an unresolved payment blocks Send and Review opens the recovery on the detail", async () => {
-  const browser = await launch();
-  try {
-    const page = await browser.newPage();
-    const errors = await open(page, {
-      record: {
-        status: "submitting",
-        txid: "ab".repeat(32),
-        selection: { walletId: "w1", accountIndex: 0, network: "mainnet" },
-      },
-    });
-    await expect(page.getByRole("status")).toHaveText(
-      "Shielded balance synced",
-    );
-    await expect(action(page, "Send")).toBeDisabled();
-    await expect(
-      page.getByText(
-        "A previous ZKas payment needs review before another send.",
-      ),
-    ).toBeVisible();
-
-    await page.getByRole("button", { name: "Review" }).click();
-    await expect(
-      page.getByRole("button", { name: "I checked history; clear warning" }),
-    ).toBeVisible();
-    await expect(page.getByRole("alert").first()).toContainText(
-      "possibly being submitted",
-    );
-    expect(errors).toEqual([]);
-  } finally {
-    await browser.close();
-  }
-});
-
-test("with no ZKas account the dashboard explains and disables both actions", async () => {
-  const browser = await launch();
-  try {
-    const page = await browser.newPage();
-    const errors = await open(page, {
-      account: null,
-      accountError: "The selected wallet has no ZKas account",
-    });
-    await expect(page.getByRole("status")).toHaveText(
-      "The selected wallet has no ZKas account",
-    );
-    await expect(headline(page)).toHaveText("—");
-    await expect(action(page, "Send")).toBeDisabled();
-    await expect(action(page, "Receive")).toBeDisabled();
-    await expect(
-      page.getByText(
-        "Choose a ZKas wallet from the wallet switcher, or import a spending seed in Import Wallet.",
-      ),
-    ).toBeVisible();
-    await expect(row(page)).toHaveCount(0);
-    expect(await calls(page)).toEqual(["account"]);
-    expect(errors).toEqual([]);
-  } finally {
-    await browser.close();
-  }
-});
-
-test("the router shows ZKasDashboard on ZKas Mainnet and ZKasAsset at /zkas-asset; ZKas send goes back", () => {
+test("the router mounts WalletDashboard at /dashboard and ZKasAsset at /zkas-asset; ZKas send goes back", () => {
   const router = readFileSync("entrypoints/popup/router.tsx", "utf8");
   expect(router).toContain(
-    "if (isZKasActive(settings, enabled)) return <ZKasDashboard />;",
+    '{ path: "dashboard", element: <WalletDashboard /> }',
   );
   const zkasAsset = router.slice(
     router.indexOf('path: "zkas-asset"'),
@@ -470,6 +797,7 @@ test("the router shows ZKasDashboard on ZKas Mainnet and ZKasAsset at /zkas-asse
   expect(zkasAsset).not.toContain("Navigate");
   // ZKas send's path is unchanged: ordinary popups depend on it.
   expect(router).toContain('path: "zkas/send"');
+  // Swap and Bridge: rendered in "the router sends a spending seed back …".
 
   const send = readFileSync("components/screens/zkas/ZKasSend.tsx", "utf8");
   expect(send).toContain(

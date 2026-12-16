@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { numberToHex } from "viem";
 import kasIcon from "@/assets/images/network-logos/kaspa.svg";
+import zkasIcon from "@/assets/images/network-logos/zkas.svg";
 import AssetSearchPage, {
   type AssetSearchItem,
 } from "@/ui/popup/asset-search/AssetSearchPage";
@@ -13,6 +14,7 @@ import useKrc20Logo from "@/hooks/kasplex/useKrc20Logo";
 import useKcc20Tokens from "@/lib/kcc20/useKcc20Tokens";
 import useErc20Assets from "@/hooks/evm/useErc20Assets";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
+import useKaspaAccount from "@/hooks/wallet/useKaspaAccount";
 import { useFeatureFlags } from "@/hooks/useFeatureFlags.ts";
 import {
   TESTNET_SUPPORTED_EVM_L2_CHAINS,
@@ -62,6 +64,8 @@ function routeFor(id: string) {
       return `/erc20-asset/${rest[0]}/${rest[1]}`;
     case "evm-kas":
       return `/evm-asset/${rest[0]}`;
+    case "zkas":
+      return "/zkas-asset";
     default:
       return undefined;
   }
@@ -73,8 +77,13 @@ const evmNetwork = (chainName: string): NetworkType =>
 export default function AssetSearch() {
   const navigate = useNavigate();
   const [settings] = useSettings();
-  const { account, wallet } = useWalletManager();
-  const address = account?.address;
+  const { wallet } = useWalletManager();
+  // No Kaspa account (a spending seed): no Kaspa candidate, and its address
+  // reaches no Kaspa indexer.
+  const address = useKaspaAccount()?.address;
+  // Opened from the ZKas Mainnet dashboard: ZKAS is a candidate too.
+  const zkas =
+    (useLocation().state as { zkas?: boolean } | null)?.zkas === true;
   const [query, setQuery] = useState("");
 
   const { data: krc20Tokens, isLoading: krc20Loading } =
@@ -113,6 +122,12 @@ export default function AssetSearch() {
   const candidates = useMemo(() => {
     const list: { item: AssetSearchItem; labels: (string | undefined)[] }[] =
       [];
+    if (zkas)
+      list.push({
+        item: { id: "zkas", name: "ZKAS", kind: "asset", logo: zkasIcon },
+        labels: ["ZKAS"],
+      });
+    if (!address) return list;
     list.push({
       item: {
         id: "kas",
@@ -181,6 +196,8 @@ export default function AssetSearch() {
     }
     return list;
   }, [
+    zkas,
+    address,
     evmChains,
     krc20Tokens,
     krc20Labels,
@@ -210,9 +227,10 @@ export default function AssetSearch() {
     () => new Map(candidates.map(({ item }) => [item.id, item])),
     [candidates],
   );
-  // A KCC-20 id opens only while the current list holds it (kill switch, Ledger).
+  // A KCC-20 id opens only while the current list holds it (kill switch,
+  // Ledger); ZKAS only from the ZKas dashboard.
   const isAvailable = (id: string) =>
-    !id.startsWith("kcc20:") || itemsById.has(id);
+    (!id.startsWith("kcc20:") && id !== "zkas") || itemsById.has(id);
 
   // Recents draw from the current list (live name/logo); the stored snapshot
   // only stands in for an id the list does not hold.
@@ -221,7 +239,10 @@ export default function AssetSearch() {
       recent.flatMap((stored) => {
         const live = itemsById.get(stored.id);
         if (live) return [live];
-        return stored.id.startsWith("kcc20:") ? [] : [stored];
+        // KCC-20 and ZKAS open only while the current list holds them.
+        return stored.id.startsWith("kcc20:") || stored.id === "zkas"
+          ? []
+          : [stored];
       }),
     [recent, itemsById],
   );
