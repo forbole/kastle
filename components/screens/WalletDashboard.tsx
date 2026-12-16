@@ -5,6 +5,7 @@ import { SideMenu } from "@/components/side-menu/SideMenu";
 import { useSettings } from "@/hooks/useSettings";
 import useStorageState from "@/hooks/useStorageState";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
+import useResumeZKasConnect from "@/hooks/useResumeZKasConnect";
 import { isZKasActive, ZKAS_EXPERIMENTAL_KEY } from "@/lib/wallet-network";
 
 export function ChooseKaspaWallet() {
@@ -46,6 +47,8 @@ export function ChooseKaspaWallet() {
  * settings, the experimental flag and the wallet, so nothing loads twice.
  */
 export default function WalletDashboard() {
+  // A ZKas setup the permission prompt interrupted finishes here.
+  useResumeZKasConnect();
   const [settings, , isLoading] = useSettings();
   const [enabled, , gateLoading] = useStorageState<boolean | null>(
     ZKAS_EXPERIMENTAL_KEY,

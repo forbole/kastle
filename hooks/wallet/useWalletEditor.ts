@@ -7,6 +7,7 @@ import {
   WalletSecretCleanupError,
 } from "@/lib/wallet-lifecycle";
 import { forgetZKasWalletOnDaemons } from "@/lib/zkas/popup-client";
+import { renameWalletIn, setLegacyIn } from "@/lib/wallet-settings-updates";
 
 export default function useWalletEditor() {
   const { walletSettings, setWalletSettings } = useWalletManager();
@@ -21,10 +22,7 @@ export default function useWalletEditor() {
       throw new Error("Wallet not found");
     }
 
-    wallet.isLegacyWalletEnabled = enabled;
-    await setWalletSettings({
-      ...walletSettings,
-    });
+    await setWalletSettings((prev) => setLegacyIn(prev, walletId, enabled));
   };
 
   // Function to rename a wallet
@@ -38,12 +36,7 @@ export default function useWalletEditor() {
       return;
     }
 
-    wallet.name = newName;
-
-    await setWalletSettings({
-      ...walletSettings,
-      wallets: [...walletSettings.wallets],
-    });
+    await setWalletSettings((prev) => renameWalletIn(prev, walletId, newName));
   };
 
   // Function to remove a wallet. ZKas daemons are asked to delete the

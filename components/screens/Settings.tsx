@@ -25,6 +25,7 @@ import {
 import useStorageState from "@/hooks/useStorageState";
 import { hasConfiguredZKasDaemon } from "@/lib/zkas/setup";
 import ZKasDaemonConsent from "@/components/zkas/ZKasDaemonConsent";
+import useResumeZKasConnect from "@/hooks/useResumeZKasConnect";
 
 export const explorerTxLinks = {
   [NetworkType.Mainnet]: "https://explorer.kaspa.org/txs/",
@@ -48,6 +49,7 @@ export const restApis = {
 };
 
 export default function Settings() {
+  useResumeZKasConnect();
   const [networkDropdownOpen, setNetworkDropdownOpen] = useState(false);
   const [lockAfterDropdownOpen, setLockAfterDropdownOpen] = useState(false);
   const [currencyDropdownOpen, setCurrencyDropdownOpen] = useState(false);

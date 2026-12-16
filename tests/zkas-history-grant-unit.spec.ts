@@ -78,8 +78,9 @@ test("Connect requests both source hosts from its click before switching network
     new URL("../hooks/useZKasDaemonSetup.ts", import.meta.url),
     "utf8",
   );
+  // From the click (start) through connect to the switch (finish).
   const connect = source.slice(
-    source.indexOf("const connect ="),
+    source.indexOf("const start ="),
     source.indexOf("return { connect"),
   );
   expect(connect).toContain("getZKasDaemonOriginPattern(daemonUrl)");

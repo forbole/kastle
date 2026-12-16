@@ -24,6 +24,7 @@ import {
   migrateWalletSettings,
 } from "@/lib/migrations/wallet-settings";
 import { withWalletSettingsLock } from "@/lib/wallet-settings-storage";
+import { markBackedIn } from "@/lib/wallet-settings-updates";
 
 export const WALLET_SETTINGS = "local:wallet-settings";
 const KASPA_BALANCES_KEY = "local:kaspa-balances";
@@ -180,9 +181,7 @@ export function WalletManagerProvider({ children }: { children: ReactNode }) {
       throw new Error("Wallet not found");
     }
 
-    wallet.backed = true;
-
-    await setWalletSettings({ ...walletSettings });
+    await setWalletSettings((prev) => markBackedIn(prev, walletId));
   };
 
   const resetWallet = async () => {

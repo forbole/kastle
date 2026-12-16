@@ -236,12 +236,15 @@ test("first mnemonic import saves locally without a daemon and offers pending re
           .__pendingNotice?.message,
     );
     expect(pending).toMatch(/registration pending/i);
-    await flow.page.evaluate(() =>
-      (
-        window as typeof window & { __pendingNotice: { onClick: () => void } }
-      ).__pendingNotice.onClick(),
-    );
-    await expect(flow.page.getByText("ZKas settings")).toBeVisible();
+    // The notice carries no shortcut: daemon settings live in Settings only.
+    expect(
+      await flow.page.evaluate(
+        () =>
+          typeof (
+            window as typeof window & { __pendingNotice: { onClick?: unknown } }
+          ).__pendingNotice.onClick,
+      ),
+    ).toBe("undefined");
   } finally {
     await flow.close();
   }

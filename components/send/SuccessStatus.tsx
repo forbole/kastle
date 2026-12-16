@@ -10,18 +10,30 @@ import { NetworkType } from "@/contexts/SettingsContext.tsx";
 import { useTokenInfo } from "@/hooks/kasplex/useTokenInfo";
 
 interface SuccessProps {
+  // A chain with no explorer here (ZKAS): null hides "View in explorer".
+  explorerTxLink?: string | null;
   transactionIds?: string[] | undefined;
   // A token transfer whose form carries no opData (KCC-20).
   token?: { name: string };
+  // Print each transaction ID (wrapped), for a chain with no explorer here.
+  showTransactionIds?: boolean;
 }
 
-export const SuccessStatus = ({ transactionIds, token }: SuccessProps) => {
+export const SuccessStatus = ({
+  transactionIds,
+  token,
+  explorerTxLink: explorerOverride,
+  showTransactionIds = false,
+}: SuccessProps) => {
   const navigate = useNavigate();
   const { watch } = useFormContext<KasSendForm | TokenOperationFormData>();
   const { networkId } = useRpcClientStateful();
   const formFields = watch();
 
-  const explorerTxLink = explorerTxLinks[networkId ?? NetworkType.Mainnet];
+  const explorerTxLink =
+    explorerOverride === undefined
+      ? explorerTxLinks[networkId ?? NetworkType.Mainnet]
+      : explorerOverride;
 
   const onClose = () => {
     navigate("/dashboard");
@@ -82,8 +94,17 @@ export const SuccessStatus = ({ transactionIds, token }: SuccessProps) => {
               Success
             </span>
             <span className="px-10 text-sm text-gray-400">{description}</span>
+            {showTransactionIds &&
+              transactionIds?.map((id) => (
+                <span
+                  key={id}
+                  className="break-all px-2 font-mono text-xs text-gray-400"
+                >
+                  Transaction ID: {id}
+                </span>
+              ))}
           </div>
-          {transactionIds?.length !== 0 && (
+          {explorerTxLink !== null && transactionIds?.length !== 0 && (
             <button
               type="button"
               className="flex items-center gap-2"

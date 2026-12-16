@@ -94,8 +94,8 @@ export default function ZKasDaemonConsent({
         <HostedDaemonTerms className="ml-4 list-disc text-xs" />
         <p className="text-xs text-daintree-400">
           Your browser will ask to let Kastle reach {daemonHost} and {indexHost}{" "}
-          (transaction history). To use your own service, cancel and open
-          Settings → ZKas daemon.
+          (transaction history); if that closes Kastle, reopen it to finish. To
+          use your own service, cancel and open Settings → ZKas daemon.
         </p>
       </div>
     </TermsSheet>

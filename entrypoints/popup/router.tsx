@@ -102,7 +102,7 @@ import Erc721 from "@/components/screens/ERC721";
 import Erc721Transfer from "@/components/screens/Erc721Transfer";
 import ZKasAsset from "@/components/screens/zkas/ZKasAsset";
 import ZKasReceive from "@/components/screens/zkas/ZKasReceive";
-import ZKasSend from "@/components/screens/zkas/ZKasSend";
+import ZKasSend from "@/components/send/zkas-send/ZKasSend";
 import ZKasSettings from "@/components/screens/zkas/ZKasSettings";
 import ZKasConnect from "@/components/screens/browser-api/zkas/ZKasConnect";
 import ZKasDappSend from "@/components/screens/browser-api/zkas/ZKasDappSend";
