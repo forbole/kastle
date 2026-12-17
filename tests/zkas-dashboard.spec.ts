@@ -364,6 +364,9 @@ test("while syncing, Send waits, Receive works, the message shows and there is n
 test("the state reloads when the dashboard opens again, with no timer", async ({
   page,
 }) => {
+  // A fake clock: a minute can pass in the page at once, so a timer of any
+  // period up to a minute would reload the state.
+  await page.clock.install();
   const { errors } = await open(page, "zkas=1", {
     state: { balanceSompi: SOMPI, synced: false, missingHistory: false },
   });
@@ -372,15 +375,21 @@ test("the state reloads when the dashboard opens again, with no timer", async ({
   await expect(status(page)).toHaveText(
     "ZKas is still syncing. Balance is not final.",
   );
-  // No polling while the dashboard stays open.
-  await page.waitForTimeout(1500);
+  // No polling while the dashboard stays open: a minute passes, no reload.
+  await page.clock.runFor(60_000);
   expect(await states()).toBe(1);
+  await expect(status(page)).toHaveText(
+    "ZKas is still syncing. Balance is not final.",
+  );
   // Leave (Receive) and come back: the dashboard mounts again and reloads.
   await action(page, "Receive").click();
   await expect(landed(page)).toHaveText("/receive/zkas");
   await page.getByRole("button", { name: "Go back" }).click();
-  await expect(status(page)).toBeVisible();
   await expect.poll(states).toBe(2);
+  // The reloaded state renders: the syncing text, not the loading one.
+  await expect(status(page)).toHaveText(
+    "ZKas is still syncing. Balance is not final.",
+  );
   await expect(refresh(page)).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -449,7 +458,7 @@ test("a payment record error without a record shows its text", async ({
     },
   });
   await expect(
-    page.getByText("Selected ZKas account changed. Refresh this screen."),
+    page.getByText("Selected ZKas account changed. Reopen Kastle."),
   ).toBeVisible();
   await expect(action(page, "Send")).toBeDisabled();
 });

@@ -75,9 +75,7 @@ export default function useZKasAccountState({
               record.selection.accountIndex !== account.accountIndex ||
               record.selection.network !== account.network)
           ) {
-            throw new Error(
-              "Selected ZKas account changed. Refresh this screen.",
-            );
+            throw new Error("Selected ZKas account changed. Reopen Kastle.");
           }
           setPaymentRecord(record);
         } catch (cause) {

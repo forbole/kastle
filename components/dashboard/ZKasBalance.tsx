@@ -15,8 +15,8 @@ import useCurrencyValue from "@/hooks/useCurrencyValue.ts";
  * the line under it: the 24h performance as on Kaspa, then the account status
  * (screen-reader only once final) and the payment-recovery notice. No manual
  * Refresh, as elsewhere in the extension: the state reloads when the screen
- * opens. Only the global KAS price is read: no Kaspa account
- * hook, so a spending-seed wallet's `zkas:` address never reaches one.
+ * opens. Only the global KAS price is read: no Kaspa account hook, so a
+ * spending-seed wallet's `zkas:` address never reaches one.
  */
 export default function ZKasBalance({
   hidden,
