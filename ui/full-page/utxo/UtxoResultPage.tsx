@@ -5,26 +5,30 @@ import Button from "@/ui/general/Button";
 import PageHeader from "@/ui/general/PageHeader";
 import UtxoPageFrame from "@/ui/full-page/utxo/UtxoPageFrame";
 
-export interface UtxoResultPageProps {
-  variant: "success" | "error";
-  /** Success message: "Combined N UTXOs into 1". */
-  combinedCount?: number;
+interface UtxoResultCallbacks {
   /** Success: opens the transaction in the explorer. */
   onViewTx?: () => void;
   /** Error: runs the combine again. */
   onRetry?: () => void;
+  /** Error: when set, a "Copy logs" text button shows under the message. */
+  onCopyLogs?: () => void;
   onBack?: () => void;
 }
 
+export type UtxoResultPageProps = UtxoResultCallbacks &
+  (
+    | {
+        variant: "success";
+        /** Success message: "Combined N UTXOs into 1". Required: there is no sample value. */
+        combinedCount: number;
+      }
+    | { variant: "error"; combinedCount?: never }
+  );
+
 /** End page of the combine flow. Same layout as the Deploy & Mint result. */
-export default function UtxoResultPage({
-  variant,
-  combinedCount = 3,
-  onViewTx,
-  onRetry,
-  onBack,
-}: UtxoResultPageProps) {
-  const isSuccess = variant === "success";
+export default function UtxoResultPage(props: UtxoResultPageProps) {
+  const { onBack } = props;
+  const isSuccess = props.variant === "success";
   return (
     <UtxoPageFrame heightClass="h-[608px]">
       <PageHeader
@@ -47,18 +51,27 @@ export default function UtxoResultPage({
             {isSuccess ? "Success" : "UTXOs not combined"}
           </p>
           <p className="text-sm text-daintree-400">
-            {isSuccess
-              ? `Combined ${combinedCount} UTXOs into 1`
+            {props.variant === "success"
+              ? `Combined ${props.combinedCount} UTXOs into 1`
               : "Your KAS is still in this wallet."}
           </p>
-          {isSuccess && (
+          {props.variant === "success" && (
             <button
               type="button"
-              onClick={onViewTx}
+              onClick={props.onViewTx}
               className="flex items-center gap-2 px-3 py-2.5 text-[15px] font-semibold text-icy-blue-400"
             >
               View in explorer
               <ExternalLink aria-hidden="true" className="size-3.5" />
+            </button>
+          )}
+          {props.variant === "error" && props.onCopyLogs && (
+            <button
+              type="button"
+              onClick={props.onCopyLogs}
+              className="flex min-h-[44px] items-center justify-center text-sm font-semibold text-icy-blue-400"
+            >
+              Copy logs
             </button>
           )}
         </div>
@@ -73,12 +86,12 @@ export default function UtxoResultPage({
             Back to extension
           </button>
         )}
-        {isSuccess ? (
+        {props.variant === "success" ? (
           <Button size="lg" onClick={onBack}>
             Back to extension
           </Button>
         ) : (
-          <Button size="lg" onClick={onRetry}>
+          <Button size="lg" onClick={props.onRetry}>
             Try again
           </Button>
         )}

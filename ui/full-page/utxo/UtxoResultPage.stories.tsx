@@ -14,6 +14,7 @@ const meta = {
     onBack: { action: "back" },
     onViewTx: { action: "viewTx" },
     onRetry: { action: "retry" },
+    onCopyLogs: { action: "copyLogs" },
   },
 } satisfies Meta<typeof UtxoResultPage>;
 
@@ -27,3 +28,8 @@ export const Success: Story = {
 
 /** The combine failed; the KAS is still in the wallet. */
 export const Fail: Story = { args: { variant: "error" } };
+
+/** With a log handler wired, "Copy logs" shows under the message. */
+export const FailWithCopyLogs: Story = {
+  args: { variant: "error", onCopyLogs: () => undefined },
+};
