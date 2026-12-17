@@ -33,3 +33,20 @@ export const ShownHidden: Story = {
     return <Wrapper />;
   },
 };
+
+/** On a lighter row (bg-white/10) the off track is lifted so it stays visible. */
+export const OnRow: Story = {
+  render: () => {
+    function Wrapper() {
+      const [a, setA] = useState(false);
+      const [b, setB] = useState(true);
+      return (
+        <div className="flex gap-4 rounded-xl border border-daintree-700 bg-white/10 p-4">
+          <Switch checked={a} onChange={setA} label="Off" tone="onRow" />
+          <Switch checked={b} onChange={setB} label="On" tone="onRow" />
+        </div>
+      );
+    }
+    return <Wrapper />;
+  },
+};

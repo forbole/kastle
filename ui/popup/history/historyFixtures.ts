@@ -139,6 +139,40 @@ export const KCC20_RECORDS: HistoryRecord[] = [
 export const designedRow = (r: HistoryRecord) =>
   r.family === "krc20" ? KRC20_EXTRAS : COMMON_EXTRAS;
 
+// A combine: your own coins moved into one, so it reads as a self row.
+export const COMBINED_RECORDS: HistoryRecord[] = [
+  record({
+    id: "combined",
+    kind: "self",
+    direction: "self",
+    family: "kas",
+    amount: {
+      value: { raw: "3120000000", decimals: 8, symbol: "KAS" },
+      quality: "exact",
+    },
+    time: { value: NOW - 600_000, quality: "exact" },
+  }),
+  record({
+    id: "in",
+    family: "kas",
+    amount: {
+      value: { raw: "50000000", decimals: 8, symbol: "KAS" },
+      quality: "exact",
+    },
+  }),
+];
+
+export const combinedRow = (r: HistoryRecord) =>
+  r.id === "combined"
+    ? {
+        ...COMMON_EXTRAS,
+        logo: kasIcon,
+        titleText: "Combined UTXOs",
+        amountText: "31.20 KAS",
+        fiatText: "Fee 0.00062 KAS",
+      }
+    : { ...COMMON_EXTRAS, logo: kasIcon };
+
 // iKAS-like EVM rows: no price, so no fiat line and the amount sits on line 1.
 export const NO_PRICE_RECORDS: HistoryRecord[] = [
   record({
