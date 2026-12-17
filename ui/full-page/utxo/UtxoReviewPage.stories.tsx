@@ -65,5 +65,10 @@ export const TwoAddresses: Story = {
   },
 };
 
+/** Raw Details starts open, showing inputs, outputs, fee and mass. */
+export const RawDetailsExpanded: Story = {
+  args: { isRawDetailsInitiallyOpen: true },
+};
+
 /** Busy state: the button reads "Combining…" and is disabled. */
 export const Loading: Story = { args: { state: "loading" } };

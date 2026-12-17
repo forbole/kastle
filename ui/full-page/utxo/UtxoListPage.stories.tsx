@@ -67,6 +67,20 @@ export const ThreeSelected: Story = {
   args: { initialSelectedIds: THREE_SELECTED_IDS },
 };
 
+/** One coin ticked: the footer asks for at least 2 and Review is disabled. */
+export const OneSelected: Story = {
+  args: { initialSelectedIds: ["a2"] },
+};
+
+/** Every available coin ticked: the Total and group checkboxes are fully ticked. */
+export const AllAvailableSelected: Story = {
+  args: {
+    initialSelectedIds: ADDRESS_A.utxos
+      .filter((u) => !u.status)
+      .map((u) => u.id),
+  },
+};
+
 /** One coin, no toolbar. */
 export const NothingToCombine: Story = {
   args: {
