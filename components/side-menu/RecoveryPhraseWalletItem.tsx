@@ -1,6 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import { WalletInfo } from "@/contexts/WalletManagerContext.tsx";
-import AccountItem from "./AccountItem";
+import AccountItem, { type ZKasAccountView } from "./AccountItem";
 import WalletHeader from "./WalletHeader";
 import useAccountManager from "@/hooks/wallet/useAccountManager";
 import useAnalytics from "@/hooks/useAnalytics";
@@ -9,12 +9,15 @@ interface RecoveryPhraseWalletItemProps {
   wallet: WalletInfo;
   onClose: () => void;
   onSelectAccount?: (walletId: string, accountIndex: number) => Promise<void>;
+  /** ZKas mode: the wallet's ZKas accounts by index; only these are listed. */
+  zkasAccounts?: Map<number, ZKasAccountView>;
 }
 
 export const RecoveryPhraseWalletItem = ({
   wallet,
   onClose,
   onSelectAccount,
+  zkasAccounts,
 }: RecoveryPhraseWalletItemProps) => {
   const navigate = useNavigate();
   const { addAccount } = useAccountManager();
@@ -52,15 +55,20 @@ export const RecoveryPhraseWalletItem = ({
         {/* Account item */}
         <div className="hs-accordion-content w-full overflow-hidden transition-[height] duration-300">
           <div className="flex flex-col items-stretch gap-3">
-            {wallet.accounts.map((account) => (
-              <AccountItem
-                key={account.index}
-                walletId={wallet.id}
-                account={account}
-                onClose={onClose}
-                onSelectAccount={onSelectAccount}
-              />
-            ))}
+            {wallet.accounts
+              .filter(
+                (account) => !zkasAccounts || zkasAccounts.has(account.index),
+              )
+              .map((account) => (
+                <AccountItem
+                  key={account.index}
+                  walletId={wallet.id}
+                  account={account}
+                  onClose={onClose}
+                  onSelectAccount={onSelectAccount}
+                  zkas={zkasAccounts?.get(account.index)}
+                />
+              ))}
 
             {/* Add account */}
             <button

@@ -129,10 +129,10 @@ test("details use the shared token send layout: Send header, recipient, balance 
         ),
       );
   await expect.poll(marks).toEqual([true, true]);
-  // Fiat field: no ZKAS price, so it reads 0.
+  // Fiat field: ZKAS is pegged 1:1 to KAS (stub price $0.1), so 2 ZKAS is $0.2.
   await expect(page.getByText("USD", { exact: true })).toBeVisible();
   await amount(page).fill("2");
-  await expect(page.locator('input[name="amountFiat"]')).toHaveValue("0");
+  await expect(page.locator('input[name="amountFiat"]')).toHaveValue("0.2");
   // Fee: the approved ceiling.
   await expect(page.getByText("Fee", { exact: true })).toBeVisible();
   await expect(page.getByText("Max 0.03 ZKAS", { exact: true })).toBeVisible();
@@ -294,6 +294,9 @@ test("confirm shows the ZKas sender and recipient; Confirm sends with the fee ce
   await expect(page.getByText("ZKAS", { exact: true })).toBeVisible();
   await expect(page.getByText("1.5", { exact: true })).toBeVisible();
   await expect(page.getByText("Max 0.03 ZKAS", { exact: true })).toBeVisible();
+  // Fiat at the KAS price (stub $0.1): 1.5 ZKAS and the 0.03 ZKAS ceiling.
+  await expect(page.getByText("$0.15", { exact: true })).toBeVisible();
+  await expect(page.getByText("$0.003", { exact: true })).toBeVisible();
 
   // Back keeps the details; Next returns to confirm.
   await page.getByRole("button", { name: "Back" }).click();

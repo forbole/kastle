@@ -6,6 +6,7 @@ import type { ZKasHistory } from "@/lib/zkas/client";
 import type { ZKasPaymentRecord } from "@/lib/zkas/payment-journal";
 import { formatZkasAmount } from "@/lib/zkas/amount";
 import { historyDetailLabels } from "@/lib/zkas/history-detail";
+import { approxFiat } from "@/lib/history/fiat";
 
 type Row = ZKasHistory["rows"][number];
 type PendingSpend = NonNullable<ZKasHistory["pendingOutgoing"]>[number];
@@ -34,6 +35,17 @@ const amount = (
     ? NONE
     : { value: { raw: sompi, decimals: DECIMALS, symbol: SYMBOL }, quality };
 
+type Opts = {
+  hidden: boolean;
+  /** USD per ZKAS: the KAS price, as ZKAS is pegged 1:1 to KAS. */
+  usdPrice?: number;
+};
+
+// Fiat of a shown amount at the current price, hence approximate; none while
+// balances are hidden.
+const fiat = (sompi: string | undefined, { hidden, usdPrice }: Opts) =>
+  hidden ? NONE : approxFiat(sompi, DECIMALS, usdPrice);
+
 const base = (
   over: Pick<
     HistoryRecord,
@@ -43,7 +55,6 @@ const base = (
 ): HistoryRecord => ({
   family: "zkas",
   kasLeg: NONE,
-  // No price source for ZKAS.
   fiat: NONE,
   time: NONE,
   counterparty: NONE,
@@ -54,10 +65,8 @@ const base = (
 });
 
 /** A row the daemon reports: sent, or received / coinbase. */
-export function fromZKasRow(
-  row: Row,
-  { hidden }: { hidden: boolean },
-): ZKasHistoryEntry {
+export function fromZKasRow(row: Row, opts: Opts): ZKasHistoryEntry {
+  const { hidden } = opts;
   const sent = row.kind === "sent";
   const labels = historyDetailLabels(row);
   const feeKnown = !(
@@ -92,6 +101,7 @@ export function fromZKasRow(
       kind: sent ? "send" : "receive",
       direction: sent ? "out" : "in",
       amount: amount(row.amountSompiExact, hidden),
+      fiat: fiat(row.amountSompiExact, opts),
       time:
         row.timestamp > 0 && Number.isFinite(row.timestamp)
           ? { value: row.timestamp, quality: "exact" }
@@ -118,8 +128,9 @@ export function fromZKasRow(
 export function fromZKasPendingSpend(
   spend: PendingSpend,
   index: number,
-  { hidden }: { hidden: boolean },
+  opts: Opts,
 ): ZKasHistoryEntry {
+  const { hidden } = opts;
   return {
     record: base({
       id: `pending-${spend.txid}-${index}`,
@@ -128,6 +139,7 @@ export function fromZKasPendingSpend(
       direction: "out",
       // The input note's value, which may differ from what was paid.
       amount: amount(spend.amountSompiExact, hidden, "approximate"),
+      fiat: fiat(spend.amountSompiExact, opts),
       status: "pending",
     }),
     rows: [
@@ -182,7 +194,7 @@ export function fromZKasPayment(
 export function zkasHistoryEntries(
   history: ZKasHistory | undefined,
   payment: ZKasPaymentRecord | null | undefined,
-  opts: { hidden: boolean },
+  opts: Opts,
 ): ZKasHistoryEntry[] {
   const pending = (history?.pendingOutgoing ?? []).map((spend, index) =>
     fromZKasPendingSpend(spend, index, opts),

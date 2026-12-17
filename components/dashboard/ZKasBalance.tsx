@@ -1,14 +1,25 @@
 import { useNavigate } from "react-router-dom";
 import ZKasPaymentNotice from "@/components/zkas/ZKasPaymentNotice";
+import {
+  BalanceSkeleton,
+  PerformanceLine,
+} from "@/components/dashboard/KaspaBalance";
+import { formatHoldingUsd, symbolForCurrencyCode } from "@/lib/utils.ts";
+import { zkasToFloat } from "@/lib/zkas/amount";
+import { performanceOf } from "@/lib/performance";
+import useZKasPrice from "@/hooks/useZKasPrice";
+import useCurrencyValue from "@/hooks/useCurrencyValue.ts";
 
 /**
- * The shielded ZKAS balance and the line under it: the account status,
- * Refresh while it is not final, and the payment-recovery notice. ZKAS has no
- * price source, so there is no fiat value and no 24h performance.
+ * The ZKAS balance in the selected currency (ZKAS is pegged 1:1 to KAS) and
+ * the line under it: the 24h performance as on Kaspa, then the account status
+ * (screen-reader only once final), Refresh while it is not final, and the
+ * payment-recovery notice. Only the global KAS price is read: no Kaspa account
+ * hook, so a spending-seed wallet's `zkas:` address never reaches one.
  */
 export default function ZKasBalance({
   hidden,
-  balance,
+  balanceSompi,
   message,
   ready,
   loading,
@@ -16,8 +27,8 @@ export default function ZKasBalance({
   onRefresh,
 }: {
   hidden: boolean;
-  /** Formatted ZKAS amount; undefined until the state loads. */
-  balance?: string;
+  /** The shielded balance; undefined until the state loads. */
+  balanceSompi?: bigint;
   message: string;
   ready: boolean;
   loading: boolean;
@@ -26,23 +37,42 @@ export default function ZKasBalance({
   onRefresh: () => void;
 }) {
   const navigate = useNavigate();
+  const { price, lastDayPrice } = useZKasPrice();
+  const zkas = balanceSompi === undefined ? 0 : zkasToFloat(balanceSompi);
+  const { amount, code: currencyCode } = useCurrencyValue(zkas * price);
+  const { performance, performanceInPercent } = performanceOf(
+    zkas * price,
+    zkas * lastDayPrice,
+  );
+
   return (
     <>
-      <div className="relative flex items-center">
-        <span className="text-center text-4xl font-semibold text-white">
-          {hidden
-            ? "***** ZKAS"
-            : balance === undefined
+      {balanceSompi === undefined && loading ? (
+        BalanceSkeleton
+      ) : (
+        <div className="relative flex items-center">
+          <span className="text-center text-4xl font-semibold text-white">
+            {balanceSompi === undefined
               ? "—"
-              : `${balance} ZKAS`}
-        </span>
-      </div>
+              : hidden
+                ? `${symbolForCurrencyCode(currencyCode)}*****`
+                : formatHoldingUsd(amount, currencyCode)}
+          </span>
+        </div>
+      )}
 
       <div className="flex min-h-[44px] flex-col items-center gap-2 pt-2 text-center text-sm">
+        {!hidden && balanceSompi !== undefined && (
+          <PerformanceLine
+            performance={performance}
+            performanceInPercent={performanceInPercent}
+            currencyCode={currencyCode}
+          />
+        )}
         <p
           role="status"
           data-testid="zkas-status"
-          className="text-daintree-400"
+          className={ready ? "sr-only" : "text-daintree-400"}
         >
           {message}
         </p>

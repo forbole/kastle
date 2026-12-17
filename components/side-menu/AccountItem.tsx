@@ -8,9 +8,17 @@ import useAccountManager from "@/hooks/wallet/useAccountManager";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
 import useKaspaBalance from "@/hooks/wallet/useKaspaBalance";
 
+/**
+ * An account on ZKas Mainnet: its `zkas:` address and, for the selected one,
+ * its ZKAS holding in USD (undefined: no value shown).
+ */
+export type ZKasAccountView = { address: string; balanceUsd?: number };
+
 type AccountItemProps = {
   walletId: string;
   account: Account;
+  /** ZKas mode: shown instead of the Kaspa address and balance. No Kaspa hook gets an address then. */
+  zkas?: ZKasAccountView;
   onClose: () => void;
   onSelectAccount?: (walletId: string, accountIndex: number) => Promise<void>;
   children?: React.ReactNode;
@@ -22,16 +30,21 @@ export default function AccountItem({
   onClose,
   onSelectAccount,
   children,
+  zkas,
 }: AccountItemProps) {
   const [settings] = useSettings();
   const { walletSettings } = useWalletManager();
   const { selectAccount } = useAccountManager();
   const isSelectedWalletId = walletSettings?.selectedWalletId === walletId;
   const selectedAccountIndex = walletSettings?.selectedAccountIndex;
-  const totalBalance = useTotalBalanceByAccount(account);
-  const { amount: totalBalanceCurrency, code: currencyCode } =
-    useCurrencyValue(totalBalance);
-  const kasBalance = useKaspaBalance(account.address);
+  const totalBalance = useTotalBalanceByAccount(zkas ? undefined : account);
+  const { amount: totalBalanceCurrency, code: currencyCode } = useCurrencyValue(
+    zkas ? (zkas.balanceUsd ?? 0) : totalBalance,
+  );
+  const kasBalance = useKaspaBalance(zkas ? undefined : account.address);
+  const hasBalance = zkas
+    ? zkas.balanceUsd !== undefined
+    : kasBalance !== undefined;
 
   return (
     <div
@@ -68,12 +81,12 @@ export default function AccountItem({
               <span>
                 {settings?.hideBalances
                   ? "*****"
-                  : kasBalance !== undefined &&
+                  : hasBalance &&
                     formatHoldingUsd(totalBalanceCurrency, currencyCode)}
               </span>
             </div>
             <span className="text-left text-xs text-daintree-400">
-              {textEllipsis(account.address)}
+              {textEllipsis(zkas?.address ?? account.address)}
             </span>
           </div>
         </button>
