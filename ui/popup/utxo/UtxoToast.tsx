@@ -11,13 +11,13 @@ interface UtxoToastCallbacks {
 
 export type UtxoToastProps = UtxoToastCallbacks &
   (
-    | { variant: "combining"; combinedCount?: never }
     | {
         variant: "combined";
         /** Shown in the message. Required: there is no sample value. */
         combinedCount: number;
       }
-    | { variant: "notCombined"; combinedCount?: never }
+    | { variant: "combining"; combinedCount?: undefined }
+    | { variant: "notCombined"; combinedCount?: undefined }
   );
 
 /** Status pill for the combine flow in the popup. The failure variant is an alert. */

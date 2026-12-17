@@ -22,7 +22,7 @@ export type UtxoResultPageProps = UtxoResultCallbacks &
         /** Success message: "Combined N UTXOs into 1". Required: there is no sample value. */
         combinedCount: number;
       }
-    | { variant: "error"; combinedCount?: never }
+    | { variant: "error"; combinedCount?: undefined }
   );
 
 /** End page of the combine flow. Same layout as the Deploy & Mint result. */

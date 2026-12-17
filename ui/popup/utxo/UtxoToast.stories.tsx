@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react";
-import UtxoToast from "@/ui/popup/utxo/UtxoToast";
+import UtxoToast, { type UtxoToastProps } from "@/ui/popup/utxo/UtxoToast";
 
 const meta = {
   title: "Popup/Utxo/Components/UtxoToast",
@@ -19,7 +19,8 @@ const meta = {
 } satisfies Meta<typeof UtxoToast>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+// The props are a union by variant, so stories are typed from the props directly.
+type Story = StoryObj<UtxoToastProps>;
 
 export const Combining: Story = { args: { variant: "combining" } };
 
@@ -30,7 +31,7 @@ export const Combined: Story = {
 /** The cross dismisses the toast; "Show again" brings it back. */
 export const NotCombined: Story = {
   args: { variant: "notCombined" },
-  render: function Render(args) {
+  render: function Render(args: UtxoToastProps) {
     const [isVisible, setIsVisible] = useState(true);
     if (!isVisible)
       return (
