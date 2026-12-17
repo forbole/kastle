@@ -166,10 +166,12 @@ export const combinedRow = (r: HistoryRecord) =>
   r.id === "combined"
     ? {
         ...COMMON_EXTRAS,
+        logo: kasIcon,
         titleText: "Combined UTXOs",
+        amountText: "31.20 KAS",
         fiatText: "Fee 0.00062 KAS",
       }
-    : COMMON_EXTRAS;
+    : { ...COMMON_EXTRAS, logo: kasIcon };
 
 // iKAS-like EVM rows: no price, so no fiat line and the amount sits on line 1.
 export const NO_PRICE_RECORDS: HistoryRecord[] = [

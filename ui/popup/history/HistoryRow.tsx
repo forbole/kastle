@@ -59,6 +59,8 @@ export interface HistoryRowExtras {
   fiatText?: string;
   /** Replaces the derived row title, e.g. "Combined UTXOs". */
   titleText?: string;
+  /** Replaces the derived amount, e.g. "31.20 KAS". Left unset, the shared formatter decides. */
+  amountText?: string;
   /** No-op: the row always shows the symbol. Kept so existing callers still compile. */
   isSymbolHidden?: boolean;
   /**
@@ -187,11 +189,12 @@ function DesignedRow({
   chainBadge,
   fiatText,
   titleText,
+  amountText,
 }: {
   record: HistoryRecord;
   onClick?: () => void;
 } & HistoryRowExtras) {
-  const amount = historyAmountText(record);
+  const amount = amountText ?? historyAmountText(record);
   const fiat = fiatText ?? historyFiatText(record);
   const date = historyRowDateText(record.time.value);
   const tone = movementTone(record);
