@@ -25,6 +25,14 @@ export function formatZkasAmount(value: bigint): string {
   return fractional ? `${whole}.${fractional}` : whole.toString();
 }
 
+/** Whole ZKAS as a number, for fiat values only (never for amounts sent). */
+export function zkasToFloat(value: bigint): number {
+  return (
+    Number(value / SOMPI_PER_ZKAS) +
+    Number(value % SOMPI_PER_ZKAS) / Number(SOMPI_PER_ZKAS)
+  );
+}
+
 export function parseZkasSompi(value: unknown, label = "amount"): bigint {
   if (typeof value !== "string" || !/^(0|[1-9]\d*)$/.test(value)) {
     throw new Error(`Invalid ZKas ${label}`);

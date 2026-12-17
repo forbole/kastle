@@ -155,3 +155,41 @@ test("Kastle's own unresolved payment is listed first, once: not again when the 
     zkasHistoryEntries(undefined, { ...payment, status: "success" }, OPEN),
   ).toEqual([]);
 });
+
+// ZKAS is pegged 1:1 to KAS: the adapter values amounts at the KAS price.
+test("rows and pending spends carry fiat at the given price; none when hidden, unpriced or for Kastle's own payment", () => {
+  const PRICED = { hidden: false, usdPrice: 0.1 };
+  const NONE = { value: null, quality: "unavailable" };
+  // 3 ZKAS at $0.1.
+  expect(fromZKasRow(row({}), PRICED).record.fiat).toEqual({
+    value: { usd: expect.closeTo(0.3, 10) },
+    quality: "approximate",
+  });
+  expect(
+    fromZKasPendingSpend(
+      { txid: TX("bb"), amountSompi: 50000000, amountSompiExact: "50000000" },
+      0,
+      PRICED,
+    ).record.fiat,
+  ).toEqual({
+    value: { usd: expect.closeTo(0.05, 10) },
+    quality: "approximate",
+  });
+  expect(
+    fromZKasRow(row({}), { hidden: true, usdPrice: 0.1 }).record.fiat,
+  ).toEqual(NONE);
+  expect(fromZKasRow(row({}), OPEN).record.fiat).toEqual(NONE);
+  expect(
+    fromZKasRow(row({}), { hidden: false, usdPrice: 0 }).record.fiat,
+  ).toEqual(NONE);
+  const [own] = zkasHistoryEntries(
+    undefined,
+    {
+      status: "uncertain",
+      txid: TX("dd"),
+      updatedAt: NOV_12,
+    } as unknown as ZKasPaymentRecord,
+    PRICED,
+  );
+  expect(own.record.fiat).toEqual(NONE);
+});

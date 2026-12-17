@@ -25,6 +25,7 @@ import { formatUsdAmount } from "@/lib/utils.ts";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
 import { useSettings } from "@/hooks/useSettings";
 import useCurrencyValue from "@/hooks/useCurrencyValue.ts";
+import useZKasPrice from "@/hooks/useZKasPrice";
 
 type Step = "details" | "confirm" | "broadcast" | "success" | "fail";
 
@@ -126,8 +127,14 @@ export default function ZKasSend() {
 
   const onClose = () => navigate("/dashboard");
   const goBack = () => navigate(-1);
-  // No ZKAS price: fiat reads 0, as for an unpriced token.
-  const { amount: zeroCurrency, code: currencyCode } = useCurrencyValue(0);
+  // ZKAS is pegged 1:1 to KAS: fiat at the KAS price, as Kcc20Send does.
+  const { price } = useZKasPrice();
+  const { amount: amountCurrency, code: amountCurrencyCode } = useCurrencyValue(
+    Number(sent?.amount ?? 0) * price,
+  );
+  const { amount: feesCurrency, code: feesCurrencyCode } = useCurrencyValue(
+    Number(FEE_CEILING) * price,
+  );
 
   const asset: TokenSendAsset = {
     name: SYMBOL,
@@ -136,7 +143,7 @@ export default function ZKasSend() {
     assetPicker: false,
     balance: balance === undefined ? 0 : Number(formatZkasAmount(balance)),
     balanceText: balance === undefined ? "0" : formatZkasAmount(balance),
-    price: 0,
+    price,
     decimals: DECIMALS,
     // Leave room for the fee ceiling.
     maxAmount:
@@ -237,9 +244,9 @@ export default function ZKasSend() {
             tokenName={SYMBOL}
             chipLabel="ZKas"
             amount={sent.amount}
-            amountFiat={formatUsdAmount(zeroCurrency, currencyCode)}
+            amountFiat={formatUsdAmount(amountCurrency, amountCurrencyCode)}
             fee={`Max ${FEE_CEILING} ${SYMBOL}`}
-            feeFiat=""
+            feeFiat={formatUsdAmount(feesCurrency, feesCurrencyCode)}
             feeTooltip={FEE_INFO}
             isConfirming={isConfirming}
             lockWhileConfirming

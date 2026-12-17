@@ -52,6 +52,7 @@ export default function Dashboard({ zkas = false }: { zkas?: boolean }) {
   const {
     address: zkasAddress,
     balance: zkasBalance,
+    balanceSompi: zkasBalanceSompi,
     message: zkasMessage,
     ready: zkasReady,
     paymentRecord,
@@ -161,7 +162,7 @@ export default function Dashboard({ zkas = false }: { zkas?: boolean }) {
         zkas ? (
           <ZKasBalance
             hidden={!showBalance}
-            balance={zkasBalance}
+            balanceSompi={zkasBalanceSompi}
             message={zkasMessage}
             ready={zkasReady}
             loading={zkasLoading}
@@ -328,6 +329,7 @@ export default function Dashboard({ zkas = false }: { zkas?: boolean }) {
               noAccount={!zkasAddress && !zkasLoading}
               hidden={!showBalance}
               balance={zkasBalance}
+              balanceSompi={zkasBalanceSompi}
             />
             {kaspaAccount && <Assets />}
           </div>

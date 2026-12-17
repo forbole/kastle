@@ -6,6 +6,7 @@
 //   hidden=1       balances hidden
 //   connected=1    the RPC client is connected
 //   flag=0         the experimental flag is stored off
+//   eur=1          the display currency is EUR (0.5 per USD)
 // window.__zk (set by the spec before load) drives the popup client; every
 // call is recorded on window.__calls. Every Kaspa data hook records the
 // address it receives on window.__kaspaAddresses.
@@ -315,9 +316,13 @@ export function useErc20Assets() {
 export function useEvmKasBalance() {
   return { data: { balance: "0" } };
 }
+// KAS is $0.1, $0.08 a day ago (ZKAS is valued at the KAS price).
 export function useKaspaPrice() {
-  return { kaspaPrice: 0.1 };
+  return { kaspaPrice: 0.1, lastDayKaspaPrice: 0.08 };
 }
+// eur=1: the display currency is EUR at 0.5 per USD.
 export function useCurrencyValue(amount: number) {
-  return { amount, code: "USD" };
+  return query.has("eur")
+    ? { amount: amount * 0.5, code: "EUR" }
+    : { amount, code: "USD" };
 }

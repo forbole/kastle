@@ -4,13 +4,17 @@ import Header from "@/components/GeneralHeader";
 import ZKasPaymentNotice from "@/components/zkas/ZKasPaymentNotice";
 import zkasIcon from "@/assets/images/network-logos/zkas.svg";
 import { useSettings } from "@/hooks/useSettings";
+import useZKasPrice from "@/hooks/useZKasPrice";
+import useCurrencyValue from "@/hooks/useCurrencyValue.ts";
+import { formatHoldingUsd, formatTokenPrice } from "@/lib/utils.ts";
+import { zkasToFloat } from "@/lib/zkas/amount";
 import useZKasAccountState, {
   ZKAS_HISTORY_UNSUPPORTED,
 } from "@/hooks/useZKasAccountState";
 import { zkasHistoryEntries } from "@/lib/history/from-zkas";
 import type { ZKasPaymentRecord } from "@/lib/zkas/payment-journal";
 import { HistoryList } from "@/ui/popup/history/HistoryList";
-import { historyDetailStatus } from "@/ui/popup/history/HistoryDetail";
+import { historyDetailExtras } from "@/ui/popup/history/detailExtras";
 import TokenDetailPage, {
   type TokenDetailTab,
 } from "@/ui/popup/kcc20/TokenDetailPage";
@@ -48,6 +52,7 @@ export default function ZKasAsset() {
   const {
     address,
     balance,
+    balanceSompi,
     message,
     ready,
     history,
@@ -60,6 +65,16 @@ export default function ZKasAsset() {
   } = useZKasAccountState({ history: true });
   const [activeTab, setActiveTab] = useState<TokenDetailTab>("history");
   const toDashboard = () => navigate("/dashboard");
+  // Price and Value rows as KRC-20: ZKAS is pegged 1:1 to KAS. Only a
+  // positive price is a real one; no balance yet, no value.
+  const { price } = useZKasPrice();
+  const hasPrice = price > 0;
+  const { amount: fiatPrice, code: currencyCode } = useCurrencyValue(price);
+  const valueUsd =
+    hasPrice && balanceSompi !== undefined
+      ? zkasToFloat(balanceSompi) * price
+      : undefined;
+  const { amount: fiatValue } = useCurrencyValue(valueUsd ?? 0);
 
   if (!address) {
     // While the account loads: the top bar only, never a blank page.
@@ -85,7 +100,10 @@ export default function ZKasAsset() {
     paymentRecord !== undefined &&
     paymentRecord !== null &&
     paymentRecord.status !== "success";
-  const entries = zkasHistoryEntries(history, paymentRecord, { hidden });
+  const entries = zkasHistoryEntries(history, paymentRecord, {
+    hidden,
+    usdPrice: price,
+  });
   const records = entries.map((entry) => entry.record);
   const detailRows = new Map(entries.map((e) => [e.record.id, e.rows]));
   const unsupported = historyError === ZKAS_HISTORY_UNSUPPORTED;
@@ -138,8 +156,9 @@ export default function ZKasAsset() {
           history && !history.recoverableHistory ? RECOVERABLE_OFF : undefined
         }
         getRowExtras={() => ZKAS_ROW_EXTRAS}
+        // The classic sheet inputs (status, fiat) plus the ZKas-only lines.
         getDetailExtras={(record) => ({
-          status: historyDetailStatus(record.status),
+          ...historyDetailExtras(record),
           rows: detailRows.get(record.id),
         })}
       />
@@ -154,6 +173,16 @@ export default function ZKasAsset() {
       }
       // Only while the balance is not final: syncing, incomplete or failed.
       balanceNote={ready ? undefined : message || undefined}
+      priceLabel={
+        hasPrice ? formatTokenPrice(fiatPrice, currencyCode) : undefined
+      }
+      valueLabel={
+        valueUsd === undefined
+          ? undefined
+          : hidden
+            ? "*****"
+            : formatHoldingUsd(fiatValue, currencyCode)
+      }
       logo={zkasIcon}
       network="kaspa"
       networkName="ZKas Mainnet"

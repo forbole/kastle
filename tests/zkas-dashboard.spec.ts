@@ -72,6 +72,8 @@ type Zk = {
 
 const SOMPI = "1234500000";
 const BALANCE = formatZkasAmount(BigInt(SOMPI));
+// ZKAS is pegged 1:1 to KAS: 12.345 ZKAS at the stub's $0.1 (a day ago $0.08).
+const FIAT = "$1.23";
 const SEED_ADDRESS = "zkas:qseedaccount0000";
 const ZKAS_ONLY = "This wallet holds ZKAS only.";
 
@@ -107,6 +109,16 @@ const KASPA = { activeChain: "kaspa", networkId: "mainnet" };
 const headline = (page: Page) => page.locator("span.text-4xl");
 const status = (page: Page) => page.getByTestId("zkas-status");
 const row = (page: Page) => page.getByTestId("zkas-row");
+// The row's parts: price under the ticker, amount and holding value.
+const rowPrice = (page: Page) =>
+  row(page).locator('[data-part="ticker"] + span');
+const rowAmount = (page: Page) =>
+  row(page).locator('[data-part="balance"] > span').first();
+const rowFiat = (page: Page) =>
+  row(page).locator('[data-part="balance"] > span').nth(1);
+// The 24h performance line, as on Kaspa.
+const performance = (page: Page) =>
+  page.locator('[data-tooltip-id="performance"]');
 const action = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 // The frame's eye toggle (classic markup, unlabelled).
@@ -150,12 +162,23 @@ const tab = (page: Page, name: string) =>
 const kaspaAction = (page: Page, label: string) =>
   page.locator("div.cursor-pointer.flex-col", { hasText: label });
 
-test("a synced account shows its shielded balance in ZKAS on the classic chrome", async ({
+test("a synced account shows its shielded balance in fiat on the classic chrome, with the 24h line and the ZKAS row priced", async ({
   page,
 }) => {
   const { errors } = await open(page);
+  // Final: the status is for screen readers only, as the mainnet subline
+  // shows only the performance.
   await expect(status(page)).toHaveText("Shielded balance synced");
-  await expect(headline(page)).toHaveText(`${BALANCE} ZKAS`);
+  await expect(status(page)).toHaveClass("sr-only");
+  await expect(headline(page)).toHaveText(FIAT);
+  // 24h: 12.345 × (0.1 − 0.08) = $0.2469, 20.00% of $1.2345.
+  await expect(performance(page)).toHaveCount(1);
+  await expect(performance(page)).toContainText("+ $0.25");
+  await expect(performance(page)).toContainText("+20.00%");
+  // The row: price under the ticker, the amount and its value.
+  await expect(rowPrice(page)).toHaveText("$0.1");
+  await expect(rowAmount(page)).toHaveText(BALANCE);
+  await expect(rowFiat(page)).toHaveText(`≈ ${FIAT}`);
   // Header: chip with copy/chevron, Search assets, settings and lock.
   await expect(chip(page)).toBeVisible();
   await expect(
@@ -165,12 +188,10 @@ test("a synced account shows its shielded balance in ZKAS on the classic chrome"
     page.locator("button:not([aria-label]):has(svg.lucide-settings)"),
   ).toHaveCount(1);
   await expect(page.locator("button:has(svg.lucide-lock)")).toHaveCount(1);
-  // The ZKas banner, in the testnet banner's style; no testnet banner, no
-  // fiat headline, no performance row.
+  // The ZKas banner, in the testnet banner's style; no testnet banner.
   await expect(banner(page, "ZKas Mainnet · Experimental")).toBeVisible();
   await expect(banner(page, "You’re in testnet mode")).toHaveCount(0);
-  await expect(headline(page)).not.toContainText("$");
-  await expect(page.locator('[data-tooltip-id="performance"]')).toHaveCount(0);
+  // The value comes from the KAS price only: no Kaspa portfolio hook.
   expect(await mounted(page)).toEqual([]);
   // Actions, tabs and the bottom nav are the classic ones.
   expect(await actionLabels(page)).toEqual([
@@ -195,6 +216,20 @@ test("a synced account shows its shielded balance in ZKAS on the classic chrome"
   await expect(gear(page)).toBeVisible();
   // The dashboard never asks for history.
   expect(await calls(page)).toEqual(["account", "record", "state"]);
+  expect(errors).toEqual([]);
+});
+
+test("the ZKAS value follows the display currency on the headline and the row", async ({
+  page,
+}) => {
+  const { errors } = await open(page, "zkas=1&eur=1");
+  // $1.2345 at 0.5 EUR per USD.
+  await expect(headline(page)).toHaveText("€0.62");
+  await expect(rowPrice(page)).toHaveText("€0.05");
+  await expect(rowFiat(page)).toHaveText("≈ €0.62");
+  await page.goto(`${base}/?zkas=1&eur=1&hidden=1`);
+  await expect(headline(page)).toHaveText("€*****");
+  await expect(rowFiat(page)).toHaveText("≈ €*****");
   expect(errors).toEqual([]);
 });
 
@@ -238,7 +273,7 @@ test("Send, Receive and the ZKAS row open their screens; the detail goes back to
   expect(order).toBe(true);
   expect(await row(page).evaluate((el) => el.tagName)).toBe("BUTTON");
   await expect(row(page).locator('[data-part="ticker"]')).toHaveText("ZKAS");
-  await expect(row(page).locator('[data-part="balance"]')).toHaveText(BALANCE);
+  await expect(rowAmount(page)).toHaveText(BALANCE);
 
   await row(page).click();
   await expect(detail(page)).toBeVisible();
@@ -274,13 +309,18 @@ test("hidden balances mask the headline and the row; the eye shows them", async 
 }) => {
   const { errors } = await open(page, "zkas=1&hidden=1");
   await expect(status(page)).toHaveText("Shielded balance synced");
-  await expect(headline(page)).toHaveText("***** ZKAS");
-  await expect(row(page).locator('[data-part="balance"]')).toHaveText("*****");
+  await expect(headline(page)).toHaveText("$*****");
+  await expect(performance(page)).toHaveCount(0);
+  await expect(rowAmount(page)).toHaveText("*****");
+  await expect(rowFiat(page)).toHaveText("≈ $*****");
   await expect(row(page)).not.toContainText(BALANCE);
+  await expect(row(page)).not.toContainText(FIAT);
 
   await eye(page).click();
-  await expect(headline(page)).toHaveText(`${BALANCE} ZKAS`);
-  await expect(row(page).locator('[data-part="balance"]')).toHaveText(BALANCE);
+  await expect(headline(page)).toHaveText(FIAT);
+  await expect(performance(page)).toHaveCount(1);
+  await expect(rowAmount(page)).toHaveText(BALANCE);
+  await expect(rowFiat(page)).toHaveText(`≈ ${FIAT}`);
   expect(
     await page.evaluate(() =>
       (window as unknown as { __store: (k: string) => unknown }).__store(
@@ -290,7 +330,7 @@ test("hidden balances mask the headline and the row; the eye shows them", async 
   ).toMatchObject({ hideBalances: false });
 
   await eye(page).click();
-  await expect(headline(page)).toHaveText("***** ZKAS");
+  await expect(headline(page)).toHaveText("$*****");
   // The toggle writes settings, a fresh object each time: no reload.
   await page.waitForTimeout(500);
   await expect(status(page)).toHaveText("Shielded balance synced");
@@ -307,7 +347,10 @@ test("while syncing, Send waits, Receive works and Refresh reloads the state", a
   await expect(status(page)).toHaveText(
     "ZKas is still syncing. Balance is not final.",
   );
-  await expect(headline(page)).toHaveText(`${BALANCE} ZKAS`);
+  // Not final: the status stays visible, under the 24h line.
+  await expect(status(page)).toHaveClass("text-daintree-400");
+  await expect(headline(page)).toHaveText(FIAT);
+  await expect(performance(page)).toHaveCount(1);
   await expect(action(page, "Send")).toBeDisabled();
   await expect(action(page, "Receive")).toBeEnabled();
   const refresh = page.getByRole("button", { name: "Refresh" });
@@ -468,6 +511,9 @@ test("the ZKAS detail is the shared asset page: History and Token info tabs, Sen
   await expect(
     info.getByText(`${BALANCE} ZKAS`, { exact: true }),
   ).toBeVisible();
+  // Price and Value rows as other tokens: ZKAS at the KAS price.
+  await expect(info.getByText("$0.1", { exact: true })).toBeVisible();
+  await expect(info.getByText(FIAT, { exact: true })).toBeVisible();
 
   await sendZkas(page).click();
   await expect(landed(page)).toHaveText("/zkas/send");
@@ -487,11 +533,15 @@ test("ZKas history uses the shared rows and detail sheet", async ({ page }) => {
     "-1.5 ZKAS",
     "+2 ZKAS",
   ]);
+  // Fiat as KAS rows: ZKAS at the KAS price (stub $0.1).
+  for (const fiat of ["≈ $0.050 USD", "≈ $0.150 USD", "≈ $0.200 USD"])
+    await expect(panel.getByText(fiat, { exact: true })).toBeVisible();
   await expect(panel.getByText("Received", { exact: true })).toBeVisible();
 
   await rows.nth(1).click();
   const sheet = page.getByRole("dialog");
   await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText("≈ $0.150 USD");
   await expect(sheet).toContainText("Amount reported as");
   await expect(sheet).toContainText("Total paid");
   await expect(sheet).toContainText("0.0001 ZKAS");
@@ -526,9 +576,11 @@ test("with balances hidden, ZKas history amounts and fees are unavailable", asyn
   await expect(panel.locator("button")).toHaveCount(3);
   await expect(panel.locator("span[title]")).toHaveCount(0);
   await expect(panel).not.toContainText("ZKAS");
+  await expect(panel).not.toContainText("USD");
   await panel.locator("button").nth(1).click();
   const sheet = page.getByRole("dialog");
   await expect(sheet).toContainText("DAA score");
+  await expect(sheet).not.toContainText("$");
   await expect(sheet).not.toContainText("0.0001");
   await expect(sheet).not.toContainText("1.5");
   expect(errors).toEqual([]);
