@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react";
 import UtxoListPage from "@/ui/full-page/utxo/UtxoListPage";
+import type { UtxoSort } from "@/ui/full-page/utxo/SortPopover";
 import UtxoResultPage from "@/ui/full-page/utxo/UtxoResultPage";
 import UtxoReviewPage from "@/ui/full-page/utxo/UtxoReviewPage";
 import { utxoFullTabFrame } from "@/ui/full-page/utxo/utxoStoryFrame";
 import {
   ACCOUNT_NAME,
   ADDRESS_A,
-  KAS_PRICE_USD,
   RAW_DETAILS,
   REVIEW_THREE,
   SINGLE_GROUP,
@@ -16,6 +16,8 @@ import {
   TOTAL_UTXO_COUNT,
   TWO_ADDRESS_GROUPS,
   TWO_ADDRESS_SELECTED_IDS,
+  formatFiatSample,
+  formatKasSample,
 } from "@/ui/full-page/utxo/utxoFixtures";
 
 const meta = {
@@ -39,8 +41,9 @@ const meta = {
     groups: [ADDRESS_A],
     totalUtxoCount: TOTAL_UTXO_COUNT,
     totalLabel: TOTAL_KAS_LABEL,
-    kasPriceUsd: KAS_PRICE_USD,
-    // Fewer than the available coins, so "smallest N" is visible when Combine is pressed.
+    formatKas: formatKasSample,
+    formatFiat: formatFiatSample,
+    // The banner's Combine only reports onCombineSmall; the parent picks the coins.
     smallUtxoCount: 3,
   },
 } satisfies Meta<typeof UtxoListPage>;
@@ -89,6 +92,8 @@ function FlowDemo(args: React.ComponentProps<typeof UtxoListPage>) {
   );
   const [ids, setIds] = useState<string[]>([]);
   const [outcome, setOutcome] = useState<"success" | "error">("success");
+  // The sort the user last picked, handed back so it survives Review then Back.
+  const [sort, setSort] = useState<UtxoSort>("newest");
   // Review figures follow the ticked rows; the fee stays a fixed sample.
   const pickedKas = args.groups
     .flatMap((g) => g.utxos)
@@ -122,6 +127,11 @@ function FlowDemo(args: React.ComponentProps<typeof UtxoListPage>) {
         <UtxoListPage
           {...args}
           initialSelectedIds={ids}
+          initialSort={sort}
+          onSortChange={(value) => {
+            args.onSortChange?.(value);
+            setSort(value);
+          }}
           onReview={(selectedIds) => {
             setIds(selectedIds);
             setStep("review");
@@ -131,10 +141,7 @@ function FlowDemo(args: React.ComponentProps<typeof UtxoListPage>) {
       {(step === "review" || step === "combining") && (
         <UtxoReviewPage
           {...REVIEW_THREE}
-          amountLabel={`${pickedKas.toLocaleString("en-US", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          })} KAS`}
+          amountLabel={`${formatKasSample(pickedKas)} KAS`}
           utxoCountAfter={TOTAL_UTXO_COUNT - ids.length + 1}
           selectedCount={ids.length}
           rawDetails={RAW_DETAILS}
@@ -144,18 +151,27 @@ function FlowDemo(args: React.ComponentProps<typeof UtxoListPage>) {
           onCombine={() => setStep("combining")}
         />
       )}
-      {step === "result" && (
-        <UtxoResultPage
-          variant={outcome}
-          combinedCount={ids.length}
-          onViewTx={() => undefined}
-          onRetry={() => setStep("list")}
-          onBack={() => {
-            setIds([]);
-            setStep("list");
-          }}
-        />
-      )}
+      {step === "result" &&
+        (outcome === "success" ? (
+          <UtxoResultPage
+            variant="success"
+            combinedCount={ids.length}
+            onViewTx={() => undefined}
+            onBack={() => {
+              setIds([]);
+              setStep("list");
+            }}
+          />
+        ) : (
+          <UtxoResultPage
+            variant="error"
+            onRetry={() => setStep("list")}
+            onBack={() => {
+              setIds([]);
+              setStep("list");
+            }}
+          />
+        ))}
     </>
   );
 }

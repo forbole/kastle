@@ -62,7 +62,8 @@ export default function UtxoCheckbox({
       aria-label={label}
       disabled={isDisabled}
       onClick={onChange}
-      className="shrink-0 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-icy-blue-400 disabled:cursor-not-allowed"
+      // -m-1 p-1 grows the hit area from 20 px to 28 px without moving anything.
+      className="-m-1 shrink-0 rounded p-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-icy-blue-400 disabled:cursor-not-allowed"
     >
       <UtxoCheckboxMark state={state} isDisabled={isDisabled} />
     </button>

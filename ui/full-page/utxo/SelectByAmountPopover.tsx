@@ -1,5 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import Button from "@/ui/general/Button";
+
+/**
+ * KAS as whole sompi (1 KAS = 1e8). Compare amounts in sompi, never as raw
+ * floats: 0.1 + 0.7 is 0.7999999999999999, which is not equal to 0.8.
+ */
+export const toSompi = (kas: number) => Math.round(kas * 1e8);
 
 /**
  * Typed text to a positive amount, or null when it is not one. Spaces around
@@ -52,10 +58,15 @@ export default function SelectByAmountPopover({
     };
   }, []);
 
+  const errorId = useId();
   const limit = parseAmount(amount);
   const isValid = limit !== null;
   const isOverBalance =
-    limit !== null && availableKas !== undefined && limit > availableKas;
+    limit !== null &&
+    availableKas !== undefined &&
+    toSompi(limit) > toSompi(availableKas);
+  // Invalid only when there is something wrong: typed text that is not an amount, or over the balance.
+  const hasError = isOverBalance || (amount.trim() !== "" && !isValid);
   const isDisabled = !isValid || isOverBalance || isConfirmDisabled;
 
   useEffect(() => {
@@ -86,7 +97,8 @@ export default function SelectByAmountPopover({
         <input
           ref={inputRef}
           aria-label="Amount in KAS"
-          aria-invalid={!isValid}
+          aria-invalid={hasError}
+          aria-describedby={isOverBalance ? errorId : undefined}
           inputMode="decimal"
           value={amount}
           onChange={(e) => onAmountChange?.(e.target.value)}
@@ -98,7 +110,7 @@ export default function SelectByAmountPopover({
         <span className="text-daintree-400">KAS</span>
       </label>
       {isOverBalance && (
-        <p role="alert" className="text-xs text-red-500">
+        <p id={errorId} role="alert" className="text-xs text-red-500">
           Amount exceeds your available KAS
         </p>
       )}

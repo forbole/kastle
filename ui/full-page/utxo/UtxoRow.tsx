@@ -59,7 +59,7 @@ export default function UtxoRow({ utxo, isSelected, onToggle }: UtxoRowProps) {
         }
       }}
       className={twMerge(
-        "flex w-full items-center gap-3 border-b border-daintree-700 bg-white/5 px-4 py-2.5 text-left last:border-b-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-icy-blue-400",
+        "flex w-full select-none items-center gap-3 border-b border-daintree-700 bg-white/5 px-4 py-2.5 text-left last:border-b-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-icy-blue-400",
         isDisabled ? "cursor-default" : "cursor-pointer hover:bg-white/10",
       )}
     >

@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Button from "@/ui/general/Button";
 import PageHeader from "@/ui/general/PageHeader";
 import SelectByAmountPopover, {
   parseAmount,
+  toSompi,
 } from "@/ui/full-page/utxo/SelectByAmountPopover";
 import SortPopover, { type UtxoSort } from "@/ui/full-page/utxo/SortPopover";
 import UtxoAddressGroup from "@/ui/full-page/utxo/UtxoAddressGroup";
@@ -28,26 +29,25 @@ export interface UtxoListPageProps {
   /** Wallet-wide count and total as shown in the "Total:" row. */
   totalUtxoCount: number;
   totalLabel: string;
-  /** Fiat rate used for the footer's "≈ $" figure. Real rate comes from the data layer. */
-  kasPriceUsd: number;
+  /** KAS as shown, without the unit, in the user's decimals, e.g. "31.20". Used in the footer and the Select by amount preview. */
+  formatKas: (kas: number) => string;
+  /** Fiat as shown, with its symbol and the user's currency, e.g. "≈ $6.24". Used in the footer. */
+  formatFiat: (kas: number) => string;
   /** Small UTXOs the banner offers to combine; the data layer counts them. */
   smallUtxoCount: number;
   initialSelectedIds?: string[];
+  /** Sort the list starts with. Pass the last `onSortChange` value back so the order survives Review then Back. */
+  initialSort?: UtxoSort;
   onClose?: () => void;
-  /** Banner "Combine": selects the small UTXOs. */
+  /** Banner "Combine": only reports it. The data layer picks the small UTXOs and opens Review. */
   onCombineSmall?: () => void;
   /** Banner info button. */
   onInfo?: () => void;
   onReview?: (selectedIds: string[]) => void;
+  /** Reports the current sort, so the parent can pass it back as `initialSort`. */
   onSortChange?: (sort: UtxoSort) => void;
   onSelectByAmount?: (amount: string) => void;
 }
-
-const formatKas = (value: number) =>
-  value.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
 
 /** Display order inside one address group; the input array is not changed. */
 function sortUtxos(utxos: UtxoItem[], sort: UtxoSort): UtxoItem[] {
@@ -80,9 +80,11 @@ export default function UtxoListPage({
   groups,
   totalUtxoCount,
   totalLabel,
-  kasPriceUsd,
+  formatKas,
+  formatFiat,
   smallUtxoCount,
   initialSelectedIds = [],
+  initialSort = "newest",
   onClose,
   onCombineSmall,
   onInfo,
@@ -90,19 +92,51 @@ export default function UtxoListPage({
   onSortChange,
   onSelectByAmount,
 }: UtxoListPageProps) {
-  const [selectedIds, setSelectedIds] = useState<string[]>(initialSelectedIds);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(
+    () => new Set(initialSelectedIds),
+  );
   const [lastClickedId, setLastClickedId] = useState<string | null>(null);
-  const [sort, setSort] = useState<UtxoSort>("newest");
+  const [sort, setSort] = useState<UtxoSort>(initialSort);
   const [openPopover, setOpenPopover] = useState<"sort" | "amount" | null>(
     null,
   );
   const [amount, setAmount] = useState("");
 
+  // Sorted once per data or sort change, not once per render.
+  const sortedGroups = useMemo(
+    () => groups.map((g) => ({ group: g, rows: sortUtxos(g.utxos, sort) })),
+    [groups, sort],
+  );
   // Rows in the order shown, so shift-click ranges follow what is on screen.
-  const all = groups.flatMap((g) => sortUtxos(g.utxos, sort));
-  const available = all.filter((u) => !u.status);
-  const selected = available.filter((u) => selectedIds.includes(u.id));
-  const selectedKas = selected.reduce((sum, u) => sum + u.amountValue, 0);
+  const available = useMemo(
+    () => sortedGroups.flatMap((g) => g.rows).filter((u) => !u.status),
+    [sortedGroups],
+  );
+
+  // A ticked UTXO that stopped being available (pending, in use) leaves the
+  // selection. The guard makes the effect a no-op once nothing is stale.
+  useEffect(() => {
+    const availableIds = new Set(available.map((u) => u.id));
+    setSelectedIds((prev) => {
+      const isStale = [...prev].some((id) => !availableIds.has(id));
+      return isStale
+        ? new Set([...prev].filter((id) => availableIds.has(id)))
+        : prev;
+    });
+  }, [available]);
+
+  // The selection as drawn, counted and sent to Review: available rows only.
+  const selected = useMemo(
+    () => available.filter((u) => selectedIds.has(u.id)),
+    [available, selectedIds],
+  );
+  const selectedSet = useMemo(
+    () => new Set(selected.map((u) => u.id)),
+    [selected],
+  );
+  // Summed in whole sompi so the footer never shows float noise.
+  const selectedKas =
+    selected.reduce((sum, u) => sum + toSompi(u.amountValue), 0) / 1e8;
 
   const isEmpty = totalUtxoCount === 0;
   const isSingle = totalUtxoCount === 1;
@@ -110,12 +144,16 @@ export default function UtxoListPage({
 
   const toggleIds = (ids: string[], isOn: boolean) =>
     setSelectedIds((prev) => {
-      const rest = prev.filter((id) => !ids.includes(id));
-      return isOn ? [...rest, ...ids] : rest;
+      const next = new Set(prev);
+      for (const id of ids) {
+        if (isOn) next.add(id);
+        else next.delete(id);
+      }
+      return next;
     });
 
   const onRowToggle = (utxo: UtxoItem, isRange: boolean) => {
-    const isOn = !selectedIds.includes(utxo.id);
+    const isOn = !selectedSet.has(utxo.id);
     if (isRange && lastClickedId) {
       const order = available.map((u) => u.id);
       const a = order.indexOf(lastClickedId);
@@ -132,7 +170,7 @@ export default function UtxoListPage({
 
   const onGroupToggle = (group: UtxoGroup) => {
     const ids = group.utxos.filter((u) => !u.status).map((u) => u.id);
-    const isAllOn = ids.every((id) => selectedIds.includes(id));
+    const isAllOn = ids.every((id) => selectedSet.has(id));
     toggleIds(ids, !isAllOn);
   };
 
@@ -143,30 +181,23 @@ export default function UtxoListPage({
 
   // What the typed amount would select, from the rows on screen.
   const amountLimit = parseAmount(amount);
-  const availableKas = available.reduce((sum, u) => sum + u.amountValue, 0);
+  const availableKas =
+    available.reduce((sum, u) => sum + toSompi(u.amountValue), 0) / 1e8;
   const amountMatches =
     amountLimit === null
       ? []
-      : available.filter((u) => u.amountValue < amountLimit);
+      : available.filter((u) => toSompi(u.amountValue) < toSompi(amountLimit));
   const amountPreviewLabel = `${amountMatches.length} of ${available.length} available UTXOs · ${formatKas(
-    amountMatches.reduce((sum, u) => sum + u.amountValue, 0),
+    amountMatches.reduce((sum, u) => sum + toSompi(u.amountValue), 0) / 1e8,
   )} KAS`;
 
   const confirmAmount = () => {
-    if (amountLimit === null || amountLimit > availableKas) return;
+    if (amountLimit === null || toSompi(amountLimit) > toSompi(availableKas))
+      return;
     if (amountMatches.length === 0) return;
-    setSelectedIds(amountMatches.map((u) => u.id));
+    setSelectedIds(new Set(amountMatches.map((u) => u.id)));
     onSelectByAmount?.(amount);
     setOpenPopover(null);
-  };
-
-  // The banner offers the smallest coins first, up to the count it shows.
-  const combineSmall = () => {
-    const small = [...available]
-      .sort((a, b) => a.amountValue - b.amountValue)
-      .slice(0, smallUtxoCount);
-    setSelectedIds(small.map((u) => u.id));
-    onCombineSmall?.();
   };
 
   return (
@@ -238,7 +269,7 @@ export default function UtxoListPage({
           <UtxoBanner
             smallUtxoCount={smallUtxoCount}
             onInfo={onInfo}
-            onCombine={combineSmall}
+            onCombine={onCombineSmall}
           />
         )}
 
@@ -269,29 +300,26 @@ export default function UtxoListPage({
           </div>
         )}
 
-        {groups.map((group) => {
-          const groupAvailable = group.utxos.filter((u) => !u.status);
-          const groupSelected = groupAvailable.filter((u) =>
-            selectedIds.includes(u.id),
-          );
+        {sortedGroups.map(({ group, rows }) => {
+          const groupAvailable = rows.filter((u) => !u.status);
+          const groupSelectedCount = groupAvailable.filter((u) =>
+            selectedSet.has(u.id),
+          ).length;
           return (
             <UtxoAddressGroup
               key={group.addressLabel}
               addressLabel={group.addressLabel}
               utxoCount={group.utxoCount}
               totalLabel={group.totalLabel}
-              checkboxState={stateOf(
-                groupSelected.length,
-                groupAvailable.length,
-              )}
+              checkboxState={stateOf(groupSelectedCount, groupAvailable.length)}
               isCheckboxDisabled={groupAvailable.length === 0}
               onToggleGroup={() => onGroupToggle(group)}
             >
-              {sortUtxos(group.utxos, sort).map((utxo) => (
+              {rows.map((utxo) => (
                 <UtxoRow
                   key={utxo.id}
                   utxo={utxo}
-                  isSelected={selectedIds.includes(utxo.id)}
+                  isSelected={selectedSet.has(utxo.id)}
                   onToggle={(isRange) => onRowToggle(utxo, isRange)}
                 />
               ))}
@@ -311,7 +339,7 @@ export default function UtxoListPage({
             <p className="text-sm text-daintree-400">
               {selected.length === 1
                 ? "Select at least 2 UTXOs"
-                : `${formatKas(selectedKas)} KAS · ≈ $${formatKas(selectedKas * kasPriceUsd)}`}
+                : `${formatKas(selectedKas)} KAS · ${formatFiat(selectedKas)}`}
             </p>
           </div>
           <div className="w-[220px] shrink-0">
