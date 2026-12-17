@@ -10,6 +10,10 @@ export interface ButtonProps {
   loading?: boolean;
   onClick?: () => void;
   type?: "button" | "submit";
+  /** For a button that opens a popover or menu: whether it is open. Unset renders no attribute. */
+  ariaExpanded?: boolean;
+  /** For a button that opens a popover or menu: what it opens. Unset renders no attribute. */
+  ariaHasPopup?: "menu" | "dialog";
 }
 
 export default function Button({
@@ -20,10 +24,14 @@ export default function Button({
   loading = false,
   onClick,
   type = "button",
+  ariaExpanded,
+  ariaHasPopup,
 }: ButtonProps) {
   return (
     <button
       type={type}
+      aria-expanded={ariaExpanded}
+      aria-haspopup={ariaHasPopup}
       onClick={onClick}
       disabled={disabled || loading}
       className={twMerge(

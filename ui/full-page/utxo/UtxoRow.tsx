@@ -37,11 +37,18 @@ export interface UtxoRowProps {
   isSelected: boolean;
   /** Fired on click or Enter / Space. `isRange` is true when Shift was held. */
   onToggle?: (isRange: boolean) => void;
+  /** Disables the row even without a status, e.g. when fewer than 2 coins can be combined. */
+  isDisabled?: boolean;
 }
 
 /** One coin. The whole row toggles selection; there is no details page. */
-export default function UtxoRow({ utxo, isSelected, onToggle }: UtxoRowProps) {
-  const isDisabled = utxo.status !== undefined;
+export default function UtxoRow({
+  utxo,
+  isSelected,
+  onToggle,
+  isDisabled: isForcedDisabled = false,
+}: UtxoRowProps) {
+  const isDisabled = isForcedDisabled || utxo.status !== undefined;
   const badge = utxo.status ? BADGE[utxo.status] : undefined;
 
   return (

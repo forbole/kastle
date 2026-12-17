@@ -138,6 +138,10 @@ export default function UtxoListPage({
   const selectedKas =
     selected.reduce((sum, u) => sum + toSompi(u.amountValue), 0) / 1e8;
 
+  // With fewer than 2 available coins there is nothing to combine, so every
+  // checkbox is disabled (as in the nothing-to-combine design), never a dead end.
+  const canSelect = available.length >= 2;
+
   const isEmpty = totalUtxoCount === 0;
   const isSingle = totalUtxoCount === 1;
   const hasToolbar = !isEmpty && !isSingle;
@@ -218,6 +222,8 @@ export default function UtxoListPage({
               <Button
                 variant="gray"
                 size="sm"
+                ariaExpanded={openPopover === "amount"}
+                ariaHasPopup="dialog"
                 onClick={() =>
                   setOpenPopover(openPopover === "amount" ? null : "amount")
                 }
@@ -229,6 +235,8 @@ export default function UtxoListPage({
               <Button
                 variant="gray"
                 size="sm"
+                ariaExpanded={openPopover === "sort"}
+                ariaHasPopup="menu"
                 onClick={() =>
                   setOpenPopover(openPopover === "sort" ? null : "sort")
                 }
@@ -284,7 +292,7 @@ export default function UtxoListPage({
           {hasToolbar && (
             <UtxoCheckbox
               state={stateOf(selected.length, available.length)}
-              isDisabled={available.length === 0}
+              isDisabled={!canSelect}
               label="Select all UTXOs"
               onChange={onSelectAll}
             />
@@ -312,7 +320,7 @@ export default function UtxoListPage({
               utxoCount={group.utxoCount}
               totalLabel={group.totalLabel}
               checkboxState={stateOf(groupSelectedCount, groupAvailable.length)}
-              isCheckboxDisabled={groupAvailable.length === 0}
+              isCheckboxDisabled={!canSelect || groupAvailable.length === 0}
               onToggleGroup={() => onGroupToggle(group)}
             >
               {rows.map((utxo) => (
@@ -320,6 +328,7 @@ export default function UtxoListPage({
                   key={utxo.id}
                   utxo={utxo}
                   isSelected={selectedSet.has(utxo.id)}
+                  isDisabled={!canSelect}
                   onToggle={(isRange) => onRowToggle(utxo, isRange)}
                 />
               ))}
