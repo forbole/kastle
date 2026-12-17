@@ -108,6 +108,9 @@ const KASPA = { activeChain: "kaspa", networkId: "mainnet" };
 
 const headline = (page: Page) => page.locator("span.text-4xl");
 const status = (page: Page) => page.getByTestId("zkas-status");
+// No manual Refresh on the dashboard, as elsewhere in the extension.
+const refresh = (page: Page) =>
+  page.getByRole("button", { name: "Refresh", exact: true });
 const row = (page: Page) => page.getByTestId("zkas-row");
 // The row's parts: price under the ticker, amount and holding value.
 const rowPrice = (page: Page) =>
@@ -206,7 +209,7 @@ test("a synced account shows its shielded balance in fiat on the classic chrome,
     await expect(navButton(page, label)).toHaveAttribute("aria-label", label);
   await expect(action(page, "Send")).toBeEnabled();
   await expect(action(page, "Receive")).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Refresh" })).toHaveCount(0);
+  await expect(refresh(page)).toHaveCount(0);
   // The gear is on Assets only.
   for (const name of ["NFT", "Names", "Text"]) {
     await tab(page, name).click();
@@ -338,7 +341,7 @@ test("hidden balances mask the headline and the row; the eye shows them", async 
   expect(errors).toEqual([]);
 });
 
-test("while syncing, Send waits, Receive works and Refresh reloads the state", async ({
+test("while syncing, Send waits, Receive works, the message shows and there is no Refresh", async ({
   page,
 }) => {
   const { errors } = await open(page, "zkas=1", {
@@ -353,35 +356,49 @@ test("while syncing, Send waits, Receive works and Refresh reloads the state", a
   await expect(performance(page)).toHaveCount(1);
   await expect(action(page, "Send")).toBeDisabled();
   await expect(action(page, "Receive")).toBeEnabled();
-  const refresh = page.getByRole("button", { name: "Refresh" });
-  await expect(refresh).toBeEnabled();
+  await expect(refresh(page)).toHaveCount(0);
   expect((await calls(page)).filter((c) => c === "state")).toHaveLength(1);
-
-  await refresh.click();
-  await expect
-    .poll(async () => (await calls(page)).filter((c) => c === "state"))
-    .toHaveLength(2);
-  await expect(status(page)).toHaveText(
-    "ZKas is still syncing. Balance is not final.",
-  );
   expect(errors).toEqual([]);
 });
 
-test("while the state loads, Refresh is off and Send and Receive pulse", async ({
+test("the state reloads when the dashboard opens again, with no timer", async ({
+  page,
+}) => {
+  const { errors } = await open(page, "zkas=1", {
+    state: { balanceSompi: SOMPI, synced: false, missingHistory: false },
+  });
+  const states = async () =>
+    (await calls(page)).filter((c) => c === "state").length;
+  await expect(status(page)).toHaveText(
+    "ZKas is still syncing. Balance is not final.",
+  );
+  // No polling while the dashboard stays open.
+  await page.waitForTimeout(1500);
+  expect(await states()).toBe(1);
+  // Leave (Receive) and come back: the dashboard mounts again and reloads.
+  await action(page, "Receive").click();
+  await expect(landed(page)).toHaveText("/receive/zkas");
+  await page.getByRole("button", { name: "Go back" }).click();
+  await expect(status(page)).toBeVisible();
+  await expect.poll(states).toBe(2);
+  await expect(refresh(page)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("while the state loads, Send and Receive pulse; there is no Refresh", async ({
   page,
 }) => {
   const { errors } = await open(page, "zkas=1", {
     state: { balanceSompi: SOMPI, synced: false, missingHistory: false },
     holdState: true,
   });
-  const refresh = page.getByRole("button", { name: "Refresh" });
   const pulse = (name: string) => action(page, name).locator("> div");
   const release = () =>
     page.evaluate(() =>
       (window as unknown as { __releaseState: () => void }).__releaseState(),
     );
   await expect.poll(() => calls(page)).toEqual(["account", "record", "state"]);
-  await expect(refresh).toBeDisabled();
+  await expect(refresh(page)).toHaveCount(0);
   for (const name of ["Send", "Receive"])
     await expect(pulse(name)).toHaveClass(/animate-pulse/);
 
@@ -389,21 +406,9 @@ test("while the state loads, Refresh is off and Send and Receive pulse", async (
   await expect(status(page)).toHaveText(
     "ZKas is still syncing. Balance is not final.",
   );
-  await expect(refresh).toBeEnabled();
+  await expect(refresh(page)).toHaveCount(0);
   for (const name of ["Send", "Receive"])
     await expect(pulse(name)).not.toHaveClass(/animate-pulse/);
-
-  // Refresh: off and pulsing again until the new state lands.
-  await refresh.click();
-  await expect
-    .poll(async () => (await calls(page)).filter((c) => c === "state"))
-    .toHaveLength(2);
-  await expect(refresh).toBeDisabled();
-  for (const name of ["Send", "Receive"])
-    await expect(pulse(name)).toHaveClass(/animate-pulse/);
-  await release();
-  await expect(refresh).toBeEnabled();
-  await expect(pulse("Send")).not.toHaveClass(/animate-pulse/);
   expect(errors).toEqual([]);
 });
 
@@ -692,7 +697,7 @@ test("the ZKAS detail has no daemon settings link", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("the longest status, Refresh and the notice fit 375 px", async ({
+test("the longest status and the notice fit 375 px, with no Refresh", async ({
   page,
 }) => {
   await open(page, "zkas=1", {
@@ -706,7 +711,7 @@ test("the longest status, Refresh and the notice fit 375 px", async ({
   await expect(status(page)).toHaveText(
     "Wallet history is incomplete. Balance is not final.",
   );
-  await expect(page.getByRole("button", { name: "Refresh" })).toBeVisible();
+  await expect(refresh(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Review" })).toBeVisible();
   const fit = await page.evaluate(() => {
     const popup = document.getElementById("popup")!.getBoundingClientRect();

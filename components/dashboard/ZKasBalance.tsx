@@ -13,8 +13,9 @@ import useCurrencyValue from "@/hooks/useCurrencyValue.ts";
 /**
  * The ZKAS balance in the selected currency (ZKAS is pegged 1:1 to KAS) and
  * the line under it: the 24h performance as on Kaspa, then the account status
- * (screen-reader only once final), Refresh while it is not final, and the
- * payment-recovery notice. Only the global KAS price is read: no Kaspa account
+ * (screen-reader only once final) and the payment-recovery notice. No manual
+ * Refresh, as elsewhere in the extension: the state reloads when the screen
+ * opens. Only the global KAS price is read: no Kaspa account
  * hook, so a spending-seed wallet's `zkas:` address never reaches one.
  */
 export default function ZKasBalance({
@@ -24,17 +25,16 @@ export default function ZKasBalance({
   ready,
   loading,
   notice,
-  onRefresh,
 }: {
   hidden: boolean;
   /** The shielded balance; undefined until the state loads. */
   balanceSompi?: bigint;
   message: string;
   ready: boolean;
+  /** The first state is loading: the headline shows the skeleton. */
   loading: boolean;
   /** Shown with Review, which opens the recovery on the ZKAS detail. */
   notice: string;
-  onRefresh: () => void;
 }) {
   const navigate = useNavigate();
   const { price, lastDayPrice } = useZKasPrice();
@@ -76,16 +76,6 @@ export default function ZKasBalance({
         >
           {message}
         </p>
-        {!ready && (
-          <button
-            type="button"
-            disabled={loading}
-            onClick={onRefresh}
-            className="font-semibold text-icy-blue-400 disabled:opacity-40"
-          >
-            Refresh
-          </button>
-        )}
         {notice && (
           <ZKasPaymentNotice
             notice={notice}
