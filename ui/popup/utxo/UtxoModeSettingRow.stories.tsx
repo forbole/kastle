@@ -24,10 +24,7 @@ export const Default: Story = {
     // Storybook args are the one source of truth, so Controls and clicks agree.
     const [, updateArgs] = useArgs();
     return (
-      <UtxoModeSettingRow
-        {...args}
-        onChange={(isOn) => updateArgs({ isOn })}
-      />
+      <UtxoModeSettingRow {...args} onChange={(isOn) => updateArgs({ isOn })} />
     );
   },
 };
