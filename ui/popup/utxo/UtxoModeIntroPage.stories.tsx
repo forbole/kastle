@@ -58,7 +58,11 @@ export const Default: Story = {
         <WhatIsUtxoSheet
           isOpen={isOpen}
           isUtxoModeOn={isOn}
-          onUtxoModeChange={setIsOn}
+          onUtxoModeChange={(on) => {
+            setIsOn(on);
+            // The intro says "UTXO mode is on", so turning it off leaves the intro (story only).
+            if (!on) setIsDismissed(true);
+          }}
           onClose={() => setIsOpen(false)}
           onCombine={() => setIsOpen(false)}
         />

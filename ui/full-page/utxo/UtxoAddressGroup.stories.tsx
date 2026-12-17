@@ -38,12 +38,12 @@ export const Default: Story = {
   ),
 };
 
-/** Some rows ticked: the group checkbox shows the partly ticked state. */
+/** Some available rows ticked (one of two): the group checkbox shows the partly ticked state. */
 export const PartlySelected: Story = {
   args: { checkboxState: "indeterminate" },
   render: (args) => (
     <UtxoAddressGroup {...args}>
-      {rows.map((u, i) => (
+      {ADDRESS_A.utxos.slice(0, 5).map((u, i) => (
         <UtxoRow key={u.id} utxo={u} isSelected={i === 1} />
       ))}
     </UtxoAddressGroup>

@@ -152,7 +152,14 @@ export const COMBINED_RECORDS: HistoryRecord[] = [
     },
     time: { value: NOW - 600_000, quality: "exact" },
   }),
-  record({ id: "in", family: "kas" }),
+  record({
+    id: "in",
+    family: "kas",
+    amount: {
+      value: { raw: "50000000", decimals: 8, symbol: "KAS" },
+      quality: "exact",
+    },
+  }),
 ];
 
 export const combinedRow = (r: HistoryRecord) =>

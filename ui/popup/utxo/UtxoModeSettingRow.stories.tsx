@@ -1,5 +1,5 @@
-import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react";
+import { useArgs } from "storybook/preview-api";
 import UtxoModeSettingRow from "@/ui/popup/utxo/UtxoModeSettingRow";
 
 const meta = {
@@ -18,10 +18,16 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** The switch toggles. */
+/** The switch toggles, and the `isOn` control follows it. */
 export const Default: Story = {
   render: function Render(args) {
-    const [isOn, setIsOn] = useState(args.isOn);
-    return <UtxoModeSettingRow isOn={isOn} onChange={setIsOn} />;
+    // Storybook args are the one source of truth, so Controls and clicks agree.
+    const [, updateArgs] = useArgs();
+    return (
+      <UtxoModeSettingRow
+        {...args}
+        onChange={(isOn) => updateArgs({ isOn })}
+      />
+    );
   },
 };
