@@ -56,6 +56,11 @@ export const Ledger: Story = {
   args: { ledger: { transactionCount: 1, approvalCount: 1 } },
 };
 
+/** Sample numbers only (3 transactions, 3 approvals): shows the plural note. */
+export const LedgerSeveralTransactions: Story = {
+  args: { ledger: { transactionCount: 3, approvalCount: 3 } },
+};
+
 /** Two addresses add the privacy line; Raw Details matches the five coins. */
 export const TwoAddresses: Story = {
   args: {

@@ -14,7 +14,8 @@ const meta = {
     onBack: { action: "back" },
     onViewTx: { action: "viewTx" },
     onRetry: { action: "retry" },
-    onCopyLogs: { action: "copyLogs" },
+    // onCopyLogs is left out on purpose: an argTypes action is injected into every
+    // story, which would show "Copy logs" on Fail. FailWithCopyLogs passes it itself.
   },
 } satisfies Meta<typeof UtxoResultPage>;
 

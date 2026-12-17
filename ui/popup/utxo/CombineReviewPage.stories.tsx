@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import CombineReviewPage from "@/ui/popup/utxo/CombineReviewPage";
+import { REVIEW_TWO_ADDRESSES } from "@/ui/full-page/utxo/utxoFixtures";
 
 const meta = {
   title: "Popup/Utxo/Screens/CombineReviewPage",
@@ -41,10 +42,15 @@ export const Ledger: Story = {
   args: { ledger: { transactionCount: 1, approvalCount: 1 } },
 };
 
+/** Sample numbers only (3 transactions, 3 approvals): shows the plural note. */
+export const LedgerSeveralTransactions: Story = {
+  args: { ledger: { transactionCount: 3, approvalCount: 3 } },
+};
+
 /** Busy state: the button reads "Combining…" and is disabled. */
 export const Loading: Story = { args: { state: "loading" } };
 
-/** Two addresses add the privacy line. */
+/** Two addresses add the privacy line; the figures are the five coins of the full-tab sample. */
 export const TwoAddresses: Story = {
-  args: { isSmallOnly: false, selectedCount: 5, addressCount: 2 },
+  args: { ...REVIEW_TWO_ADDRESSES, isSmallOnly: false, addressCount: 2 },
 };
