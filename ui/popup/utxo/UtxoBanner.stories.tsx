@@ -22,5 +22,8 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = { args: { smallUtxoCount: 48 } };
 
+/** One small UTXO reads "1 small UTXO". */
+export const One: Story = { args: { smallUtxoCount: 1 } };
+
 /** After a combine: no Combine button. Copy is a placeholder until confirmed. */
 export const Done: Story = { args: { smallUtxoCount: 0, state: "done" } };

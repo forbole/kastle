@@ -51,13 +51,15 @@ export default function UtxoBanner({
             type="button"
             aria-label="What is a UTXO?"
             onClick={onInfo}
-            className="shrink-0 text-daintree-400 hover:text-white"
+            // -m-2 p-2 grows the hit area from 14 px to 30 px; the icon stays 14 px.
+            className="-m-2 shrink-0 p-2 text-daintree-400 hover:text-white"
           >
             <Info aria-hidden="true" className="size-3.5" />
           </button>
         </div>
         <p className="whitespace-nowrap text-xs text-daintree-400">
-          Combine {smallUtxoCount} small UTXOs
+          Combine {smallUtxoCount} small{" "}
+          {smallUtxoCount === 1 ? "UTXO" : "UTXOs"}
         </p>
       </div>
       <Button variant="gray" size="sm" onClick={onCombine}>

@@ -61,6 +61,10 @@ export default function UtxoRawDetails({
                 <Copy aria-hidden="true" className="size-3.5" />
               )}
             </button>
+            {/* Always mounted with the card so the copy feedback is announced. */}
+            <span role="status" className="sr-only">
+              {isCopied ? "Copied" : ""}
+            </span>
           </div>
           <div className="flex flex-col gap-0.5">
             <p className="text-daintree-400">

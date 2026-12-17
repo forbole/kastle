@@ -30,8 +30,7 @@ export default function UtxoTabCard({
   return (
     <div className="flex w-full items-center gap-3 rounded-xl border border-daintree-700 bg-white/5 px-4 py-3">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <p className="whitespace-nowrap text-sm font-semibold text-white">
-          {title}
+        <p className="truncate text-sm font-semibold text-white">{title}
         </p>
         <p className="text-xs text-daintree-400">{hint}</p>
       </div>

@@ -39,8 +39,38 @@ export default function WhatIsUtxoSheet({
     if (!isOpen) return;
     const previous = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
-    const onKey = (e: KeyboardEvent) =>
-      e.key === "Escape" && onCloseRef.current?.();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onCloseRef.current?.();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      // Keep Tab and Shift+Tab inside the sheet, wrapping at both ends.
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const items = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), [role="switch"], [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (items.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (!dialog.contains(active) || active === dialog) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && active === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
@@ -55,6 +85,8 @@ export default function WhatIsUtxoSheet({
       <button
         type="button"
         aria-label="Close"
+        // Mouse-only dismiss; keyboard users have the X button and Escape.
+        tabIndex={-1}
         className="absolute inset-0 bg-black/60"
         onClick={onClose}
       />
@@ -72,7 +104,8 @@ export default function WhatIsUtxoSheet({
             type="button"
             aria-label="Close"
             onClick={onClose}
-            className="text-white"
+            // -m-2 p-2 grows the hit area from 20 px to 36 px; the icon stays 20 px.
+            className="-m-2 p-2 text-white"
           >
             <X aria-hidden="true" className="size-5" />
           </button>
