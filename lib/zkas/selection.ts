@@ -274,7 +274,7 @@ export function requireSelectedZKasAddress<
   T extends ZKasSelection & { address: string },
 >(account: T | null, expected: ZKasSelection): T | null {
   if (account && !sameZKasSelection(account, expected)) {
-    throw new Error("Selected ZKas account changed. Refresh this screen.");
+    throw new Error("Selected ZKas account changed. Reopen Kastle.");
   }
   return account;
 }

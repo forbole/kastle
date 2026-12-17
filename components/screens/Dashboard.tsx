@@ -57,7 +57,6 @@ export default function Dashboard({ zkas = false }: { zkas?: boolean }) {
     ready: zkasReady,
     paymentRecord,
     paymentError,
-    reload: reloadZKas,
     loading: zkasLoading,
   } = useZKasAccountState({ history: false, enabled: zkas });
   const [isAddressesMenuOpen, setIsAddressesMenuOpen] = useState(false);
@@ -167,7 +166,6 @@ export default function Dashboard({ zkas = false }: { zkas?: boolean }) {
             ready={zkasReady}
             loading={zkasLoading}
             notice={zkasNotice}
-            onRefresh={reloadZKas}
           />
         ) : kaspaAccount ? (
           <KaspaBalance />
