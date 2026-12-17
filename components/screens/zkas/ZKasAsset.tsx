@@ -48,7 +48,6 @@ export default function ZKasAsset() {
   const {
     address,
     balance,
-    balanceSompi,
     message,
     ready,
     history,
@@ -86,12 +85,6 @@ export default function ZKasAsset() {
     paymentRecord !== undefined &&
     paymentRecord !== null &&
     paymentRecord.status !== "success";
-  const canSend =
-    ready &&
-    paymentRecord !== undefined &&
-    !unresolved &&
-    balanceSompi !== undefined &&
-    balanceSompi > 0n;
   const entries = zkasHistoryEntries(history, paymentRecord, { hidden });
   const records = entries.map((entry) => entry.record);
   const detailRows = new Map(entries.map((e) => [e.record.id, e.rows]));
@@ -167,7 +160,9 @@ export default function ZKasAsset() {
       activeTab={activeTab}
       onTabChange={setActiveTab}
       history={historyTab}
-      onSend={canSend ? () => navigate("/zkas/send") : undefined}
+      // Always shown, as for KAS: the send screen gives the reason while it
+      // cannot send (loading, syncing, an unresolved payment).
+      onSend={() => navigate("/zkas/send")}
       onBack={toDashboard}
       onClose={toDashboard}
     />

@@ -534,34 +534,41 @@ test("with balances hidden, ZKas history amounts and fees are unavailable", asyn
   expect(errors).toEqual([]);
 });
 
-test("the ZKAS detail hides Send at a zero balance and while a payment is unresolved", async ({
-  page,
-}) => {
-  await openDetail(page, "zkas=1", {
-    state: { balanceSompi: "0", synced: true, missingHistory: false },
-  });
-  await detail(page).getByRole("tab", { name: "Token info" }).click();
-  await expect(
-    page.getByRole("tabpanel").getByText("0 ZKAS", { exact: true }),
-  ).toBeVisible();
-  await expect
-    .poll(async () => (await calls(page)).includes("record"))
-    .toBe(true);
-  await expect(sendZkas(page)).toHaveCount(0);
-
-  await page.goto("about:blank");
-  await openDetail(page, "zkas=1", {
-    record: {
-      status: "submitting",
-      txid: "ab".repeat(32),
-      selection: { walletId: "w1", accountIndex: 0, network: "mainnet" },
+// As KAS: Send is always on the detail; the send screen gives the reason while
+// it cannot send (tests/zkas-send.spec.ts).
+for (const c of [
+  {
+    name: "at a zero balance",
+    zk: { state: { balanceSompi: "0", synced: true, missingHistory: false } },
+  },
+  {
+    name: "while syncing",
+    zk: {
+      state: { balanceSompi: SOMPI, synced: false, missingHistory: false },
     },
+  },
+  {
+    name: "with an unresolved payment",
+    zk: {
+      record: {
+        status: "submitting",
+        txid: "ab".repeat(32),
+        selection: { walletId: "w1", accountIndex: 0, network: "mainnet" },
+      },
+    },
+  },
+  { name: "while the state loads", zk: { holdState: true } },
+]) {
+  test(`the ZKAS detail shows Send ${c.name} and it opens ZKas send`, async ({
+    page,
+  }) => {
+    const { errors } = await openDetail(page, "zkas=1", c.zk);
+    await expect(sendZkas(page)).toBeVisible();
+    await sendZkas(page).click();
+    await expect(landed(page)).toHaveText("/zkas/send");
+    expect(errors).toEqual([]);
   });
-  await expect(page.getByRole("alert").first()).toContainText(
-    "possibly being submitted",
-  );
-  await expect(sendZkas(page)).toHaveCount(0);
-});
+}
 
 const SUBMITTING = {
   status: "submitting",
