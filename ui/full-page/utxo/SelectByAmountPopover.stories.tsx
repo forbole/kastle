@@ -20,6 +20,14 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/** The sample wallet of the list page stories. */
+const MATCHES = {
+  matchCount: 48,
+  availableCount: 50,
+  matchTotalLabel: "31.20 KAS",
+  smallestLabel: "0.50 KAS",
+};
+
 /** Opens on load; the button above reopens it. Type to try the validation. */
 const render: Story["render"] = function Render(args) {
   const [isOpen, setIsOpen] = useState(true);
@@ -28,7 +36,7 @@ const render: Story["render"] = function Render(args) {
     <div className="relative h-fit">
       <span onMouseDown={(e) => e.stopPropagation()}>
         <Button variant="gray" size="sm" onClick={() => setIsOpen((v) => !v)}>
-          Select by amount
+          Select small UTXOs
         </Button>
       </span>
       {isOpen && (
@@ -49,43 +57,58 @@ const render: Story["render"] = function Render(args) {
   );
 };
 
-/** The preview line is a prop: the number of UTXOs the amount selects comes from the data layer. */
+/** 48 UTXOs are smaller than 20 KAS. The counts are fixed here; in UtxoListPage they follow the typing. */
 export const Default: Story = {
+  args: { ...MATCHES, amount: "20" },
+  render,
+};
+
+/** Nothing typed yet: no message, button dimmed. */
+export const Empty: Story = {
+  args: { ...MATCHES, amount: "", matchCount: 0, matchTotalLabel: "0.00 KAS" },
+  render,
+};
+
+/** Zero or not a number: asks for a number above 0. Typing is never blocked. */
+export const InvalidInput: Story = {
   args: {
-    amount: "5",
-    previewLabel: "48 of 50 available UTXOs · 31.20 KAS",
+    ...MATCHES,
+    amount: "0",
+    matchCount: 0,
+    matchTotalLabel: "0.00 KAS",
   },
   render,
 };
 
-/** Not a positive number: Confirm is dimmed and the preview is hidden. Typing is never blocked. */
-export const InvalidInput: Story = {
-  args: { amount: "abc", previewLabel: "48 of 50 available UTXOs · 31.20 KAS" },
-  render,
-};
-
-/** Empty: same as invalid. */
-export const Empty: Story = {
-  args: { amount: "", previewLabel: "48 of 50 available UTXOs · 31.20 KAS" },
-  render,
-};
-
-/** A valid amount that matches no UTXO keeps Confirm dimmed. */
+/** No UTXO is that small: names the smallest one, so the user knows what to type. */
 export const NoMatch: Story = {
   args: {
+    ...MATCHES,
     amount: "0.1",
-    previewLabel: "0 of 50 available UTXOs · 0.00 KAS",
-    isConfirmDisabled: true,
+    matchCount: 0,
+    matchTotalLabel: "0.00 KAS",
   },
   render,
 };
 
-/** A valid amount above the available KAS shows an error, hides the preview and dims Confirm. */
-export const OverBalance: Story = {
+/** One match can be selected; the list footer then asks for at least 2. */
+export const OneMatch: Story = {
   args: {
-    amount: "500",
-    previewLabel: "50 of 50 available UTXOs · 321,154.20 KAS",
-    availableKas: 100,
+    ...MATCHES,
+    amount: "0.55",
+    matchCount: 1,
+    matchTotalLabel: "0.50 KAS",
+  },
+  render,
+};
+
+/** Larger than every UTXO: all of them match. This is a valid choice. */
+export const AllMatch: Story = {
+  args: {
+    ...MATCHES,
+    amount: "500000",
+    matchCount: 50,
+    matchTotalLabel: "321,012.80 KAS",
   },
   render,
 };

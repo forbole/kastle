@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Button from "@/ui/general/Button";
 import PageHeader from "@/ui/general/PageHeader";
 import SelectByAmountPopover, {
@@ -7,7 +7,6 @@ import SelectByAmountPopover, {
 } from "@/ui/full-page/utxo/SelectByAmountPopover";
 import SortPopover, { type UtxoSort } from "@/ui/full-page/utxo/SortPopover";
 import UtxoAddressGroup from "@/ui/full-page/utxo/UtxoAddressGroup";
-import UtxoBanner from "@/ui/popup/utxo/UtxoBanner";
 import UtxoCheckbox, {
   type UtxoCheckboxState,
 } from "@/ui/full-page/utxo/UtxoCheckbox";
@@ -29,20 +28,29 @@ export interface UtxoListPageProps {
   /** Wallet-wide count and total as shown in the "Total:" row. */
   totalUtxoCount: number;
   totalLabel: string;
-  /** KAS as shown, without the unit, in the user's decimals, e.g. "31.20". Used in the footer and the Select by amount preview. */
+  /** KAS as shown, without the unit, in the user's decimals, e.g. "31.20". Used in the footer and in "Select small UTXOs". Keep enough decimals that a tiny UTXO does not read "0.00". */
   formatKas: (kas: number) => string;
   /** Fiat as shown, with its symbol and the user's currency, e.g. "≈ $6.24". Used in the footer. */
   formatFiat: (kas: number) => string;
-  /** Small UTXOs the banner offers to combine; the data layer counts them. */
-  smallUtxoCount: number;
   initialSelectedIds?: string[];
   /** Sort the list starts with. Pass the last `onSortChange` value back so the order survives Review then Back. */
   initialSort?: UtxoSort;
+  /**
+   * Parent-side reason to disable Review on top of the 2-UTXO minimum: fee
+   * above the amount, fee estimate still loading. There is no upper limit on
+   * the selection: a large combine is split into several transactions.
+   */
+  isReviewDisabled?: boolean;
+  /** Shown in place of the selected total while `isReviewDisabled` is true. */
+  reviewDisabledHint?: string;
+  /**
+   * Shows `reviewDisabledHint` in the error color. Set it when the user has to
+   * change the selection (fee above the amount), not while waiting.
+   */
+  isReviewHintError?: boolean;
   onClose?: () => void;
-  /** Banner "Combine": only reports it. The data layer picks the small UTXOs and opens Review. */
-  onCombineSmall?: () => void;
-  /** Banner info button. */
-  onInfo?: () => void;
+  /** Reports the ticked ids on load and after every change, so the parent can estimate the fee. */
+  onSelectionChange?: (selectedIds: string[]) => void;
   onReview?: (selectedIds: string[]) => void;
   /** Reports the current sort, so the parent can pass it back as `initialSort`. */
   onSortChange?: (sort: UtxoSort) => void;
@@ -82,12 +90,13 @@ export default function UtxoListPage({
   totalLabel,
   formatKas,
   formatFiat,
-  smallUtxoCount,
   initialSelectedIds = [],
   initialSort = "newest",
+  isReviewDisabled = false,
+  reviewDisabledHint,
+  isReviewHintError = false,
   onClose,
-  onCombineSmall,
-  onInfo,
+  onSelectionChange,
   onReview,
   onSortChange,
   onSelectByAmount,
@@ -95,6 +104,14 @@ export default function UtxoListPage({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(
     () => new Set(initialSelectedIds),
   );
+  // The ref keeps an inline callback from firing the report on every render.
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  useEffect(() => {
+    onSelectionChangeRef.current = onSelectionChange;
+  });
+  useEffect(() => {
+    onSelectionChangeRef.current?.([...selectedIds]);
+  }, [selectedIds]);
   const [lastClickedId, setLastClickedId] = useState<string | null>(null);
   const [sort, setSort] = useState<UtxoSort>(initialSort);
   const [openPopover, setOpenPopover] = useState<"sort" | "amount" | null>(
@@ -187,21 +204,29 @@ export default function UtxoListPage({
     toggleIds(ids, selected.length !== available.length);
   };
 
-  // What the typed amount would select, from the rows on screen.
+  // What the typed amount would select, from the rows on screen. The amount is
+  // a size limit for each UTXO, not a total to reach, so there is no upper bound.
   const amountLimit = parseAmount(amount);
-  const availableKas =
-    available.reduce((sum, u) => sum + toSompi(u.amountValue), 0) / 1e8;
   const amountMatches =
     amountLimit === null
       ? []
       : available.filter((u) => toSompi(u.amountValue) < toSompi(amountLimit));
-  const amountPreviewLabel = `${amountMatches.length} of ${available.length} available UTXOs · ${formatKas(
-    amountMatches.reduce((sum, u) => sum + toSompi(u.amountValue), 0) / 1e8,
-  )} KAS`;
+  const amountMatchesKas =
+    amountMatches.reduce((sum, u) => sum + toSompi(u.amountValue), 0) / 1e8;
+  const smallestKas = available.reduce(
+    (min, u) => (u.amountValue < min ? u.amountValue : min),
+    Infinity,
+  );
+  const isAmountOpen = openPopover === "amount" && canSelect;
 
+  // Closed for good when nothing can be selected, so it does not reopen by
+  // itself when a UTXO becomes available again.
+  useEffect(() => {
+    if (!canSelect) setOpenPopover((p) => (p === "amount" ? null : p));
+  }, [canSelect]);
+
+  // Replaces the current ticks.
   const confirmAmount = () => {
-    if (amountLimit === null || toSompi(amountLimit) > toSompi(availableKas))
-      return;
     if (amountMatches.length === 0) return;
     setSelectedIds(new Set(amountMatches.map((u) => u.id)));
     onSelectByAmount?.(amount);
@@ -226,13 +251,12 @@ export default function UtxoListPage({
               <Button
                 variant="gray"
                 size="sm"
-                ariaExpanded={openPopover === "amount"}
+                disabled={!canSelect}
+                ariaExpanded={isAmountOpen}
                 ariaHasPopup="dialog"
-                onClick={() =>
-                  setOpenPopover(openPopover === "amount" ? null : "amount")
-                }
+                onClick={() => setOpenPopover(isAmountOpen ? null : "amount")}
               >
-                Select by amount
+                Select small UTXOs
               </Button>
             </span>
             <span onMouseDown={(e) => e.stopPropagation()}>
@@ -248,13 +272,18 @@ export default function UtxoListPage({
                 Sort
               </Button>
             </span>
-            {openPopover === "amount" && (
+            {isAmountOpen && (
               <div className="absolute left-0 top-full z-20 mt-2">
                 <SelectByAmountPopover
                   amount={amount}
-                  previewLabel={amountPreviewLabel}
-                  availableKas={availableKas}
-                  isConfirmDisabled={amountMatches.length === 0}
+                  matchCount={amountMatches.length}
+                  availableCount={available.length}
+                  matchTotalLabel={`${formatKas(amountMatchesKas)} KAS`}
+                  smallestLabel={
+                    Number.isFinite(smallestKas)
+                      ? `${formatKas(smallestKas)} KAS`
+                      : undefined
+                  }
                   onAmountChange={setAmount}
                   onConfirm={confirmAmount}
                   onClose={() => setOpenPopover(null)}
@@ -275,14 +304,6 @@ export default function UtxoListPage({
               </div>
             )}
           </div>
-        )}
-
-        {hasToolbar && selected.length === 0 && smallUtxoCount > 0 && (
-          <UtxoBanner
-            smallUtxoCount={smallUtxoCount}
-            onInfo={onInfo}
-            onCombine={onCombineSmall}
-          />
         )}
 
         <div className="flex items-center justify-between rounded-xl border border-daintree-700 bg-white/5 px-4 py-2.5">
@@ -341,24 +362,36 @@ export default function UtxoListPage({
         })}
       </div>
 
+      {/* Invisible while "Select small UTXOs" is open: its result would show next to the old selection.
+          It keeps its space, so the list does not move under the cursor when the popover closes. */}
       {selected.length > 0 && (
-        <div className="flex items-center gap-4 px-10 py-6">
+        <div
+          className={`flex items-center gap-4 px-10 py-6 ${isAmountOpen ? "invisible" : ""}`}
+        >
           <div className="flex min-w-0 flex-1 flex-col gap-1 whitespace-nowrap">
             <p className="text-base font-semibold text-white">
               {selected.length === 1
                 ? "1 UTXO selected"
                 : `${selected.length} UTXOs selected`}
             </p>
-            <p className="text-sm text-daintree-400">
-              {selected.length === 1
-                ? "Select at least 2 UTXOs"
-                : `${formatKas(selectedKas)} KAS · ${formatFiat(selectedKas)}`}
+            <p
+              className={`text-sm ${
+                isReviewDisabled && reviewDisabledHint && isReviewHintError
+                  ? "text-red-500"
+                  : "text-daintree-400"
+              }`}
+            >
+              {isReviewDisabled && reviewDisabledHint
+                ? reviewDisabledHint
+                : selected.length === 1
+                  ? "Select at least 2 UTXOs"
+                  : `${formatKas(selectedKas)} KAS · ${formatFiat(selectedKas)}`}
             </p>
           </div>
           <div className="w-[220px] shrink-0">
             <Button
               size="lg"
-              disabled={selected.length < 2}
+              disabled={selected.length < 2 || isReviewDisabled}
               onClick={() => onReview?.(selected.map((u) => u.id))}
             >
               Review

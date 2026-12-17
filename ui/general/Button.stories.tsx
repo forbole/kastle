@@ -68,3 +68,14 @@ export const Loading: Story = {
     loading: true,
   },
 };
+
+/** Text beside the spinner on a faded button: inactive, but still readable. */
+export const LoadingWithLabel: Story = {
+  args: {
+    children: "Combine",
+    variant: "primary",
+    size: "lg",
+    loading: true,
+    loadingLabel: "Combining…",
+  },
+};

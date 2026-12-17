@@ -2,7 +2,9 @@ import { useState } from "react";
 import Button from "@/ui/general/Button";
 import PageHeader from "@/ui/general/PageHeader";
 import UtxoCombineSummary, {
+  combiningText,
   ledgerNoteText,
+  type UtxoCombineProgress,
   type UtxoCombineSummaryProps,
   type UtxoLedgerNote,
 } from "@/ui/general/UtxoCombineSummary";
@@ -14,6 +16,8 @@ import UtxoRawDetails, {
 export interface UtxoReviewPageProps extends UtxoCombineSummaryProps {
   /** How many coins are being combined; shown under the title. */
   selectedCount: number;
+  /** How many UTXOs are left from them. More than 1 when the combine is split into several transactions. Default 1. */
+  resultCount?: number;
   rawDetails: UtxoRawDetailsData;
   /** Starts with Raw Details open. */
   isRawDetailsInitiallyOpen?: boolean;
@@ -21,6 +25,8 @@ export interface UtxoReviewPageProps extends UtxoCombineSummaryProps {
   ledger?: UtxoLedgerNote;
   /** "loading" is the Combining… busy state: the button is disabled. */
   state?: "ready" | "loading";
+  /** While loading, several transactions read "Combining (1/3)…". Leave it out for one transaction. */
+  progress?: UtxoCombineProgress;
   onBack?: () => void;
   onClose?: () => void;
   onCombine?: () => void;
@@ -30,10 +36,12 @@ export interface UtxoReviewPageProps extends UtxoCombineSummaryProps {
 /** Full-tab review of a combine. Pure UI: figures come in as props. */
 export default function UtxoReviewPage({
   selectedCount,
+  resultCount = 1,
   rawDetails,
   isRawDetailsInitiallyOpen = false,
   ledger,
   state = "ready",
+  progress,
   onBack,
   onClose,
   onCombine,
@@ -47,7 +55,7 @@ export default function UtxoReviewPage({
     <UtxoPageFrame>
       <PageHeader
         title="Combine UTXOs"
-        subtitle={`${selectedCount} UTXOs into 1`}
+        subtitle={`${selectedCount} UTXOs into ${resultCount}`}
         showBack
         showClose
         onBack={onBack}
@@ -66,23 +74,21 @@ export default function UtxoReviewPage({
       </div>
       <div className="flex flex-col items-center gap-3 px-10 py-6">
         {ledger && (
-          <div className="flex flex-col items-center gap-1">
-            <p className="text-xs font-semibold text-teal-500">
-              {ledgerNoteText(ledger)}
-            </p>
-            {ledger.progressLabel && (
-              <p className="text-xs text-daintree-400">
-                {ledger.progressLabel}
-              </p>
-            )}
-          </div>
+          <p className="text-xs font-semibold text-teal-500">
+            {ledgerNoteText(ledger)}
+          </p>
         )}
-        <Button size="lg" disabled={isLoading} onClick={onCombine}>
-          {isLoading ? "Combining…" : "Combine"}
+        <Button
+          size="lg"
+          loading={isLoading}
+          loadingLabel={combiningText(progress)}
+          onClick={onCombine}
+        >
+          Combine
         </Button>
         {/* Always mounted so screen readers announce the busy state. */}
         <p role="status" className="sr-only">
-          {isLoading ? "Combining…" : ""}
+          {isLoading ? combiningText(progress) : ""}
         </p>
       </div>
     </UtxoPageFrame>

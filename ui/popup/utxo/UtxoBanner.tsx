@@ -1,4 +1,4 @@
-import { Info, X } from "lucide-react";
+import { Info } from "lucide-react";
 import coinsIcon from "@/assets/images/combine-graphic-compact.png";
 import Button from "@/ui/general/Button";
 
@@ -7,7 +7,7 @@ interface UtxoBannerCallbacks {
   onInfo?: () => void;
   /** Default: the Combine button. */
   onCombine?: () => void;
-  /** Done: dismisses the banner. The X shows only when this is set. */
+  /** Finished state: dismisses the banner. The Done button shows only when this is set. */
   onClose?: () => void;
 }
 
@@ -18,12 +18,15 @@ export type UtxoBannerProps = UtxoBannerCallbacks &
         /** How many small UTXOs the combine would merge. */
         smallUtxoCount: number;
         combinedCount?: undefined;
+        resultCount?: undefined;
       }
     | {
-        /** The finished state after a combine: "Send fees lowered" and the count, no button. */
+        /** The finished state after a combine: "Send fees lowered", the count, and an optional Done button. */
         state: "done";
-        /** How many UTXOs the combine merged into 1. Required: there is no sample value. */
+        /** How many UTXOs the combine merged. Required: there is no sample value. */
         combinedCount: number;
+        /** How many UTXOs are left from them. More than 1 after several transactions. Default 1. */
+        resultCount?: number;
         smallUtxoCount?: undefined;
       }
   );
@@ -54,18 +57,13 @@ export default function UtxoBanner(props: UtxoBannerProps) {
             Send fees lowered
           </p>
           <p className="whitespace-nowrap text-xs text-daintree-400">
-            {props.combinedCount} UTXOs combined into 1
+            {props.combinedCount} UTXOs combined into {props.resultCount ?? 1}
           </p>
         </div>
         {props.onClose && (
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={props.onClose}
-            className="flex size-[38px] shrink-0 items-center justify-center text-icy-blue-400 hover:text-white"
-          >
-            <X aria-hidden="true" className="size-5" />
-          </button>
+          <Button variant="gray" size="sm" onClick={props.onClose}>
+            Done
+          </Button>
         )}
       </div>
     );

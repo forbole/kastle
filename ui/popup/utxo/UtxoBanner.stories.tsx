@@ -26,10 +26,10 @@ export const Default: Story = { args: { smallUtxoCount: 48 } };
 /** One small UTXO reads "1 small UTXO". */
 export const One: Story = { args: { smallUtxoCount: 1 } };
 
-/** After a combine: no Combine button and no X, because no `onClose` is passed. */
+/** After a combine: no button, because no `onClose` is passed. */
 export const Done: Story = { args: { state: "done", combinedCount: 48 } };
 
-/** With `onClose` passed, the X shows. Not in argTypes, so Storybook does not inject it into the other stories. */
-export const DoneWithClose: Story = {
+/** With `onClose` passed, the Done button shows. Not in argTypes, so Storybook does not inject it into the other stories. */
+export const DoneWithButton: Story = {
   args: { state: "done", combinedCount: 48, onClose: () => undefined },
 };

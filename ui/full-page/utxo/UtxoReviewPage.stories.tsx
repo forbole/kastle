@@ -77,3 +77,15 @@ export const RawDetailsExpanded: Story = {
 
 /** Busy state: the button reads "Combining…" and is disabled. */
 export const Loading: Story = { args: { state: "loading" } };
+
+/** 200 UTXOs need 3 transactions, so 3 are left and the button reads "Combining (1/3)…". Only the counts are adjusted; the amount, fee and Raw Details stay the 3-UTXO sample. */
+export const LoadingSeveralTransactions: Story = {
+  args: {
+    selectedCount: 200,
+    resultCount: 3,
+    utxoCountBefore: 205,
+    utxoCountAfter: 8,
+    state: "loading",
+    progress: { current: 1, total: 3 },
+  },
+};

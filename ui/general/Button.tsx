@@ -8,6 +8,12 @@ export interface ButtonProps {
   size?: "sm" | "md" | "lg";
   disabled?: boolean;
   loading?: boolean;
+  /**
+   * Text next to the spinner while `loading`. Omit for the spinner alone.
+   * With a label only the background fades, so the button still looks
+   * inactive but the text stays fully white.
+   */
+  loadingLabel?: string;
   onClick?: () => void;
   type?: "button" | "submit";
   /** For a button that opens a popover or menu: whether it is open. Unset renders no attribute. */
@@ -22,11 +28,13 @@ export default function Button({
   size = "md",
   disabled = false,
   loading = false,
+  loadingLabel,
   onClick,
   type = "button",
   ariaExpanded,
   ariaHasPopup,
 }: ButtonProps) {
+  const hasLoadingLabel = loading && !!loadingLabel;
   return (
     <button
       type={type}
@@ -43,10 +51,19 @@ export default function Button({
         variant === "primary" && "bg-icy-blue-400",
         variant === "secondary" && "border border-white",
         variant === "gray" && "bg-daintree-500",
-        (disabled || loading) && "opacity-60",
+        (disabled || loading) && !hasLoadingLabel && "opacity-60",
+        hasLoadingLabel && "gap-2 bg-icy-blue-400/60",
       )}
     >
-      {loading ? (
+      {hasLoadingLabel ? (
+        <>
+          <span
+            aria-hidden="true"
+            className="inline-block size-5 shrink-0 animate-spin rounded-full border-[3px] border-current border-t-icy-blue-400"
+          />
+          {loadingLabel}
+        </>
+      ) : loading ? (
         <span
           role="status"
           aria-label="loading"

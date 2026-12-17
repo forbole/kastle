@@ -23,8 +23,21 @@ export interface UtxoLedgerNote {
   transactionCount: number;
   /** How many approvals the Ledger asks for. */
   approvalCount: number;
-  /** Progress text as the data layer words it, shown under the note. Never made up here. */
-  progressLabel?: string;
+}
+
+/** Where a combine split into several transactions is now. */
+export interface UtxoCombineProgress {
+  /** The transaction in progress, counted from 1. */
+  current: number;
+  /** How many transactions the combine is split into. */
+  total: number;
+}
+
+/** "Combining…", or "Combining (1/3)…" when there is more than one transaction. */
+export function combiningText(progress?: UtxoCombineProgress): string {
+  return progress && progress.total > 1
+    ? `Combining (${progress.current}/${progress.total})…`
+    : "Combining…";
 }
 
 /** "1 transaction · 1 approval on your Ledger", with plural forms from the counts. */

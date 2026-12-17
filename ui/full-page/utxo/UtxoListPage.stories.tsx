@@ -7,7 +7,6 @@ import UtxoReviewPage from "@/ui/full-page/utxo/UtxoReviewPage";
 import { utxoFullTabFrame } from "@/ui/full-page/utxo/utxoStoryFrame";
 import {
   ACCOUNT_NAME,
-  ADDRESS_A,
   RAW_DETAILS,
   REVIEW_THREE,
   SINGLE_GROUP,
@@ -30,36 +29,30 @@ const meta = {
   },
   argTypes: {
     onClose: { action: "closed" },
+    onSelectionChange: { action: "selectionChanged" },
     onReview: { action: "review" },
     onSortChange: { action: "sortChanged" },
     onSelectByAmount: { action: "selectByAmount" },
-    onCombineSmall: { action: "combineSmall" },
-    onInfo: { action: "info" },
   },
   args: {
     accountName: ACCOUNT_NAME,
-    groups: [ADDRESS_A],
+    groups: TWO_ADDRESS_GROUPS,
     totalUtxoCount: TOTAL_UTXO_COUNT,
     totalLabel: TOTAL_KAS_LABEL,
     formatKas: formatKasSample,
     formatFiat: formatFiatSample,
-    // The banner's Combine only reports onCombineSmall; the parent picks the coins.
-    smallUtxoCount: 3,
   },
 } satisfies Meta<typeof UtxoListPage>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Tap rows, Shift-click for a range, use the Total and group checkboxes, Sort, Select by amount. */
+/** Tap rows, Shift-click for a range, use the Total and group checkboxes, Sort, Select small UTXOs. */
 export const Default: Story = {};
 
 /** Ticks on two addresses show the privacy line on Review. */
 export const TwoAddresses: Story = {
-  args: {
-    groups: TWO_ADDRESS_GROUPS,
-    initialSelectedIds: TWO_ADDRESS_SELECTED_IDS,
-  },
+  args: { initialSelectedIds: TWO_ADDRESS_SELECTED_IDS },
 };
 
 /** Preset selection: three coins, partly ticked group. */
@@ -72,10 +65,35 @@ export const OneSelected: Story = {
   args: { initialSelectedIds: ["a2"] },
 };
 
+/** Three UTXOs under 1 KAS, for the two states below. */
+const SMALL_SELECTED_IDS = TWO_ADDRESS_GROUPS.flatMap((g) => g.utxos)
+  .filter((u) => !u.status && u.amountValue < 1)
+  .slice(0, 3)
+  .map((u) => u.id);
+
+/** The parent blocks Review because the fee costs more than the UTXOs are worth. */
+export const FeeHigherThanAmount: Story = {
+  args: {
+    initialSelectedIds: SMALL_SELECTED_IDS,
+    isReviewDisabled: true,
+    reviewDisabledHint: "Fee is higher than the amount",
+    isReviewHintError: true,
+  },
+};
+
+/** The fee estimate is still loading: Review is blocked for a moment. */
+export const EstimatingFee: Story = {
+  args: {
+    initialSelectedIds: SMALL_SELECTED_IDS,
+    isReviewDisabled: true,
+    reviewDisabledHint: "Estimating fee…",
+  },
+};
+
 /** Every available coin ticked: the Total and group checkboxes are fully ticked. */
 export const AllAvailableSelected: Story = {
   args: {
-    initialSelectedIds: ADDRESS_A.utxos
+    initialSelectedIds: TWO_ADDRESS_GROUPS.flatMap((g) => g.utxos)
       .filter((u) => !u.status)
       .map((u) => u.id),
   },
@@ -158,6 +176,10 @@ function FlowDemo(args: React.ComponentProps<typeof UtxoListPage>) {
           amountLabel={`${formatKasSample(pickedKas)} KAS`}
           utxoCountAfter={TOTAL_UTXO_COUNT - ids.length + 1}
           selectedCount={ids.length}
+          addressCount={
+            args.groups.filter((g) => g.utxos.some((u) => ids.includes(u.id)))
+              .length
+          }
           rawDetails={RAW_DETAILS}
           state={step === "combining" ? "loading" : "ready"}
           onBack={() => setStep("list")}

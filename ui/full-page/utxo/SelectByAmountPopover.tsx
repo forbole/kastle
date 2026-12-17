@@ -20,30 +20,49 @@ export function parseAmount(text: string): number | null {
 }
 
 export interface SelectByAmountPopoverProps {
-  /** Typed amount, kept as text so partial input like "5." survives. */
+  /** Typed size limit for one UTXO (not a total to reach), kept as text so partial input like "5." survives. */
   amount: string;
-  /** What the amount would select, e.g. "48 of 50 available UTXOs · 31.20 KAS". Computed by the data layer; shown only while the amount is valid. */
-  previewLabel?: string;
-  /** Total KAS of the available UTXOs. A valid amount above it shows an error and dims Confirm. */
-  availableKas?: number;
-  /** Extra reason to dim Confirm, e.g. when a valid amount matches no UTXO. An invalid amount always dims it. */
-  isConfirmDisabled?: boolean;
+  /** How many available UTXOs are smaller than the amount. 0 dims the button. */
+  matchCount: number;
+  /** How many UTXOs can be selected at all. When all of them match, the line reads "All 50 available UTXOs". */
+  availableCount: number;
+  /** Sum of the matching UTXOs as shown, e.g. "31.20 KAS". */
+  matchTotalLabel: string;
+  /** The smallest available UTXO as shown, e.g. "0.50 KAS". Helps when nothing matches. Format it with enough decimals that a tiny UTXO does not read "0.00 KAS". */
+  smallestLabel?: string;
   onAmountChange?: (amount: string) => void;
   onConfirm?: () => void;
   /** Outside click or Escape. */
   onClose?: () => void;
 }
 
-/** "Select every available UTXO smaller than this amount." Position it under its button from the parent. */
-export default function SelectByAmountPopover({
+/** The line under the field. Nothing here is an error: the user only needs another number. */
+function messageText({
   amount,
-  previewLabel,
-  availableKas,
-  isConfirmDisabled = false,
-  onAmountChange,
-  onConfirm,
-  onClose,
-}: SelectByAmountPopoverProps) {
+  matchCount,
+  availableCount,
+  matchTotalLabel,
+  smallestLabel,
+}: SelectByAmountPopoverProps): string {
+  const trimmed = amount.trim();
+  if (trimmed === "") return "";
+  if (parseAmount(trimmed) === null) return "Enter a number above 0";
+  if (matchCount === 0) {
+    const none = `No UTXOs smaller than ${trimmed.replace(/\.$/, "")} KAS.`;
+    return smallestLabel ? `${none} Your smallest is ${smallestLabel}.` : none;
+  }
+  const isAll = matchCount > 1 && matchCount === availableCount;
+  const found = isAll
+    ? `All ${matchCount} available UTXOs`
+    : `${matchCount} ${matchCount === 1 ? "UTXO" : "UTXOs"} found`;
+  return `${found}, ${matchTotalLabel} in total`;
+}
+
+/** "Select every UTXO smaller than [amount]". Position it under its button from the parent. */
+export default function SelectByAmountPopover(
+  props: SelectByAmountPopoverProps,
+) {
+  const { amount, matchCount, onAmountChange, onConfirm, onClose } = props;
   const ref = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -58,16 +77,10 @@ export default function SelectByAmountPopover({
     };
   }, []);
 
-  const errorId = useId();
-  const limit = parseAmount(amount);
-  const isValid = limit !== null;
-  const isOverBalance =
-    limit !== null &&
-    availableKas !== undefined &&
-    toSompi(limit) > toSompi(availableKas);
-  // Invalid only when there is something wrong: typed text that is not an amount, or over the balance.
-  const hasError = isOverBalance || (amount.trim() !== "" && !isValid);
-  const isDisabled = !isValid || isOverBalance || isConfirmDisabled;
+  const inputId = useId();
+  const messageId = useId();
+  const isValid = parseAmount(amount) !== null;
+  const isDisabled = !isValid || matchCount === 0;
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -86,39 +99,47 @@ export default function SelectByAmountPopover({
     <div
       ref={ref}
       role="dialog"
-      aria-label="Select by amount"
+      aria-label="Select small UTXOs"
       className="flex w-[320px] flex-col gap-3 rounded-xl border border-daintree-700 bg-daintree-800 p-4"
     >
-      <p className="text-base font-semibold text-white">Select by amount</p>
-      <p className="text-xs leading-4 text-daintree-400">
-        Selects every available UTXO smaller than this amount.
-      </p>
-      <label className="flex items-center justify-between rounded-lg border border-daintree-700 bg-icy-blue-950 px-4 py-3 text-sm focus-within:border-icy-blue-400 focus-within:ring-1 focus-within:ring-icy-blue-400">
+      <p className="text-base font-semibold text-white">Select small UTXOs</p>
+      <label htmlFor={inputId} className="text-sm text-daintree-400">
+        Select every UTXO smaller than
+        <span className="sr-only">, amount in KAS</span>
+      </label>
+      <div className="flex items-center justify-between rounded-lg border border-daintree-700 bg-icy-blue-950 px-4 py-3 text-sm focus-within:border-icy-blue-400 focus-within:ring-1 focus-within:ring-icy-blue-400">
         <input
+          id={inputId}
           ref={inputRef}
-          aria-label="Amount in KAS"
-          aria-invalid={hasError}
-          aria-describedby={isOverBalance ? errorId : undefined}
+          aria-invalid={amount.trim() !== "" && !isValid}
+          aria-describedby={messageId}
           inputMode="decimal"
+          placeholder="0"
           value={amount}
           onChange={(e) => onAmountChange?.(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !isDisabled) onConfirm?.();
+            if (e.key !== "Enter") return;
+            // Confirming moves focus back to the trigger; without this the same
+            // key press would click it and open the popover again.
+            e.preventDefault();
+            if (!isDisabled) onConfirm?.();
           }}
-          className="min-w-0 flex-1 border-0 bg-transparent p-0 text-white focus:outline-none focus:ring-0"
+          className="min-w-0 flex-1 border-0 bg-transparent p-0 text-white placeholder:text-daintree-400 focus:outline-none focus:ring-0"
         />
         <span className="text-daintree-400">KAS</span>
-      </label>
-      {isOverBalance && (
-        <p id={errorId} role="alert" className="text-xs text-red-500">
-          Amount exceeds your available KAS
-        </p>
-      )}
-      {isValid && !isOverBalance && previewLabel && (
-        <p className="text-xs text-daintree-400">{previewLabel}</p>
-      )}
+      </div>
+      {/* Always mounted, so screen readers announce it. One line is reserved; the no-match text can take two. */}
+      <p
+        id={messageId}
+        role="status"
+        className="min-h-4 text-xs text-daintree-400"
+      >
+        {messageText(props)}
+      </p>
       <Button size="lg" disabled={isDisabled} onClick={onConfirm}>
-        Confirm
+        {isDisabled
+          ? "Select UTXOs"
+          : `Select ${matchCount} ${matchCount === 1 ? "UTXO" : "UTXOs"}`}
       </Button>
     </div>
   );

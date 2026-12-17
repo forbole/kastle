@@ -1,4 +1,5 @@
-import { ExternalLink } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, ExternalLink } from "lucide-react";
 import successImage from "@/assets/images/success.png";
 import failImage from "@/assets/images/fail.png";
 import Button from "@/ui/general/Button";
@@ -19,11 +20,45 @@ export type UtxoResultPageProps = UtxoResultCallbacks &
   (
     | {
         variant: "success";
-        /** Success message: "Combined N UTXOs into 1". Required: there is no sample value. */
+        /** Success message: "Combined N UTXOs into `resultCount`". Required: there is no sample value. */
         combinedCount: number;
+        /** How many UTXOs are left from them. More than 1 after several transactions. Default 1. */
+        resultCount?: number;
       }
-    | { variant: "error"; combinedCount?: undefined }
+    | {
+        variant: "error";
+        combinedCount?: undefined;
+        resultCount?: undefined;
+      }
   );
+
+/** "Copy logs" reads "Copied" with a tick for 2 s after a click, like the copy button in Raw Details. */
+function CopyLogsButton({ onCopy }: { onCopy: () => void }) {
+  const [isCopied, setIsCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          onCopy();
+          setIsCopied(true);
+          clearTimeout(timer.current);
+          timer.current = setTimeout(() => setIsCopied(false), 2000);
+        }}
+        className="flex min-h-[44px] items-center justify-center gap-2 text-sm font-semibold text-icy-blue-400"
+      >
+        {isCopied && <Check aria-hidden="true" className="size-4" />}
+        {isCopied ? "Copied" : "Copy logs"}
+      </button>
+      {/* Always mounted with the button so the copy feedback is announced. */}
+      <span role="status" className="sr-only">
+        {isCopied ? "Copied" : ""}
+      </span>
+    </>
+  );
+}
 
 /** End page of the combine flow. Same layout as the Deploy & Mint result. */
 export default function UtxoResultPage(props: UtxoResultPageProps) {
@@ -52,7 +87,7 @@ export default function UtxoResultPage(props: UtxoResultPageProps) {
           </p>
           <p className="text-sm text-daintree-400">
             {props.variant === "success"
-              ? `Combined ${props.combinedCount} UTXOs into 1`
+              ? `Combined ${props.combinedCount} UTXOs into ${props.resultCount ?? 1}`
               : "Your KAS is still in this wallet."}
           </p>
           {props.variant === "success" && (
@@ -66,13 +101,7 @@ export default function UtxoResultPage(props: UtxoResultPageProps) {
             </button>
           )}
           {props.variant === "error" && props.onCopyLogs && (
-            <button
-              type="button"
-              onClick={props.onCopyLogs}
-              className="flex min-h-[44px] items-center justify-center text-sm font-semibold text-icy-blue-400"
-            >
-              Copy logs
-            </button>
+            <CopyLogsButton onCopy={props.onCopyLogs} />
           )}
         </div>
       </div>

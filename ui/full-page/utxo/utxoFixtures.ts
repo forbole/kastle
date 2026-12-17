@@ -16,6 +16,19 @@ export interface UtxoGroupFixture {
   utxos: UtxoItem[];
 }
 
+/** 43 coins of 0.60 KAS, so the rows add up to the count and total shown for ADDRESS_A. */
+const SMALL_ROWS: UtxoItem[] = Array.from({ length: 43 }, (_, i) => {
+  const day = 25 - Math.floor(i / 2);
+  return {
+    id: `s${i + 1}`,
+    amount: "0.60",
+    amountValue: 0.6,
+    fiat: "≈ $0.12",
+    date: `Nov ${day}`,
+    dateValue: Date.UTC(2026, 10, day, i % 2 === 0 ? 12 : 9),
+  };
+});
+
 export const ADDRESS_A: UtxoGroupFixture = {
   addressLabel: "kaspa:qr34s…45f",
   utxoCount: 51,
@@ -88,6 +101,7 @@ export const ADDRESS_A: UtxoGroupFixture = {
       date: "Nov 28",
       dateValue: Date.UTC(2026, 10, 28, 12),
     },
+    ...SMALL_ROWS,
   ],
 };
 

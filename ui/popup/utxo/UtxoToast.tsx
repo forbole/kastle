@@ -15,9 +15,19 @@ export type UtxoToastProps = UtxoToastCallbacks &
         variant: "combined";
         /** Shown in the message. Required: there is no sample value. */
         combinedCount: number;
+        /** How many UTXOs are left from them. More than 1 after several transactions. Default 1. */
+        resultCount?: number;
       }
-    | { variant: "combining"; combinedCount?: undefined }
-    | { variant: "notCombined"; combinedCount?: undefined }
+    | {
+        variant: "combining";
+        combinedCount?: undefined;
+        resultCount?: undefined;
+      }
+    | {
+        variant: "notCombined";
+        combinedCount?: undefined;
+        resultCount?: undefined;
+      }
   );
 
 /** Status pill for the combine flow in the popup. The failure variant is an alert. */
@@ -45,7 +55,7 @@ export default function UtxoToast(props: UtxoToastProps) {
             className="size-5 shrink-0 text-icy-blue-300"
           />
           <p className="whitespace-nowrap text-sm font-semibold leading-6 text-white">
-            Combined {props.combinedCount} UTXOs into 1
+            Combined {props.combinedCount} UTXOs into {props.resultCount ?? 1}
           </p>
           <button
             type="button"

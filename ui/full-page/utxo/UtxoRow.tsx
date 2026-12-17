@@ -23,7 +23,7 @@ export interface UtxoItem {
 const BADGE: Record<UtxoStatus, { label: string; className: string }> = {
   pending: {
     label: "Pending",
-    className: "bg-icy-blue-700/30 text-icy-blue-500",
+    className: "bg-icy-blue-700/30 text-icy-blue-400",
   },
   maturing: {
     label: "Maturing",
