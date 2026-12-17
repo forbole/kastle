@@ -1,0 +1,369 @@
+From f46156a7763c393f37471cdeddb1ef9aa05b2ba3 Mon Sep 17 00:00:00 2001
+From: bragaz <leo.braga95@gmail.com>
+Date: Thu, 10 Dec 2026 12:27:42 +0800
+Subject: [PATCH] signer: verify_and_sign_payment_with_memo binds the approved
+ memo
+
+Rebase of memo-verifier.patch (written against 44209c7) onto cb03295.
+
+Adds a second WASM export, verify_and_sign_payment_with_memo, that signs
+only if the approved UTF-8 memo (<= 512 bytes, zero-padded) is exactly
+what is encrypted into the recipient output: it rebuilds the Orchard v2
+recipient ciphertext from the disclosed note and requires the epk and
+enc_ciphertext to match. Both exports share verify_and_sign_payment_inner,
+so upstream's recipient_on_network refusal of a foreign-network address
+applies to the memo export too. verify_and_sign_payment is unchanged in
+behaviour (memo = None).
+
+zcash_note_encryption 0.4.2 (the version zakura-orchard 2.2.0 resolves)
+is added for the Domain trait. Tests: memo binding, limits/self-send,
+the export end to end, an altered-memo bundle refused while the legacy
+export signs it, and the memo export refusing a testnet recipient.
+---
+ Cargo.toml |   3 +
+ src/lib.rs | 303 +++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 306 insertions(+)
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 5d24078..1bc249a 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -20,6 +20,9 @@ hex = "0.4"
+ # Must be the SAME crate shielded-core uses (zakura-orchard since d749389), or
+ # `SpendingKey` here and there are two unrelated types.
+ orchard = { package = "zakura-orchard", version = "=2.2.0", default-features = false }
++# The memo-aware payment export rebuilds the recipient's Orchard ciphertext; it needs the
++# `Domain` trait (for `epk_bytes`) from the exact crate zakura-orchard 2.2.0 implements.
++zcash_note_encryption = "0.4.2"
+ serde = { version = "1", features = ["derive"] }
+ serde_json = "1"
+ # Recovery phrases. BIP-39 for the wordlist/checksum (the scheme every wallet and
+diff --git a/src/lib.rs b/src/lib.rs
+index c4e51bd..fda588f 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -384,6 +384,109 @@ pub fn verify_and_sign_payment(
+     bundle_hex: &str,
+     disclosure_json: &str,
+     alphas_json: &str,
++) -> Result<String, String> {
++    verify_and_sign_payment_inner(seed_hex, network, to_address, amount_sompi, max_fee_sompi, None, bundle_hex, disclosure_json, alphas_json)
++}
++
++/// [`verify_and_sign_payment`], and additionally signs only if the intended UTF-8 `memo`
++/// is exactly what is encrypted into the bundle's recipient output. An exchange deposit
++/// reference lives in the memo, and nothing else the device checks covers it: the note
++/// commitment binds recipient, value and rseed but not the memo, so without this a daemon
++/// could swap the reference and every other check would still pass. The recipient's
++/// network is still checked first, exactly as in [`verify_and_sign_payment`].
++#[wasm_bindgen]
++#[allow(clippy::too_many_arguments)]
++pub fn verify_and_sign_payment_with_memo(
++    seed_hex: &str,
++    network: &str,
++    to_address: &str,
++    amount_sompi: u64,
++    max_fee_sompi: u64,
++    memo: &str,
++    bundle_hex: &str,
++    disclosure_json: &str,
++    alphas_json: &str,
++) -> Result<String, String> {
++    verify_and_sign_payment_inner(seed_hex, network, to_address, amount_sompi, max_fee_sompi, Some(memo), bundle_hex, disclosure_json, alphas_json)
++}
++
++/// Rebuild the recipient's Orchard v2 ciphertext from the disclosed note and the approved
++/// memo (zero-padded to 512 bytes) and require it to equal the bundle's, byte for byte,
++/// together with its ephemeral key.
++fn verify_recipient_memo(
++    bundle: &kaspa_shielded_core::bundle::ShieldedBundle,
++    disclosure: &[kaspa_shielded_core::payment_check::ActionDisclosure],
++    fvk_bytes: &[u8; 96],
++    to: &[u8; 43],
++    amount: u64,
++    memo: &str,
++) -> Result<(), String> {
++    use kaspa_shielded_core::payment_check::check_prepared_payment;
++    use orchard::{
++        keys::FullViewingKey,
++        note::{Note, NoteVersion, RandomSeed, Rho},
++        note_encryption::{OrchardDomain, OrchardNoteEncryption},
++        value::NoteValue,
++    };
++    use zcash_note_encryption::Domain;
++
++    let utf8 = memo.as_bytes();
++    if utf8.len() > 512 {
++        return Err("memo exceeds 512 UTF-8 bytes".to_string());
++    }
++    let mut padded = [0u8; 512];
++    padded[..utf8.len()].copy_from_slice(utf8);
++
++    // The same full value/recipient/commitment check as the SDK signer, run before any
++    // signature exists. It also guarantees exactly one recipient note, so `find` below
++    // cannot pick a decoy.
++    let fee = u64::try_from(bundle.value_balance).map_err(|_| "invalid fee".to_string())?;
++    let fvk = FullViewingKey::from_bytes(fvk_bytes).ok_or("invalid viewing key")?;
++    check_prepared_payment(bundle, disclosure, &fvk, to, amount, fee).map_err(|e| e.to_string())?;
++
++    let (action, output) = bundle
++        .actions
++        .iter()
++        .zip(disclosure)
++        .find(|(_, d)| d.out_recipient == *to && d.out_value == amount)
++        .ok_or("recipient note is missing")?;
++    let rho = Option::<Rho>::from(Rho::from_bytes(&action.nullifier)).ok_or("invalid recipient rho")?;
++    let rseed = Option::<RandomSeed>::from(RandomSeed::from_bytes(output.out_rseed, &rho))
++        .ok_or("invalid recipient random seed")?;
++    let recipient = Option::<orchard::Address>::from(orchard::Address::from_raw_address_bytes(&output.out_recipient))
++        .ok_or("invalid recipient address")?;
++    // V2, the same note version `check_prepared_payment` commits to.
++    let note = Option::<Note>::from(Note::from_parts(
++        recipient,
++        NoteValue::from_raw(output.out_value),
++        rho,
++        rseed,
++        NoteVersion::V2,
++    ))
++    .ok_or("invalid recipient note")?;
++    // Orchard v2 derives its ephemeral secret from this committed note, so the honest
++    // ciphertext is deterministic: rebuild it and compare with the bundle's.
++    let encryptor = OrchardNoteEncryption::new(None, note, padded);
++    if OrchardDomain::epk_bytes(encryptor.epk()).0 != action.ephemeral_key
++        || encryptor.encrypt_note_plaintext() != action.enc_ciphertext
++    {
++        return Err("prepared payment memo does not match the approved memo".to_string());
++    }
++    Ok(())
++}
++
++/// Shared body of both payment exports. `memo` is `None` only for the legacy export.
++#[allow(clippy::too_many_arguments)]
++fn verify_and_sign_payment_inner(
++    seed_hex: &str,
++    network: &str,
++    to_address: &str,
++    amount_sompi: u64,
++    max_fee_sompi: u64,
++    memo: Option<&str>,
++    bundle_hex: &str,
++    disclosure_json: &str,
++    alphas_json: &str,
+ ) -> Result<String, String> {
+     use kaspa_shielded_core::bundle::ShieldedBundle;
+     use kaspa_shielded_core::payment_check::ActionDisclosure;
+@@ -480,6 +583,9 @@ pub fn verify_and_sign_payment(
+         amount: amount_sompi,
+         max_fee: max_fee_sompi,
+     };
++    if let Some(memo) = memo {
++        verify_recipient_memo(&prepared.bundle, &prepared.disclosure, &signer.full_viewing_key(), &to, amount_sompi, memo)?;
++    }
+     let signatures = signer
+         .verify_and_sign(&genesis, &intent, &prepared)
+         .map_err(|e| e.to_string())?;
+@@ -1243,4 +1349,201 @@ mod tests {
+             .unwrap_err();
+         assert!(e.contains("bundle_hex"), "{e}");
+     }
++
++    use kaspa_shielded_core::{
++        bundle::{ActionWire, ShieldedBundle},
++        payment_check::ActionDisclosure,
++    };
++    use orchard::{
++        note::{ExtractedNoteCommitment, Note, NoteVersion, RandomSeed, Rho},
++        note_encryption::{OrchardDomain, OrchardNoteEncryption},
++        value::{NoteValue, ValueCommitTrapdoor, ValueCommitment},
++    };
++    use zcash_note_encryption::Domain;
++
++    /// The recipient note of [`memo_payment`], so a test can re-encrypt it under another memo.
++    fn memo_note(to: [u8; 43]) -> Note {
++        let rho = Option::<Rho>::from(Rho::from_bytes(&[1u8; 32])).unwrap();
++        let rseed = Option::<RandomSeed>::from(RandomSeed::from_bytes([7u8; 32], &rho)).unwrap();
++        let recipient = Option::<orchard::Address>::from(orchard::Address::from_raw_address_bytes(&to)).unwrap();
++        Option::<Note>::from(Note::from_parts(recipient, NoteValue::from_raw(100), rho, rseed, NoteVersion::V2)).unwrap()
++    }
++
++    fn memo_encryptor(memo: &str, to: [u8; 43]) -> OrchardNoteEncryption {
++        let mut padded = [0u8; 512];
++        padded[..memo.len()].copy_from_slice(memo.as_bytes());
++        OrchardNoteEncryption::new(None, memo_note(to), padded)
++    }
++
++    /// A one-action payment of 100 to `to` with fee 10, its recipient ciphertext carrying `memo`.
++    fn memo_payment(memo: &str, to: [u8; 43]) -> (ShieldedBundle, Vec<ActionDisclosure>, [u8; 96]) {
++        let signer = zkas_signer::SoftwareSigner::new([1; 32]).unwrap();
++        let note = memo_note(to);
++        let encryptor = memo_encryptor(memo, to);
++        let rcv_bytes = [3u8; 32];
++        let rcv = Option::<ValueCommitTrapdoor>::from(ValueCommitTrapdoor::from_bytes(rcv_bytes)).unwrap();
++        let action = ActionWire {
++            nullifier: [1u8; 32],
++            cmx: ExtractedNoteCommitment::from(note.commitment()).to_bytes(),
++            cv_net: ValueCommitment::derive(NoteValue::from_raw(110) - NoteValue::from_raw(100), rcv).to_bytes(),
++            rk: [0; 32],
++            ephemeral_key: OrchardDomain::epk_bytes(encryptor.epk()).0,
++            enc_ciphertext: encryptor.encrypt_note_plaintext(),
++            out_ciphertext: [0; 80],
++            spend_auth_sig: [0; 64],
++        };
++        let bundle = ShieldedBundle {
++            actions: vec![action],
++            flags: 3,
++            value_balance: 10,
++            anchor: [0; 32],
++            proof: Vec::new(),
++            binding_sig: [0; 64],
++            burn: None,
++            anchor_block: None,
++        };
++        let disclosure = vec![ActionDisclosure {
++            spend_value: 110,
++            out_value: 100,
++            out_recipient: to,
++            out_rseed: [7u8; 32],
++            rcv: rcv_bytes,
++        }];
++        (bundle, disclosure, signer.full_viewing_key())
++    }
++
++    fn memo_disclosure_json(disclosure: &[ActionDisclosure]) -> String {
++        serde_json::json!([{
++            "spend_value": disclosure[0].spend_value,
++            "out_value": disclosure[0].out_value,
++            "out_recipient": hex::encode(disclosure[0].out_recipient),
++            "out_rseed": hex::encode(disclosure[0].out_rseed),
++            "rcv": hex::encode(disclosure[0].rcv),
++        }])
++        .to_string()
++    }
++
++    #[test]
++    fn intended_memo_is_bound_to_recipient_ciphertext() {
++        let recipient = zkas_signer::SoftwareSigner::new([2; 32]).unwrap().address_bytes();
++        let (bundle, disclosure, fvk) = memo_payment(" exchange 42\n", recipient);
++        assert!(verify_recipient_memo(&bundle, &disclosure, &fvk, &recipient, 100, " exchange 42\n").is_ok());
++        for memo in ["exchange 42\n", " exchange 43\n", ""] {
++            assert!(verify_recipient_memo(&bundle, &disclosure, &fvk, &recipient, 100, memo).is_err());
++        }
++        let mut ciphertext_mutated = bundle.clone();
++        ciphertext_mutated.actions[0].enc_ciphertext[12] ^= 1;
++        assert!(verify_recipient_memo(&ciphertext_mutated, &disclosure, &fvk, &recipient, 100, " exchange 42\n").is_err());
++        let mut epk_mutated = bundle.clone();
++        epk_mutated.actions[0].ephemeral_key[0] ^= 1;
++        assert!(verify_recipient_memo(&epk_mutated, &disclosure, &fvk, &recipient, 100, " exchange 42\n").is_err());
++        assert!(verify_recipient_memo(&bundle, &disclosure, &fvk, &recipient, 101, " exchange 42\n").is_err());
++        assert!(verify_recipient_memo(&bundle, &[], &fvk, &recipient, 100, " exchange 42\n").is_err());
++    }
++
++    #[test]
++    fn memo_limits_empty_and_self_send() {
++        let signer = zkas_signer::SoftwareSigner::new([1; 32]).unwrap();
++        let self_address = signer.address_bytes();
++        for memo in ["", &"é".repeat(256)] {
++            let (bundle, disclosure, fvk) = memo_payment(memo, self_address);
++            assert!(verify_recipient_memo(&bundle, &disclosure, &fvk, &self_address, 100, memo).is_ok());
++        }
++        let (bundle, disclosure, fvk) = memo_payment("", self_address);
++        assert!(verify_recipient_memo(&bundle, &disclosure, &fvk, &self_address, 100, &"a".repeat(513)).is_err());
++    }
++
++    #[test]
++    fn memo_aware_entry_point_checks_before_returning_signatures() {
++        let seed = "01".repeat(32);
++        let to_address = address_from_seed(&"02".repeat(32), "mainnet").unwrap();
++        let recipient = zkas_signer::SoftwareSigner::new([2; 32]).unwrap().address_bytes();
++        let (bundle, disclosure, _) = memo_payment("deposit 42", recipient);
++        let disclosure_json = memo_disclosure_json(&disclosure);
++        let bundle_hex = hex::encode(bundle.to_bytes());
++        if std::env::var_os("ZKAS_EXPORT_FIXTURE").is_some() {
++            println!(
++                "ZKAS_MEMO_FIXTURE={}",
++                serde_json::json!({
++                    "seed": seed,
++                    "to": to_address,
++                    "amountSompi": "100",
++                    "maxFeeSompi": "20",
++                    "memo": "deposit 42",
++                    "bundleHex": bundle_hex,
++                    "disclosure": disclosure_json,
++                    "spendAuth": "[]",
++                })
++            );
++        }
++        let sign = |memo: &str| {
++            verify_and_sign_payment_with_memo(&seed, "mainnet", &to_address, 100, 20, memo, &bundle_hex, &disclosure_json, "[]")
++        };
++        assert_eq!(sign("deposit 42").unwrap(), "[]");
++        assert!(sign("wrong reference").unwrap_err().contains("memo"));
++    }
++
++    /// The attack the memo export exists for: the daemon prepares the payment the user
++    /// approved, then swaps the recipient ciphertext for one carrying another deposit
++    /// reference. Recipient, value, rseed, cmx and epk are all unchanged, so every
++    /// commitment check passes and the legacy export signs it; the memo export must not.
++    #[test]
++    fn memo_altered_in_prepared_bundle_is_refused() {
++        let seed = "01".repeat(32);
++        let to_address = address_from_seed(&"02".repeat(32), "mainnet").unwrap();
++        let recipient = zkas_signer::SoftwareSigner::new([2; 32]).unwrap().address_bytes();
++        let (mut bundle, disclosure, _) = memo_payment("deposit 42", recipient);
++        let swapped = memo_encryptor("deposit 43", recipient);
++        assert_eq!(OrchardDomain::epk_bytes(swapped.epk()).0, bundle.actions[0].ephemeral_key);
++        bundle.actions[0].enc_ciphertext = swapped.encrypt_note_plaintext();
++        let bundle_hex = hex::encode(bundle.to_bytes());
++        let disclosure_json = memo_disclosure_json(&disclosure);
++
++        // Without the memo check the altered bundle is signed.
++        assert_eq!(
++            verify_and_sign_payment(&seed, "mainnet", &to_address, 100, 20, &bundle_hex, &disclosure_json, "[]").unwrap(),
++            "[]"
++        );
++        // With it, the approved reference is refused against the altered bundle ...
++        let e = verify_and_sign_payment_with_memo(&seed, "mainnet", &to_address, 100, 20, "deposit 42", &bundle_hex, &disclosure_json, "[]")
++            .unwrap_err();
++        assert_eq!(e, "prepared payment memo does not match the approved memo");
++        // ... and the altered memo is the only thing that differs: approving it would sign.
++        assert_eq!(
++            verify_and_sign_payment_with_memo(&seed, "mainnet", &to_address, 100, 20, "deposit 43", &bundle_hex, &disclosure_json, "[]")
++                .unwrap(),
++            "[]"
++        );
++    }
++
++    /// The memo export shares upstream's recipient-network refusal: a testnet address on a
++    /// mainnet wallet is refused before the bundle or the memo is looked at.
++    #[test]
++    fn verify_and_sign_payment_with_memo_refuses_a_testnet_recipient_on_mainnet() {
++        let seed = "ab".repeat(32);
++        let e = verify_and_sign_payment_with_memo(&seed, "mainnet", &addr_on(Prefix::Testnet), 1_000, 10_000, "deposit 42", "00", "[]", "[]")
++            .unwrap_err();
++        assert_eq!(e, "recipient address is for testnet but this wallet is on mainnet");
++        let e = verify_and_sign_payment_with_memo(&seed, "mainnet", &addr_on(Prefix::Mainnet), 1_000, 10_000, "deposit 42", "00", "[]", "[]")
++            .unwrap_err();
++        assert!(e.contains("bundle_hex"), "{e}");
++
++        // Also with a well-formed bundle that would otherwise be signed.
++        let recipient = zkas_signer::SoftwareSigner::new([2; 32]).unwrap().address_bytes();
++        let (bundle, disclosure, _) = memo_payment("deposit 42", recipient);
++        let testnet_to = address_string(Prefix::Testnet, &recipient);
++        let e = verify_and_sign_payment_with_memo(
++            &"01".repeat(32),
++            "mainnet",
++            &testnet_to,
++            100,
++            20,
++            "deposit 42",
++            &hex::encode(bundle.to_bytes()),
++            &memo_disclosure_json(&disclosure),
++            "[]",
++        )
++        .unwrap_err();
++        assert_eq!(e, "recipient address is for testnet but this wallet is on mainnet");
++    }
+ }
+-- 
+2.40.0
+
