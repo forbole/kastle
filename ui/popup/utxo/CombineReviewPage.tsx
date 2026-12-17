@@ -2,7 +2,9 @@ import { ChevronDown } from "lucide-react";
 import Button from "@/ui/general/Button";
 import PageHeader from "@/ui/general/PageHeader";
 import UtxoCombineSummary, {
+  ledgerNoteText,
   type UtxoCombineSummaryProps,
+  type UtxoLedgerNote,
 } from "@/ui/general/UtxoCombineSummary";
 
 export interface CombineReviewPageProps extends UtxoCombineSummaryProps {
@@ -10,8 +12,10 @@ export interface CombineReviewPageProps extends UtxoCombineSummaryProps {
   selectedCount: number;
   /** The combine comes from the small-UTXO banner: the subtitle reads "N small UTXOs into 1". */
   isSmallOnly?: boolean;
-  /** Ledger wallets add the approvals line above the button. */
-  isLedger?: boolean;
+  /** Set for Ledger wallets: adds the approvals line above the button. */
+  ledger?: UtxoLedgerNote;
+  /** "loading" is the Combining… busy state: the button is disabled so it cannot be pressed twice. */
+  state?: "ready" | "loading";
   onBack?: () => void;
   onClose?: () => void;
   onRawDetails?: () => void;
@@ -22,13 +26,15 @@ export interface CombineReviewPageProps extends UtxoCombineSummaryProps {
 export default function CombineReviewPage({
   selectedCount,
   isSmallOnly = false,
-  isLedger = false,
+  ledger,
+  state = "ready",
   onBack,
   onClose,
   onRawDetails,
   onCombine,
   ...summary
 }: CombineReviewPageProps) {
+  const isLoading = state === "loading";
   return (
     <div className="flex h-full w-full flex-col bg-icy-blue-950">
       <PageHeader
@@ -51,14 +57,25 @@ export default function CombineReviewPage({
         </button>
       </div>
       <div className="flex flex-col items-center gap-3 px-4 py-6">
-        {isLedger && (
-          <p className="text-xs font-semibold text-teal-500">
-            1 transaction · 1 approval on your Ledger
-          </p>
+        {ledger && (
+          <div className="flex flex-col items-center gap-1">
+            <p className="text-xs font-semibold text-teal-500">
+              {ledgerNoteText(ledger)}
+            </p>
+            {ledger.progressLabel && (
+              <p className="text-xs text-daintree-400">
+                {ledger.progressLabel}
+              </p>
+            )}
+          </div>
         )}
-        <Button size="lg" onClick={onCombine}>
-          Combine
+        <Button size="lg" disabled={isLoading} onClick={onCombine}>
+          {isLoading ? "Combining…" : "Combine"}
         </Button>
+        {/* Always mounted so screen readers announce the busy state. */}
+        <p role="status" className="sr-only">
+          {isLoading ? "Combining…" : ""}
+        </p>
       </div>
     </div>
   );

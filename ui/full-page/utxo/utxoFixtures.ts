@@ -120,7 +120,8 @@ export const SINGLE_GROUP: UtxoGroupFixture = {
   addressLabel: "kaspa:qr34s…45f",
   utxoCount: 1,
   totalLabel: "12.90 KAS",
-  utxos: [{ ...ADDRESS_A.utxos[0] }],
+  // A plain coin: the row is not pending, so the nothing-to-combine state is the only reason it stays.
+  utxos: [{ ...ADDRESS_A.utxos[0], status: undefined }],
 };
 
 export const TWO_ADDRESS_GROUPS: UtxoGroupFixture[] = [ADDRESS_A, ADDRESS_B];
@@ -158,6 +159,29 @@ export const RAW_DETAILS = {
   feeLabel: "0.00023 KAS",
   mass: "2,319",
 };
+
+/** Sample raw transaction for the five coins of REVIEW_TWO_ADDRESSES (sample hashes and mass). */
+export const RAW_DETAILS_TWO_ADDRESSES = {
+  inputs: [
+    "4f9a1c…d27e:0 · 12,480.25 KAS",
+    "b83e07…19ac:2 · 1.32 KAS",
+    "7c10d5…e4f1:1 · 0.82 KAS",
+    "e51b92…03d8:0 · 2.00 KAS",
+    "2a6f4e…b7c3:1 · 0.50 KAS",
+  ],
+  outputs: ["kaspa:qr34s…45f (this wallet) · 12,484.88965 KAS"],
+  feeLabel: "0.00035 KAS",
+  mass: "3,497",
+};
+
+/** Formatters the parent passes to the list page; sample currency and decimals only. */
+export const formatKasSample = (kas: number) =>
+  kas.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+export const formatFiatSample = (kas: number) =>
+  `≈ $${formatKasSample(kas * KAS_PRICE_USD)}`;
 
 /** Preselected ids: three coins on one address. */
 export const THREE_SELECTED_IDS = ["a2", "a5", "a6"];

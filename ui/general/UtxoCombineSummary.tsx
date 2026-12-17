@@ -17,6 +17,26 @@ export interface UtxoCombineSummaryProps {
   addressCount?: number;
 }
 
+/** What a Ledger wallet needs to sign for a combine. Set it only for a Ledger wallet. */
+export interface UtxoLedgerNote {
+  /** How many transactions the combine is split into. */
+  transactionCount: number;
+  /** How many approvals the Ledger asks for. */
+  approvalCount: number;
+  /** Progress text as the data layer words it, shown under the note. Never made up here. */
+  progressLabel?: string;
+}
+
+/** "1 transaction · 1 approval on your Ledger", with plural forms from the counts. */
+export function ledgerNoteText({
+  transactionCount,
+  approvalCount,
+}: UtxoLedgerNote): string {
+  const transactions = `${transactionCount} ${transactionCount === 1 ? "transaction" : "transactions"}`;
+  const approvals = `${approvalCount} ${approvalCount === 1 ? "approval" : "approvals"}`;
+  return `${transactions} · ${approvals} on your Ledger`;
+}
+
 function Row({
   label,
   hasInfo = false,

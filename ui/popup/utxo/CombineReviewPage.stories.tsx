@@ -37,4 +37,14 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
 
 /** Ledger wallets show the approvals line. */
-export const Ledger: Story = { args: { isLedger: true } };
+export const Ledger: Story = {
+  args: { ledger: { transactionCount: 1, approvalCount: 1 } },
+};
+
+/** Busy state: the button reads "Combining…" and is disabled. */
+export const Loading: Story = { args: { state: "loading" } };
+
+/** Two addresses add the privacy line. */
+export const TwoAddresses: Story = {
+  args: { isSmallOnly: false, selectedCount: 5, addressCount: 2 },
+};

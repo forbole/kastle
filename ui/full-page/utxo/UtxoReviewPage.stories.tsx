@@ -4,6 +4,7 @@ import UtxoReviewPage from "@/ui/full-page/utxo/UtxoReviewPage";
 import { utxoFullTabFrame } from "@/ui/full-page/utxo/utxoStoryFrame";
 import {
   RAW_DETAILS,
+  RAW_DETAILS_TWO_ADDRESSES,
   REVIEW_THREE,
   REVIEW_TWO_ADDRESSES,
 } from "@/ui/full-page/utxo/utxoFixtures";
@@ -51,11 +52,17 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
 
 /** Ledger wallets show the approvals line. */
-export const Ledger: Story = { args: { isLedger: true } };
+export const Ledger: Story = {
+  args: { ledger: { transactionCount: 1, approvalCount: 1 } },
+};
 
-/** Two addresses add the privacy line. */
+/** Two addresses add the privacy line; Raw Details matches the five coins. */
 export const TwoAddresses: Story = {
-  args: { ...REVIEW_TWO_ADDRESSES, addressCount: 2 },
+  args: {
+    ...REVIEW_TWO_ADDRESSES,
+    addressCount: 2,
+    rawDetails: RAW_DETAILS_TWO_ADDRESSES,
+  },
 };
 
 /** Busy state: the button reads "Combining…" and is disabled. */
