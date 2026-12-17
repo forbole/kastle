@@ -15,7 +15,11 @@ import useStorageState from "@/hooks/useStorageState";
 import { isZKasActive, ZKAS_EXPERIMENTAL_KEY } from "@/lib/wallet-network";
 import { getZKasSwitchAccounts } from "@/lib/zkas/popup-client";
 import type { ZKasSwitchAccount } from "@/lib/zkas/selection";
-import { ZKasWalletSection } from "./ZKasWalletSection";
+import type { WalletInfo } from "@/contexts/WalletManagerContext";
+import type { ZKasAccountView } from "./AccountItem";
+import useZKasAccountState from "@/hooks/useZKasAccountState";
+import useZKasPrice from "@/hooks/useZKasPrice";
+import { zkasToFloat } from "@/lib/zkas/amount";
 
 type SideMenuProps = { isOpen: boolean; onClose: () => void };
 
@@ -37,6 +41,14 @@ export const SideMenu = ({ isOpen, onClose }: SideMenuProps) => {
   const [selectionError, setSelectionError] = useState("");
 
   const wallets = walletSettings?.wallets;
+  // The selected account's ZKAS holding, valued at the KAS price (ZKAS is
+  // pegged 1:1 to KAS). The daemon reports the selected account only, so the
+  // other accounts show no value.
+  const { balanceSompi: zkasBalanceSompi } = useZKasAccountState({
+    history: false,
+    enabled: isOpen && zkasActive,
+  });
+  const { price: zkasPrice } = useZKasPrice();
 
   useEffect(() => {
     if (!isOpen || !zkasActive) return;
@@ -65,18 +77,46 @@ export const SideMenu = ({ isOpen, onClose }: SideMenuProps) => {
     };
   }, [isOpen, zkasActive, walletSettings?.wallets]);
 
-  const kaspaWallets = listKaspaWallets(wallets ?? []);
-  const recoveryPhraseWallets = kaspaWallets.filter(
+  // ZKas Mainnet lists the wallets with a ZKas account (as Kaspa hides
+  // spending-seed wallets), each with only its ZKas accounts.
+  const zkasWallets = (wallets ?? []).filter((wallet) =>
+    zkasAccounts.some((entry) => entry.walletId === wallet.id),
+  );
+  const shownWallets = zkasActive
+    ? zkasWallets
+    : listKaspaWallets(wallets ?? []);
+  const recoveryPhraseWallets = shownWallets.filter(
     (wallet) => wallet.type === "mnemonic",
   );
 
-  const privateKeyWallets = kaspaWallets.filter(
-    (wallet) => wallet.type === "privateKey",
+  const privateKeyWallets = shownWallets.filter(
+    (wallet) =>
+      wallet.type === "privateKey" ||
+      (zkasActive && wallet.type === "zkasSeed"),
   );
 
-  const ledgerWallets = kaspaWallets.filter(
+  const ledgerWallets = shownWallets.filter(
     (wallet) => wallet.type === "ledger",
   );
+
+  const zkasAccountsOf = (wallet: WalletInfo) => {
+    if (!zkasActive) return undefined;
+    const views = new Map<number, ZKasAccountView>();
+    for (const entry of zkasAccounts) {
+      if (entry.walletId !== wallet.id) continue;
+      const selected =
+        walletSettings?.selectedWalletId === wallet.id &&
+        walletSettings?.selectedAccountIndex === entry.accountIndex;
+      views.set(entry.accountIndex, {
+        address: entry.address,
+        balanceUsd:
+          selected && zkasBalanceSompi !== undefined
+            ? zkasToFloat(zkasBalanceSompi) * zkasPrice
+            : undefined,
+      });
+    }
+    return views;
+  };
 
   const chooseAccount = async (walletId: string, accountIndex: number) => {
     try {
@@ -136,6 +176,7 @@ export const SideMenu = ({ isOpen, onClose }: SideMenuProps) => {
             wallet={wallet}
             onClose={onClose}
             onSelectAccount={chooseAccount}
+            zkasAccounts={zkasAccountsOf(wallet)}
           />
         ))}
       </div>
@@ -146,6 +187,7 @@ export const SideMenu = ({ isOpen, onClose }: SideMenuProps) => {
             wallet={wallet}
             onClose={onClose}
             onSelectAccount={chooseAccount}
+            zkasAccounts={zkasAccountsOf(wallet)}
           />
         ))}
       </div>
@@ -200,20 +242,17 @@ export const SideMenu = ({ isOpen, onClose }: SideMenuProps) => {
             disabled={switching}
             className="flex min-w-0 flex-col gap-3 disabled:opacity-50"
           >
-            {zkasActive ? (
-              zkasLoading ? (
+            {zkasActive && zkasLoading ? (
+              <p className="px-2 text-sm text-daintree-200">
+                Loading ZKas wallets…
+              </p>
+            ) : zkasActive && !zkasWallets.length ? (
+              // A failed lookup already shows its alert above.
+              !selectionError && (
                 <p className="px-2 text-sm text-daintree-200">
-                  Loading ZKas wallets…
+                  No ZKas wallets yet. Import a spending seed or use a recovery
+                  phrase wallet.
                 </p>
-              ) : (
-                walletSettings && (
-                  <ZKasWalletSection
-                    wallets={wallets ?? []}
-                    accounts={zkasAccounts}
-                    walletSettings={walletSettings}
-                    onSelectAccount={chooseAccount}
-                  />
-                )
               )
             ) : (
               walletList
