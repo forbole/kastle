@@ -8,7 +8,9 @@ import path from "node:path";
 // The real OptimizeFunds page, built by tests/optimize-funds/vite.config.mjs:
 // real lib/consolidate and WASM, stub wallet / RPC / signer / UTXO hooks.
 // Query: account=A|B, signer=A|B|none, index, legacy=1, ledger=1. Account A
-// holds 200 entries (3 transactions), B 250 (4 transactions).
+// holds 200 entries (3 transactions), B 250 (4 transactions). utxo=no-data:
+// SWR's revalidation gives no answer; node=ok|empty|none|fail: what the
+// node's direct getUtxosByAddresses (the fallback) answers; spent=all|N.
 
 const ALREADY_FIT = "already fit in a single transaction";
 const MISMATCH = "signing key does not match";
@@ -16,13 +18,19 @@ const MISMATCH = "signing key does not match";
 let base: string;
 let server: http.Server;
 
-test.beforeAll(async () => {
-  const outDir = path.join(tmpdir(), `kastle-optimize-funds-${process.pid}`);
+// Builds the harness in `mode` and serves it; resolves to the base URL.
+async function serveHarness(mode: string | undefined, name: string) {
+  const outDir = path.join(tmpdir(), `${name}-${process.pid}`);
+  // vite.build sets NODE_ENV=production in this worker; keep it for React.
+  const env = process.env.NODE_ENV;
   await build({
     configFile: path.resolve("tests/optimize-funds/vite.config.mjs"),
+    mode,
     build: { outDir },
   });
-  server = http.createServer((req, res) => {
+  if (env === undefined) delete process.env.NODE_ENV;
+  else process.env.NODE_ENV = env;
+  const httpServer = http.createServer((req, res) => {
     const p = path.resolve(
       outDir,
       "." + decodeURIComponent((req.url ?? "/").split("?")[0]),
@@ -45,8 +53,15 @@ test.beforeAll(async () => {
     });
     res.end(readFileSync(file));
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  await new Promise<void>((r) => httpServer.listen(0, "127.0.0.1", r));
+  return {
+    server: httpServer,
+    base: `http://127.0.0.1:${(httpServer.address() as { port: number }).port}`,
+  };
+}
+
+test.beforeAll(async () => {
+  ({ server, base } = await serveHarness(undefined, "kastle-optimize-funds"));
 });
 test.afterAll(() => server?.close());
 
@@ -235,6 +250,9 @@ test("Ledger not connected: plans without the early check, shows the connect ste
 // "Copy logs" on the plan-error banner: the report built from the thrown
 // value, naming what the planning run saw.
 const NO_ENTRIES = "No UTXOs to consolidate";
+// UTXO_QUERY_FAILED_MESSAGE, word for word
+const QUERY_FAILED =
+  "Kastle could not read this wallet's UTXOs from the node, so nothing was planned and your funds were not touched. Retry in a moment.";
 
 async function stubClipboard(page: Page) {
   await page.addInitScript(() => {
@@ -282,23 +300,158 @@ test("no-entries, node lists nothing: Copy logs names the address and counts", a
     liveCount: 0,
     planThreshold: 80,
   });
+  // the node answered: an empty wallet is not a failed read
+  expect(report).not.toHaveProperty("utxoFallback");
+  await expect(page.getByText(QUERY_FAILED)).toHaveCount(0);
+  expect((await calls(page)).nodeUtxo).toBe(0);
   expect(errors).toEqual([]);
 });
 
-test("no-entries, UTXO query failed: the report says the query returned no data", async ({
+test("UTXO read with no answer, direct read fails: query-failed, never no-entries, Retry offered", async ({
   page,
 }) => {
   await stubClipboard(page);
-  const errors = await open(page, "account=A&signer=A&utxo=no-data");
-  await expect(page.getByRole("alert")).toHaveText(`Error: ${NO_ENTRIES}`);
+  const errors = await open(page, "account=A&signer=A&utxo=no-data&node=fail");
+  const alert = page.getByRole("alert");
+  await expect(alert).toHaveText(`Error: ${QUERY_FAILED}`);
+  await expect(alert).toContainText("could not read this wallet's UTXOs");
+  await expect(page.getByText(NO_ENTRIES)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
   const report = await copyLogs(page);
-  expect(report.code).toBe("no-entries");
-  expect(report.utxoQuery).toBe("no-data");
-  expect(report).not.toHaveProperty("fetchedCount");
-  // loadLiveEntries reads a missing result as no entries
-  expect(report.liveCount).toBe(0);
+  expect(report).toMatchObject({
+    flow: "optimize-funds-plan",
+    stage: "plan:utxo-query",
+    code: "utxo-query-failed",
+    signerCheck: "ok",
+    utxoQuery: "no-data",
+    utxoFallback: "threw",
+  });
+  expect(report.cause).toContain("stub node: request timed out");
+  for (const field of ["fetchedCount", "liveCount"]) {
+    expect(report).not.toHaveProperty(field);
+  }
+  // one direct read, no retry storm
+  expect(await calls(page)).toMatchObject({ revalidate: 1, nodeUtxo: 1 });
+  // the node recovers: Retry plans
+  await page.evaluate(() => window.__optimize.update({ node: "ok" }));
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(optimizeBtn(page)).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(await calls(page)).toMatchObject({ revalidate: 2, nodeUtxo: 2 });
   expect(errors).toEqual([]);
 });
+
+test("UTXO read with no answer, direct read lists no entries array: query-failed", async ({
+  page,
+}) => {
+  await stubClipboard(page);
+  const errors = await open(page, "account=A&signer=A&utxo=no-data&node=none");
+  await expect(page.getByRole("alert")).toHaveText(`Error: ${QUERY_FAILED}`);
+  const report = await copyLogs(page);
+  expect(report).toMatchObject({
+    code: "utxo-query-failed",
+    utxoQuery: "no-data",
+    utxoFallback: "no-data",
+  });
+  expect(report).not.toHaveProperty("cause");
+  expect(errors).toEqual([]);
+});
+
+test("UTXO read with no answer, direct read lists entries: plans from the fallback", async ({
+  page,
+}) => {
+  await stubClipboard(page);
+  const errors = await open(
+    page,
+    "account=A&signer=A&utxo=no-data&node=ok&submit=fail",
+  );
+  const txRow = page
+    .locator("span", { hasText: /^Transactions$/ })
+    .locator("..");
+  await expect(txRow).toContainText("3");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  // the fallback ran once, and its 200 entries are what was planned
+  expect(await calls(page)).toMatchObject({ revalidate: 1, nodeUtxo: 1 });
+  const plans = await page.evaluate(() => window.__optimize.state().plans);
+  expect(plans.map((p) => p.entries)).toEqual([200]);
+  // the run log names the source: the failure page's report
+  await optimizeBtn(page).click();
+  await expect(page.getByText("Optimization Incomplete")).toBeVisible();
+  const report = await copyLogs(page);
+  expect(report).toMatchObject({
+    utxoQuery: "no-data",
+    utxoFallback: "ok",
+    fetchedCount: 200,
+    liveCount: 200,
+    entriesBefore: 200,
+    total: 3,
+  });
+  expect(errors).toEqual([]);
+});
+
+test("signer does not own the address: mismatch before any UTXO read, failed read or not", async ({
+  page,
+}) => {
+  await stubClipboard(page);
+  const errors = await open(page, "account=A&signer=B&utxo=no-data&node=fail");
+  await expect(page.getByRole("alert")).toContainText(MISMATCH);
+  await expect(page.getByText(QUERY_FAILED)).toHaveCount(0);
+  const report = await copyLogs(page);
+  expect(report).toMatchObject({
+    stage: "plan:signer-check",
+    signerCheck: "mismatch",
+    utxoQuery: "not-run",
+  });
+  expect(report).not.toHaveProperty("utxoFallback");
+  expect(report).not.toHaveProperty("code");
+  expect(await calls(page)).toMatchObject({ revalidate: 0, nodeUtxo: 0 });
+  expect(errors).toEqual([]);
+});
+
+for (const [path, query] of [
+  ["the revalidation", ""],
+  ["the fallback", "&utxo=no-data"],
+] as const) {
+  test(`spent outpoints are filtered out of a read from ${path}`, async ({
+    page,
+  }) => {
+    await stubClipboard(page);
+    const errors = await open(
+      page,
+      `account=A&signer=A&spent=100&submit=fail${query}`,
+    );
+    // 200 listed, the first 100 spent: 100 left, 2 transactions
+    const txRow = page
+      .locator("span", { hasText: /^Transactions$/ })
+      .locator("..");
+    await expect(txRow).toContainText("2");
+    const { plans, calls } = await page.evaluate(() => {
+      const { plans, calls } = window.__optimize.state();
+      return { plans, calls };
+    });
+    expect(plans.map((p) => p.entries)).toEqual([100]);
+    const planned = plans[0].plan!.chunks.flatMap((c) => c.inputs);
+    const spent = new Set(
+      Array.from(
+        { length: 100 },
+        (_, i) => `${(i + 1).toString(16).padStart(64, "0")}:0`,
+      ),
+    );
+    expect(planned.length).toBeGreaterThan(0);
+    expect(planned.filter((o) => spent.has(o))).toEqual([]);
+    expect(calls.nodeUtxo).toBe(query ? 1 : 0);
+    await optimizeBtn(page).click();
+    await expect(page.getByText("Optimization Incomplete")).toBeVisible();
+    const report = await copyLogs(page);
+    expect(report).toMatchObject({
+      utxoQuery: query ? "no-data" : "ok",
+      fetchedCount: 200,
+      spentOutpointsCount: 100,
+      liveCount: 100,
+    });
+    expect(errors).toEqual([]);
+  });
+}
 
 test("no-entries on a Retry whose round spent everything: the report counts the filtered entries", async ({
   page,
@@ -491,4 +644,87 @@ test("a signing error whose .cause getter throws: the failure page still copies 
   expect(report.omitted).toContain("cause");
   expect(await calls(page)).toMatchObject({ signTx: 1, submit: 0 });
   expect(errors).toEqual([]);
+});
+
+// The real useUtxoEntries on real SWR (vite mode "real-utxo") over the stub
+// node: which SWR behaviours make the revalidation give no answer, and what
+// the screen reports for each. The 2.64.0 report read: stage plan:build,
+// utxoQuery no-data, no fetchedCount, code no-entries.
+test.describe("real SWR revalidation", () => {
+  let realBase: string;
+  let realServer: http.Server;
+  test.beforeAll(async () => {
+    ({ server: realServer, base: realBase } = await serveHarness(
+      "real-utxo",
+      "kastle-optimize-funds-real-utxo",
+    ));
+  });
+  test.afterAll(() => realServer?.close());
+  const openReal = async (page: Page, query: string) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(`${realBase}/?${query}`);
+    return errors;
+  };
+
+  test("the node rejects every read: SWR swallows it, the screen says it could not read", async ({
+    page,
+  }) => {
+    await stubClipboard(page);
+    const errors = await openReal(page, "account=A&signer=A&index=3&node=fail");
+    await expect(page.getByRole("alert")).toHaveText(`Error: ${QUERY_FAILED}`);
+    const report = await copyLogs(page);
+    expect(report).toMatchObject({
+      stage: "plan:utxo-query",
+      code: "utxo-query-failed",
+      signerCheck: "ok",
+      utxoQuery: "no-data",
+      utxoFallback: "threw",
+      accountIndex: 3,
+    });
+    expect(report).not.toHaveProperty("fetchedCount");
+    expect(errors).toEqual([]);
+  });
+
+  test("a reconnect while the first read is in flight: SWR never asks the node, the fallback does", async ({
+    page,
+  }) => {
+    await stubClipboard(page);
+    const errors = await openReal(
+      page,
+      "account=A&signer=A&index=3&drop=check&delay=500&submit=fail",
+    );
+    await expect(optimizeBtn(page)).toBeEnabled();
+    // the mount read, then the fallback: the bound mutate made no request
+    expect((await calls(page)).nodeUtxo).toBe(2);
+    await optimizeBtn(page).click();
+    await expect(page.getByText("Optimization Incomplete")).toBeVisible();
+    const report = await copyLogs(page);
+    expect(report).toMatchObject({
+      utxoQuery: "no-data",
+      utxoFallback: "ok",
+      fetchedCount: 200,
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test("the node lists nothing for the planned address: no-entries, a different signature", async ({
+    page,
+  }) => {
+    await stubClipboard(page);
+    const errors = await openReal(
+      page,
+      "account=A&signer=A&index=3&node=empty",
+    );
+    await expect(page.getByRole("alert")).toHaveText(`Error: ${NO_ENTRIES}`);
+    const report = await copyLogs(page);
+    expect(report).toMatchObject({
+      stage: "plan:build",
+      code: "no-entries",
+      utxoQuery: "ok",
+      fetchedCount: 0,
+    });
+    expect(report).not.toHaveProperty("utxoFallback");
+    expect(errors).toEqual([]);
+  });
 });
