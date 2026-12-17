@@ -54,8 +54,7 @@ export default function UtxoBanner(props: UtxoBannerProps) {
             Send fees lowered
           </p>
           <p className="whitespace-nowrap text-xs text-daintree-400">
-            {props.combinedCount} {props.combinedCount === 1 ? "UTXO" : "UTXOs"}{" "}
-            combined into 1
+            {props.combinedCount} UTXOs combined into 1
           </p>
         </div>
         {props.onClose && (

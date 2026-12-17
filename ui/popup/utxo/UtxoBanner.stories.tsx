@@ -33,6 +33,3 @@ export const Done: Story = { args: { state: "done", combinedCount: 48 } };
 export const DoneWithClose: Story = {
   args: { state: "done", combinedCount: 48, onClose: () => undefined },
 };
-
-/** One UTXO reads "1 UTXO combined into 1". */
-export const DoneOne: Story = { args: { state: "done", combinedCount: 1 } };

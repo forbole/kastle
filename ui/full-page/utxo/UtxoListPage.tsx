@@ -113,11 +113,18 @@ export default function UtxoListPage({
     [sortedGroups],
   );
 
+  // With fewer than 2 available coins there is nothing to combine, so every
+  // checkbox is disabled (as in the nothing-to-combine design) and the
+  // selection is empty: a leftover tick could never be cleared.
+  const canSelect = available.length >= 2;
+
   // A ticked UTXO that stopped being available (pending, in use) leaves the
-  // selection. The guard makes the effect a no-op once nothing is stale.
+  // selection; with fewer than 2 available, the whole selection goes. The
+  // guard makes the effect a no-op once nothing is stale, so it cannot loop.
   useEffect(() => {
     const availableIds = new Set(available.map((u) => u.id));
     setSelectedIds((prev) => {
+      if (available.length < 2) return prev.size === 0 ? prev : new Set();
       const isStale = [...prev].some((id) => !availableIds.has(id));
       return isStale
         ? new Set([...prev].filter((id) => availableIds.has(id)))
@@ -125,10 +132,11 @@ export default function UtxoListPage({
     });
   }, [available]);
 
-  // The selection as drawn, counted and sent to Review: available rows only.
+  // The selection as drawn, counted and sent to Review: available rows only,
+  // and empty when fewer than 2 are available (correct on the first render too).
   const selected = useMemo(
-    () => available.filter((u) => selectedIds.has(u.id)),
-    [available, selectedIds],
+    () => (canSelect ? available.filter((u) => selectedIds.has(u.id)) : []),
+    [available, selectedIds, canSelect],
   );
   const selectedSet = useMemo(
     () => new Set(selected.map((u) => u.id)),
@@ -137,10 +145,6 @@ export default function UtxoListPage({
   // Summed in whole sompi so the footer never shows float noise.
   const selectedKas =
     selected.reduce((sum, u) => sum + toSompi(u.amountValue), 0) / 1e8;
-
-  // With fewer than 2 available coins there is nothing to combine, so every
-  // checkbox is disabled (as in the nothing-to-combine design), never a dead end.
-  const canSelect = available.length >= 2;
 
   const isEmpty = totalUtxoCount === 0;
   const isSingle = totalUtxoCount === 1;
