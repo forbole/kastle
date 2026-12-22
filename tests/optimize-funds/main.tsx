@@ -125,6 +125,7 @@ function Succeeded() {
     isLegacyBy: {},
     seedPhrase: q.get("seed") === "other" ? OTHER_MNEMONIC : MNEMONIC,
     submitFails: q.get("submit") === "fail",
+    submitHangAfter: q.has("hang") ? Number(q.get("hang")) : undefined,
     preFix: q.get("prefix") === "1",
     wallet: q.get("wallet") === "fragmented" ? "fragmented" : "default",
     siblingAddress: addresses.S,
