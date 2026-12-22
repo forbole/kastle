@@ -967,8 +967,11 @@ test.describe("optimize diagnostics", () => {
       "134 of 2148 transactions sent · 0 rejected · 2 unconfirmed · stopped after 3 failures in a row · fee paid 12.05 KAS",
     );
     expect(html).toContain("may still be accepted");
-    // no logs in the navigation: the fallback keeps the count
-    expect(JSON.parse(copied[0]).unconfirmed).toBe(2);
+    // no logs in the navigation: the fallback keeps the count and the reason
+    expect(JSON.parse(copied[0])).toMatchObject({
+      unconfirmed: 2,
+      stopReason: "failure-streak",
+    });
     for (const unconfirmed of [0, undefined]) {
       const plain = renderFailed({ ...state, unconfirmed }).html;
       expect(plain).not.toContain("nconfirmed");

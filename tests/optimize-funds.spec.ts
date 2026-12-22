@@ -672,6 +672,11 @@ test("the node stops answering: the round ends by itself, and Try again leaves t
     lastError: "no answer from the node within 20 s",
   });
   expect(report.elapsedMs).toBeGreaterThanOrEqual(60_000);
+  // the one accepted submit, never the 20 s an unanswered one was waited for
+  expect(report.slowestSubmitMs).toBeGreaterThanOrEqual(0);
+  expect(report.slowestSubmitMs).toBeLessThan(20_000);
+  // four submits are the burst: none was held back
+  expect(report.pacedWaitMs).toBe(0);
   expect(await calls(page)).toMatchObject({ signTx: 4, submit: 4 });
   // the node still lists all 400: 80 spent, 240 of unknown fate, 80 left
   await page.getByRole("button", { name: "Try again" }).click();

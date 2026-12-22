@@ -174,6 +174,7 @@ export const TokenOperationFailed = () => {
                           unconfirmed,
                           total,
                           feePaid,
+                          stopReason,
                           lastError,
                         })
                   }

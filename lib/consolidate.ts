@@ -36,13 +36,17 @@ const MAX_OUTPUTS = 2;
 export const COINBASE_MATURITY = 100n;
 
 // The production node sits behind ws-rate-limiter: 10 messages per second per
-// socket, burst 10, and a frame over the quota is dropped without a reply. Each
-// accepted sweep can also trigger one getBalancesByAddresses on this socket
-// (WalletManagerContext, utxos-changed), so 4 submits per second is at most 8
-// messages per second, 20% under the limit.
+// socket, burst 10, and a frame over the quota is dropped without a reply. The
+// budget is 4 submits per second plus up to one getBalancesByAddresses per
+// accepted transaction on this socket (WalletManagerContext, utxos-changed):
+// about 8 messages per second on average, not at most. The balance reads follow
+// the node's notifications, not the submits, so notifications arriving in a
+// clump can exceed the quota; a submit dropped then ends as unconfirmed after
+// SUBMIT_TIMEOUT_MS.
 export const SUBMIT_MIN_INTERVAL_MS = 250;
 // Submits that may go out back to back once the sweep has fallen behind its
-// interval: 4, or 8 messages with their balance reads, still inside the burst.
+// interval: 4, or 8 messages if their balance reads come at once, which a full
+// burst allowance covers.
 // A hidden tab's timers fire about once a second; the credit keeps the rate.
 export const SUBMIT_BURST = 4;
 // The WASM client fails an unanswered request by itself only after 60 to 65 s.
