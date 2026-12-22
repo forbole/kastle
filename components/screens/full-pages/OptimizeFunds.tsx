@@ -199,8 +199,12 @@ export default function OptimizeFunds() {
   const [progress, setProgress] = useState<ConsolidationProgress>({
     submitted: 0,
     rejected: 0,
+    unconfirmed: 0,
+    submitTimeouts: 0,
     feePaid: 0n,
     spentOutpoints: [],
+    slowestSubmitMs: 0,
+    pacedWaitMs: 0,
   });
   // logs: what the cancelled screen's "Copy logs" hands over
   const [cancelledEarly, setCancelledEarly] = useState<{
@@ -385,6 +389,7 @@ export default function OptimizeFunds() {
     runLog.current = log;
     let result: ConsolidationResult = { ...progress, cancelled: false };
     let error: unknown;
+    const startedAt = performance.now();
     try {
       result = await runConsolidation(
         plan.transactions,
@@ -427,15 +432,27 @@ export default function OptimizeFunds() {
     Object.assign(log, {
       submitted: result.submitted,
       rejected: result.rejected,
+      unconfirmed: result.unconfirmed,
+      submitTimeouts: result.submitTimeouts,
       feePaid,
       cancelled: result.cancelled,
+      stopReason:
+        error !== undefined
+          ? "error"
+          : (result.stopReason ??
+            (result.cancelled ? "cancelled" : "completed")),
       lastError: result.lastError,
+      elapsedMs: Math.round(performance.now() - startedAt),
+      slowestSubmitMs: Math.round(result.slowestSubmitMs),
+      pacedWaitMs: Math.round(result.pacedWaitMs),
       summary: readSafely(() =>
         describeRound({
           submitted: result.submitted,
           rejected: result.rejected,
+          unconfirmed: result.unconfirmed,
           total: plan.transactions.length,
           feePaid: feePaid ?? "?",
+          stopReason: result.stopReason,
         }),
       ),
     } satisfies OptimizeRunLog);
@@ -472,6 +489,8 @@ export default function OptimizeFunds() {
           op: "optimize",
           submitted: result.submitted,
           rejected: result.rejected,
+          unconfirmed: result.unconfirmed,
+          stopReason: result.stopReason,
           total: plan.transactions.length,
           feePaid: feePaid ?? "?",
           spentOutpoints: [...(spentOutpoints ?? []), ...result.spentOutpoints],
@@ -483,7 +502,7 @@ export default function OptimizeFunds() {
   };
 
   const total = plan?.transactions.length ?? 0;
-  const done = progress.submitted + progress.rejected;
+  const done = progress.submitted + progress.rejected + progress.unconfirmed;
   const progressPercentage = total ? (done / total) * 100 : 0;
 
   // Same connect step the send flow shows (LedgerConfirm): the signer only
@@ -625,9 +644,13 @@ export default function OptimizeFunds() {
                     <span>{`/${sompiToKaspaString(plan?.fee ?? 0n)} KAS`}</span>
                   </div>
                 </div>
-                {progress.rejected > 0 && (
+                {(progress.rejected > 0 || progress.unconfirmed > 0) && (
                   <span className="text-daintree-400">
-                    {`${progress.submitted} of ${total} transactions sent · ${progress.rejected} rejected`}
+                    {`${progress.submitted} of ${total} transactions sent · ${progress.rejected} rejected${
+                      progress.unconfirmed > 0
+                        ? ` · ${progress.unconfirmed} unconfirmed`
+                        : ""
+                    }`}
                   </span>
                 )}
               </div>

@@ -89,13 +89,30 @@ export type OptimizeRunLog = {
   isLegacy?: boolean;
   submitted?: number;
   rejected?: number;
+  // sent without an answer: timed out (submitTimeouts), or cancelled in flight
+  unconfirmed?: number;
+  submitTimeouts?: number;
   feePaid?: string;
   cancelled?: boolean;
+  // why the sweep ended. "first-failure" and "failure-streak" are
+  // runConsolidation's stop rules; "error": a sign or reconnect failure threw
+  stopReason?:
+    | "completed"
+    | "cancelled"
+    | "first-failure"
+    | "failure-streak"
+    | "error";
   // describeRound's line, "· nothing paid" when nothing was
   summary?: string;
-  // the node's last rejection; not the error that stopped the round when a
-  // later sign or reconnect failure ended it
+  // the node's last rejection, or SUBMIT_TIMEOUT_TEXT when it did not answer;
+  // not the error that stopped the round when a later sign or reconnect
+  // failure ended it
   lastError?: string;
+  // the sweep's whole duration, its slowest accepted submit, and the time it
+  // spent holding submits back for the node's rate limiter
+  elapsedMs?: number;
+  slowestSubmitMs?: number;
+  pacedWaitMs?: number;
 };
 
 // Every field, in report order. A Record so a field added to the type and
@@ -132,10 +149,16 @@ const FIELD_ORDER: Record<keyof OptimizeRunLog, true> = {
   isLegacy: true,
   submitted: true,
   rejected: true,
+  unconfirmed: true,
+  submitTimeouts: true,
   feePaid: true,
   cancelled: true,
+  stopReason: true,
   summary: true,
   lastError: true,
+  elapsedMs: true,
+  slowestSubmitMs: true,
+  pacedWaitMs: true,
 };
 const FIELDS = Object.keys(FIELD_ORDER) as (keyof OptimizeRunLog)[];
 

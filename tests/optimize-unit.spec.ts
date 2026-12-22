@@ -16,6 +16,9 @@ import {
   reportError,
   runConsolidation,
   shouldOfferOptimize,
+  SUBMIT_TIMEOUT_TEXT,
+  type SweepClock,
+  UNCONFIRMED_NOTE,
 } from "@/lib/consolidate";
 import { describeTokenOperationError } from "@/lib/token-operation-error";
 import * as optimizeLogsModule from "@/lib/optimize-logs";
@@ -65,6 +68,22 @@ test.beforeAll(async () => {
     .toAddress("mainnet")
     .toString();
 });
+
+// `count` one-input transactions: transaction i spends txi:0, fee 1,000 sompi
+const planned = (count: number) =>
+  Array.from({ length: count }, (_, i) => ({
+    transaction: {
+      id: i,
+      inputs: [
+        {
+          previousOutpoint: { transactionId: `tx${i}`, index: 0 },
+          signatureScript: "00",
+        },
+      ],
+    },
+    feeAmount: 1_000n,
+  })) as unknown as PendingTransaction[];
+const signer = { ...owned, signTx: async (tx: any) => tx };
 
 test.describe("optimize prompt visibility", () => {
   test("threshold is 0.1 KAS", () => {
@@ -164,21 +183,6 @@ test.describe("optimize confirm state", () => {
 });
 
 test.describe("optimize run loop", () => {
-  const planned = (count: number) =>
-    Array.from({ length: count }, (_, i) => ({
-      transaction: {
-        id: i,
-        inputs: [
-          {
-            previousOutpoint: { transactionId: `tx${i}`, index: 0 },
-            signatureScript: "00",
-          },
-        ],
-      },
-      feeAmount: 1_000n,
-    })) as unknown as PendingTransaction[];
-  const signer = { ...owned, signTx: async (tx: any) => tx };
-
   test("calls back once per planned transaction", async () => {
     const calls: number[] = [];
     let signed = 0;
@@ -263,6 +267,303 @@ test.describe("optimize run loop", () => {
   });
 });
 
+// A node that stops answering: the production rate limiter drops a frame over
+// its quota without a reply, and each such submit used to hold the round.
+test.describe("optimize sweep against a silent node", () => {
+  /** Timers that fire only when advance() reaches them. */
+  const virtualClock = () => {
+    let time = 0;
+    let lastId = 0;
+    const timers = new Map<unknown, { at: number; fn: () => void }>();
+    const flush = () => new Promise<void>((r) => setImmediate(r));
+    return {
+      now: () => time,
+      setTimeout: (fn: () => void, ms: number) => {
+        timers.set(++lastId, { at: time + ms, fn });
+        return lastId;
+      },
+      clearTimeout: (id: unknown) => void timers.delete(id),
+      pending: () => timers.size,
+      flush,
+      advance: async (ms: number) => {
+        const end = time + ms;
+        await flush();
+        for (;;) {
+          const [next] = [...timers]
+            .filter(([, timer]) => timer.at <= end)
+            .sort(([, a], [, b]) => a.at - b.at);
+          if (!next) break;
+          const [id, { at, fn }] = next;
+          timers.delete(id);
+          time = at;
+          fn();
+          await flush();
+        }
+        time = end;
+      },
+    } satisfies SweepClock & Record<string, unknown>;
+  };
+
+  type Answer = "ok" | "hang" | "reject" | number;
+  /** A round of `count`; `answer(n)`: the node's to submit n, a number in ms. */
+  const sweep = (
+    count: number,
+    answer: (n: number) => Answer,
+    { rpc = {}, signTx = async (tx: any) => tx } = {},
+  ) => {
+    const clock = virtualClock();
+    const state = { signs: 0, canceled: false, reports: 0 };
+    const starts: number[] = [];
+    const reported: string[][] = [];
+    const hung: {
+      resolve: (v: unknown) => void;
+      reject: (e: Error) => void;
+    }[] = [];
+    const client = {
+      submitTransaction: () => {
+        const what = answer(starts.length);
+        starts.push(clock.now());
+        const done = { transactionId: "id" };
+        if (what === "ok") return Promise.resolve(done);
+        if (what === "reject") return Promise.reject(new Error("orphan"));
+        return new Promise((resolve, reject) => {
+          if (what === "hang") hung.push({ resolve, reject });
+          else clock.setTimeout(() => resolve(done), what);
+        });
+      },
+      ...rpc,
+    };
+    const run = runConsolidation(
+      planned(count),
+      { ...owned, signTx: (tx: any) => (state.signs++, signTx(tx)) },
+      client as any,
+      {
+        ...ownerOpts(),
+        clock,
+        isCanceled: () => state.canceled,
+        onTransaction: (p) => reported.push(p.spentOutpoints),
+      },
+    );
+    // Without bigints (a failing assertion on one crash-loops the worker), and
+    // "still waiting" instead of a hang when the round has not ended.
+    const outcome = run.then(
+      ({ feePaid, ...result }) => ({ ...result, feePaid: String(feePaid) }),
+      (error: Error) => ({ threw: error.message, cause: error.cause }),
+    );
+    const ended = () =>
+      Promise.race([outcome, clock.flush().then(() => "still waiting")]);
+    return { clock, state, starts, reported, hung, ended };
+  };
+  const spent = (...ids: number[]) => ids.map((id) => `tx${id}:0`);
+
+  test("an unanswered submit ends after 20 s, unconfirmed, and the round goes on", async () => {
+    const s = sweep(3, (n) => (n === 1 ? "hang" : "ok"));
+    await s.clock.advance(19_999);
+    expect(await s.ended()).toBe("still waiting");
+    expect(s.starts).toHaveLength(2);
+    await s.clock.advance(1);
+    expect(await s.ended()).toMatchObject({
+      submitted: 2,
+      rejected: 0,
+      unconfirmed: 1,
+      submitTimeouts: 1,
+      cancelled: false,
+      feePaid: "2000",
+      lastError: "no answer from the node within 20 s",
+      // the unanswered one's inputs too: a retry must not spend them again
+      spentOutpoints: spent(0, 1, 2),
+    });
+    expect(await s.ended()).not.toHaveProperty("stopReason");
+    expect(s.clock.pending()).toBe(0);
+  });
+
+  test("three failures in a row stop the round, timeouts and rejections alike", async () => {
+    for (const [answers, unconfirmed, rejected] of [
+      [["ok", "hang", "hang", "hang"], 3, 0],
+      [["ok", "reject", "reject", "reject"], 0, 3],
+      [["ok", "hang", "reject", "hang"], 2, 1],
+    ] as [Answer[], number, number][]) {
+      const s = sweep(10, (n) => answers[n] ?? "ok");
+      await s.clock.advance(60_000);
+      expect(await s.ended()).toMatchObject({
+        submitted: 1,
+        rejected,
+        unconfirmed,
+        submitTimeouts: unconfirmed,
+        cancelled: false,
+        stopReason: "failure-streak",
+      });
+      expect(s.starts).toHaveLength(4);
+      expect(s.state.signs).toBe(4);
+      expect(s.reported).toHaveLength(4);
+    }
+  });
+
+  test("a success resets the streak", async () => {
+    const s = sweep(7, (n) => (n % 3 === 0 ? "ok" : "hang"));
+    await s.clock.advance(80_000);
+    expect(await s.ended()).toMatchObject({ submitted: 3, unconfirmed: 4 });
+    expect(await s.ended()).not.toHaveProperty("stopReason");
+    expect(s.starts).toHaveLength(7);
+  });
+
+  test("a first submit without an answer stops the round, its inputs spent", async () => {
+    const s = sweep(144, () => "hang");
+    await s.clock.advance(20_000);
+    expect(await s.ended()).toMatchObject({
+      submitted: 0,
+      unconfirmed: 1,
+      feePaid: "0",
+      stopReason: "first-failure",
+      spentOutpoints: spent(0),
+    });
+    expect(s.starts).toHaveLength(1);
+  });
+
+  test("instant answers: four submits at once, then one every 250 ms, inside the node's quota", async () => {
+    const s = sweep(12, () => "ok");
+    await s.clock.advance(2_000);
+    expect(await s.ended()).toMatchObject({
+      submitted: 12,
+      pacedWaitMs: 2_000,
+    });
+    expect(s.starts).toEqual([
+      0, 0, 0, 0, 250, 500, 750, 1_000, 1_250, 1_500, 1_750, 2_000,
+    ]);
+    // the limiter's bucket: 10 messages, 10 more per second; each submit costs
+    // two, itself and the balance read its acceptance triggers
+    let [tokens, last] = [10, 0];
+    for (const at of s.starts) {
+      tokens = Math.min(10, tokens + (at - last) / 100) - 2;
+      last = at;
+      expect(tokens).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  test("answers slower than the interval: no added wait", async () => {
+    const s = sweep(5, () => 300);
+    await s.clock.advance(1_500);
+    expect(await s.ended()).toMatchObject({
+      submitted: 5,
+      pacedWaitMs: 0,
+      slowestSubmitMs: 300,
+    });
+    expect(s.starts).toEqual([0, 300, 600, 900, 1_200]);
+  });
+
+  test("cancel during a pending submit ends the round within 100 ms, its inputs spent", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      for (const settle of ["resolve", "reject"] as const) {
+        const s = sweep(5, (n) => (n === 2 ? "hang" : "ok"));
+        await s.clock.advance(5_000);
+        expect(await s.ended()).toBe("still waiting");
+        s.state.canceled = true;
+        await s.clock.advance(100);
+        const result = await s.ended();
+        expect(result).toMatchObject({
+          submitted: 2,
+          unconfirmed: 1,
+          submitTimeouts: 0,
+          cancelled: true,
+          feePaid: "2000",
+          spentOutpoints: spent(0, 1, 2),
+        });
+        expect(result).not.toHaveProperty("stopReason");
+        expect(s.clock.pending()).toBe(0);
+        // the node's late answer changes nothing
+        const reports = s.reported.length;
+        if (settle === "resolve") s.hung[0].resolve({ transactionId: "id" });
+        else s.hung[0].reject(new Error("late"));
+        await s.clock.advance(1_000);
+        expect(await s.ended()).toEqual(result);
+        expect(s.reported).toHaveLength(reports);
+        expect(s.starts).toHaveLength(3);
+      }
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  test("cancel while a submit waits for its slot, or while the signer signs: nothing more is sent", async () => {
+    const paced = sweep(10, () => "ok");
+    await paced.clock.flush();
+    // the fifth is signed and held back until 250 ms
+    expect(paced.starts).toHaveLength(4);
+    paced.state.canceled = true;
+    await paced.clock.advance(100);
+    expect(await paced.ended()).toMatchObject({
+      submitted: 4,
+      unconfirmed: 0,
+      cancelled: true,
+      spentOutpoints: spent(0, 1, 2, 3),
+    });
+    await paced.clock.advance(1_000);
+    expect(paced.starts).toHaveLength(4);
+
+    let release = () => {};
+    const signing = sweep(3, () => "ok", {
+      signTx: (tx: any) => new Promise((r) => (release = () => r(tx))),
+    });
+    await signing.clock.flush();
+    signing.state.canceled = true;
+    release();
+    expect(await signing.ended()).toMatchObject({
+      submitted: 0,
+      unconfirmed: 0,
+      cancelled: true,
+      spentOutpoints: [],
+    });
+    expect(signing.starts).toEqual([]);
+  });
+
+  test("a signing failure after an unanswered submit: the last report carries its inputs", async () => {
+    const s = sweep(5, (n) => (n === 1 ? "hang" : "ok"), {
+      signTx: async (tx: any) => {
+        if (tx.id === 2) throw new Error("keyring locked");
+        return tx;
+      },
+    });
+    await s.clock.advance(20_000);
+    expect(await s.ended()).toMatchObject({ threw: "keyring locked" });
+    expect(s.reported.at(-1)).toEqual(spent(0, 1));
+  });
+
+  test("a reconnect without an answer ends after 15 s, or on cancel", async () => {
+    let fail: (error: Error) => void = () => {};
+    const rpc = {
+      isConnected: false,
+      connect: () => new Promise((_, reject) => (fail = reject)),
+    };
+    const s = sweep(3, () => "ok", { rpc });
+    await s.clock.advance(14_999);
+    expect(await s.ended()).toBe("still waiting");
+    await s.clock.advance(1);
+    expect(await s.ended()).toEqual({
+      threw: "the node connection dropped; nothing further was sent",
+      cause: "no answer to the reconnect within 15 s",
+    });
+    // late, and nobody is waiting: no unhandled rejection
+    fail(new Error("WebSocket closed"));
+    await s.clock.flush();
+    expect(s.starts).toEqual([]);
+    expect(s.clock.pending()).toBe(0);
+
+    const cancelled = sweep(3, () => "ok", { rpc });
+    await cancelled.clock.advance(1_000);
+    cancelled.state.canceled = true;
+    await cancelled.clock.advance(100);
+    expect(await cancelled.ended()).toMatchObject({
+      submitted: 0,
+      cancelled: true,
+    });
+    expect(cancelled.state.signs).toBe(0);
+  });
+});
+
 test.describe("optimize outcome", () => {
   const outcome = (
     submitted: number,
@@ -299,6 +600,19 @@ test.describe("optimize outcome", () => {
 
   test("a cancel before the first submit is cancelled-early", () => {
     expect(outcome(0, 0, true)).toBe("cancelled-early");
+  });
+
+  test("an unconfirmed transaction is neither success nor nothing paid", () => {
+    const unconfirmed = (submitted: number, cancelled: boolean) =>
+      classifyConsolidation({
+        submitted,
+        rejected: 0,
+        unconfirmed: 1,
+        cancelled,
+        failed: false,
+      });
+    expect(unconfirmed(0, true)).toBe("incomplete");
+    expect(unconfirmed(5, false)).toBe("incomplete");
   });
 });
 
@@ -376,21 +690,6 @@ test.describe("optimize ledger connect step", () => {
 });
 
 test.describe("optimize diagnostics", () => {
-  const planned = (count: number) =>
-    Array.from({ length: count }, (_, i) => ({
-      transaction: {
-        id: i,
-        inputs: [
-          {
-            previousOutpoint: { transactionId: `tx${i}`, index: 0 },
-            signatureScript: "00",
-          },
-        ],
-      },
-      feeAmount: 1_000n,
-    })) as unknown as PendingTransaction[];
-  const signer = { ...owned, signTx: async (tx: any) => tx };
-
   test("a first rejection carries the node's reason and stops the round", async () => {
     let submits = 0;
     const result = await runConsolidation(
@@ -500,6 +799,47 @@ test.describe("optimize diagnostics", () => {
     ).toBe("97 of 144 transactions sent · 47 rejected · fee paid 8.73 KAS");
   });
 
+  test("summary names unconfirmed transactions and a failure streak", () => {
+    const round = { rejected: 0, total: 144, feePaid: "8.73" };
+    expect(describeRound({ ...round, submitted: 97, unconfirmed: 1 })).toBe(
+      "97 of 144 transactions sent · 0 rejected · 1 unconfirmed · fee paid 8.73 KAS",
+    );
+    expect(
+      describeRound({
+        ...round,
+        submitted: 97,
+        rejected: 2,
+        unconfirmed: 3,
+        stopReason: "failure-streak",
+      }),
+    ).toBe(
+      "97 of 144 transactions sent · 2 rejected · 3 unconfirmed · stopped after 3 failures in a row · fee paid 8.73 KAS",
+    );
+    // the node may still accept it, so never "nothing paid"
+    expect(
+      describeRound({
+        ...round,
+        submitted: 0,
+        unconfirmed: 1,
+        stopReason: "first-failure",
+      }),
+    ).toBe(
+      "0 of 144 transactions sent · stopped before any was confirmed · 1 unconfirmed",
+    );
+    // a first rejection reads as it always did, with its stop reason passed
+    expect(
+      describeRound({
+        ...round,
+        submitted: 0,
+        rejected: 1,
+        unconfirmed: 0,
+        stopReason: "first-failure",
+      }),
+    ).toBe(
+      "0 of 144 transactions sent · stopped after the first rejection · nothing paid",
+    );
+  });
+
   test("a txid straddling the 300-char cut is redacted, not half-kept", () => {
     const txid = "b".repeat(64);
     // cut-then-scrub would keep a 60-hex prefix the 64-hex redactor misses
@@ -550,7 +890,7 @@ test.describe("optimize diagnostics", () => {
         "@/lib/krc20.ts": { applyDecimal: () => ({ toFloat: Number }) },
         "@/hooks/useExtensionUtils.ts": () => ({}),
         "@/lib/token-operation-error": { describeTokenOperationError },
-        "@/lib/consolidate": { describeRound },
+        "@/lib/consolidate": { describeRound, UNCONFIRMED_NOTE },
         "@/lib/optimize-logs": optimizeLogsModule,
         "@/components/dashboard/ClipboardCopy": ({
           textToCopy,
@@ -607,6 +947,33 @@ test.describe("optimize diagnostics", () => {
     expect(copied[0]).not.toMatch(/[0-9a-fA-F]{64}/);
     expect(copied[0]).not.toContain("kaspa:q");
     expect(html).not.toMatch(/[0-9a-fA-F]{64}/);
+  });
+
+  test("failure screen explains unconfirmed transactions, only when there are any", () => {
+    const state = {
+      op: "optimize",
+      submitted: 134,
+      rejected: 0,
+      total: 2148,
+      feePaid: "12.05",
+      lastError: SUBMIT_TIMEOUT_TEXT,
+    };
+    const { html, copied } = renderFailed({
+      ...state,
+      unconfirmed: 2,
+      stopReason: "failure-streak",
+    });
+    expect(html).toContain(
+      "134 of 2148 transactions sent · 0 rejected · 2 unconfirmed · stopped after 3 failures in a row · fee paid 12.05 KAS",
+    );
+    expect(html).toContain("may still be accepted");
+    // no logs in the navigation: the fallback keeps the count
+    expect(JSON.parse(copied[0]).unconfirmed).toBe(2);
+    for (const unconfirmed of [0, undefined]) {
+      const plain = renderFailed({ ...state, unconfirmed }).html;
+      expect(plain).not.toContain("nconfirmed");
+      expect(plain).not.toContain("may still be accepted");
+    }
   });
 
   test("failure screen reached with no logs: Copy logs still hands over the raw error, scrubbed", () => {

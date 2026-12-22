@@ -95,6 +95,56 @@ test.describe("optimize Copy logs", () => {
     expect(report.absent.split(",")).not.toContain("spentOutpointsCount");
   });
 
+  const SWEEP_FIELDS = [
+    "unconfirmed",
+    "submitTimeouts",
+    "stopReason",
+    "elapsedMs",
+    "slowestSubmitMs",
+    "pacedWaitMs",
+  ];
+
+  test("a sweep's zeros are reported, a plan names the sweep fields as absent", () => {
+    const sweep: OptimizeRunLog = {
+      stage: "sweep:ended",
+      submitted: 3,
+      unconfirmed: 0,
+      submitTimeouts: 0,
+      stopReason: "completed",
+      elapsedMs: 900,
+      slowestSubmitMs: 210,
+      pacedWaitMs: 0,
+    };
+    const report = JSON.parse(optimizeLogs("sweep", undefined, sweep));
+    expect(report).toMatchObject(sweep);
+    const plan = JSON.parse(optimizeLogs("plan", new Error("x"), planLog));
+    for (const field of SWEEP_FIELDS) {
+      expect(report.absent.split(",")).not.toContain(field);
+      expect(plan).not.toHaveProperty(field);
+      expect(plan.absent.split(",")).toContain(field);
+    }
+  });
+
+  test("a sweep that stopped on a silent node: both reports say so", () => {
+    const sweep: OptimizeRunLog = {
+      submitted: 134,
+      rejected: 0,
+      unconfirmed: 3,
+      submitTimeouts: 3,
+      stopReason: "failure-streak",
+      lastError: "no answer from the node within 20 s",
+      elapsedMs: 95_000,
+      slowestSubmitMs: 410,
+      pacedWaitMs: 9_000,
+    };
+    for (const text of [
+      optimizeLogs("sweep", undefined, sweep),
+      fallbackLogs("sweep", undefined, sweep),
+    ]) {
+      expect(JSON.parse(text)).toMatchObject(sweep);
+    }
+  });
+
   test("no thrown value (a cancel): error reads none, and the summary says nothing was paid", () => {
     const report = JSON.parse(
       optimizeLogs("cancelled", undefined, {

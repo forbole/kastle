@@ -8,7 +8,7 @@ import { applyDecimal } from "@/lib/krc20.ts";
 import { setPopupPath } from "@/lib/utils.ts";
 import useExtensionUtils from "@/hooks/useExtensionUtils.ts";
 import { describeTokenOperationError } from "@/lib/token-operation-error";
-import { describeRound } from "@/lib/consolidate";
+import { describeRound, UNCONFIRMED_NOTE } from "@/lib/consolidate";
 import ClipboardCopy from "@/components/dashboard/ClipboardCopy";
 import { fallbackLogs } from "@/lib/optimize-logs";
 
@@ -25,6 +25,8 @@ export const TokenOperationFailed = () => {
       // op "optimize"
       submitted,
       rejected,
+      unconfirmed,
+      stopReason,
       total,
       feePaid,
       spentOutpoints,
@@ -136,11 +138,23 @@ export const TokenOperationFailed = () => {
                   Optimization Incomplete
                 </span>
                 <span className="px-2 text-sm text-gray-500">
-                  {describeRound({ submitted, rejected, total, feePaid })}
+                  {describeRound({
+                    submitted,
+                    rejected,
+                    unconfirmed,
+                    total,
+                    feePaid,
+                    stopReason,
+                  })}
                 </span>
                 {lastError && (
                   <span className="px-2 text-sm text-gray-500">
                     {lastError}
+                  </span>
+                )}
+                {unconfirmed > 0 && (
+                  <span className="px-2 text-sm text-gray-500">
+                    {UNCONFIRMED_NOTE}
                   </span>
                 )}
                 {error !== undefined && (
@@ -157,6 +171,7 @@ export const TokenOperationFailed = () => {
                       : fallbackLogs("sweep", error, {
                           submitted,
                           rejected,
+                          unconfirmed,
                           total,
                           feePaid,
                           lastError,
