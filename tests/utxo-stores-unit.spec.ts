@@ -199,6 +199,18 @@ test.describe("in-flight inputs", () => {
     expect(left(600_000)).toEqual([]);
   });
 
+  test("the next expiry is the soonest of this account's inputs", async () => {
+    const next = (now: number) => m.nextInFlightExpiry(NET, ME, now);
+    expect(await next(1_000)).toBeUndefined();
+    await m.addInFlight(NET, "kaspa:other", ["x:0"], "submitted", 500);
+    expect(await next(1_000)).toBeUndefined();
+    await m.addInFlight(NET, ME, ["a:0"], "unconfirmed", 1_000);
+    await m.addInFlight(NET, ME, ["b:0"], "submitted", 2_000);
+    expect(await next(2_000)).toBe(122_000);
+    expect(await next(122_000)).toBe(601_000);
+    expect(await next(601_000)).toBeUndefined();
+  });
+
   test("the 8,000 newest accepted inputs are kept, and every unanswered one", async () => {
     const batch = (name: string, count: number) =>
       Array.from({ length: count }, (_, i) => `${name}${i}`);

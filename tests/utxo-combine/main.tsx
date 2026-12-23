@@ -13,6 +13,7 @@ import UtxoCombine from "@/components/screens/UtxoCombine";
 import UtxoHomeBanner from "@/components/dashboard/UtxoHomeBanner";
 import UtxoTab from "@/components/dashboard/UtxoTab";
 import useKaspaHotWalletSigner from "@/hooks/wallet/useKaspaHotWalletSigner";
+import { useAccountUtxos } from "@/hooks/utxo/useAccountUtxos";
 import { useUtxoOverview } from "@/hooks/utxo/useUtxoOverview";
 import {
   accountAddresses,
@@ -33,6 +34,8 @@ declare global {
       update: typeof update;
       // the hot wallet signer of the latest render
       hotSigner: () => ReturnType<typeof useKaspaHotWalletSigner>;
+      // on /reads only: a fresh read, and how many UTXOs it handed back
+      readFresh?: () => Promise<number>;
     };
   }
 }
@@ -49,6 +52,13 @@ function Home() {
       <UtxoTab overview={overview} />
     </>
   );
+}
+
+// What the cache holds while the spec makes fresh reads overlap.
+function Reads() {
+  const { rows, readFresh } = useAccountUtxos({ paused: true });
+  window.__utxo.readFresh = async () => (await readFresh()).entries.length;
+  return <p>{`${rows?.length ?? "no"} UTXOs in the cache`}</p>;
 }
 
 let hotSigner: ReturnType<typeof useKaspaHotWalletSigner>;
@@ -84,6 +94,7 @@ function HotSignerProbe() {
   const router = createMemoryRouter(
     [
       { path: "/utxo", element: <UtxoPage /> },
+      { path: "/reads", element: <Reads /> },
       {
         element: <PopupLayout />,
         children: [

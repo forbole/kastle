@@ -85,6 +85,22 @@ export async function readInFlight(
     .map(({ key }) => key);
 }
 
+/** When the first of `address`'s inputs in flight stops being kept out. */
+export async function nextInFlightExpiry(
+  networkId: string,
+  address: string,
+  now = Date.now(),
+): Promise<number | undefined> {
+  const own = pruneInFlight(await readAll(), { now }).filter(
+    isOf(networkId, address),
+  );
+  if (own.length === 0) return undefined;
+  return own.reduce(
+    (soonest, { at, state }) => Math.min(soonest, at + IN_FLIGHT_TTL_MS[state]),
+    Infinity,
+  );
+}
+
 /** Rejects with QuarantineError when they could not be stored. */
 export function addInFlight(
   networkId: string,

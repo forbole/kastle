@@ -9,6 +9,7 @@ import { errorText } from "@/lib/optimize-logs";
 import {
   computeUtxoOverview,
   isOverviewFresh,
+  overviewExpiresIn,
   readUtxoOverviewCache,
   type UtxoOverview,
   writeUtxoOverviewCache,
@@ -19,7 +20,8 @@ const RETRY_MS = 30_000;
 /**
  * What Home shows of the account's UTXOs, undefined until known. The stored
  * overview shows first; the node is asked only when the balance is another one,
- * or the overview is old.
+ * or the overview is old. It gets old while it shows too: UTXOs in use become
+ * available again, and no balance changes then.
  */
 export function useUtxoOverview(): UtxoOverview | undefined {
   const { account, kaspaBalances } = useWalletManager();
@@ -40,6 +42,13 @@ export function useUtxoOverview(): UtxoOverview | undefined {
     let isStale = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
+    const refreshWhenOld = (overview: UtxoOverview) => {
+      timer = setTimeout(
+        () => void refresh(overview.balance),
+        overviewExpiresIn(overview, Date.now()),
+      );
+    };
+
     const refresh = async (at: number) => {
       try {
         const { readFresh, addresses } = latest.current;
@@ -55,6 +64,7 @@ export function useUtxoOverview(): UtxoOverview | undefined {
         if (isStale) return;
         setKnown({ key, overview });
         await writeUtxoOverviewCache(networkId, address, overview);
+        if (!isStale) refreshWhenOld(overview);
       } catch (error) {
         console.warn("No UTXO overview", errorText(error));
         if (!isStale) timer = setTimeout(() => void refresh(at), RETRY_MS);
@@ -71,7 +81,9 @@ export function useUtxoOverview(): UtxoOverview | undefined {
       const hasChanged =
         seen.current?.key === key && seen.current.balance !== balance;
       seen.current = { key, balance };
-      if (stored && isOverviewFresh(stored, balance, Date.now())) return;
+      if (stored && isOverviewFresh(stored, balance, Date.now())) {
+        return refreshWhenOld(stored);
+      }
       timer = setTimeout(
         () => void refresh(balance),
         hasChanged ? BALANCE_SETTLE_MS : 0,

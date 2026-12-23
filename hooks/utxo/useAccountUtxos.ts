@@ -4,7 +4,7 @@ import useRpcClientStateful from "@/hooks/useRpcClientStateful";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
 import { outpointKey, readUtxoEntries } from "@/lib/consolidate";
 import type { OptimizeRunLog } from "@/lib/optimize-logs";
-import { settleInFlight } from "@/lib/utxo/in-flight";
+import { nextInFlightExpiry, settleInFlight } from "@/lib/utxo/in-flight";
 import { type AccountUtxo, toAccountUtxos } from "@/lib/utxo/rows";
 import type { IUtxoEntry, RpcClient } from "@/wasm/core/kaspa";
 
@@ -12,16 +12,35 @@ import type { IUtxoEntry, RpcClient } from "@/wasm/core/kaspa";
 export const BALANCE_SETTLE_MS = 1_500;
 // While a UTXO is pending or maturing: one message, to see it become available.
 const DAA_TICK_MS = 10_000;
+// After a read that was to free the UTXOs in use and did not.
+const IN_USE_RETRY_MS = 10_000;
 // One getDaaScoreTimestampEstimate answers this many scores in under a second.
 const DATE_BATCH = 2_000;
 
 type NodeRead = {
+  /** Its place among the reads of this document, by when it started. */
+  order: number;
   entries: IUtxoEntry[];
   // undefined when the node did not answer: maturity cannot be told
   virtualDaaScore?: bigint;
   // outpoint keys of combines already sent that the node still lists
   inUse: string[];
+  // when the first of them is no longer kept out of a combine
+  inUseUntil?: number;
 };
+
+// Shared like SWR's cache is: Home's overview and a screen can read the same
+// key at once, and the last answer is not always the newest.
+let readsStarted = 0;
+/** Per cache key, the order of the newest read that answered. */
+const newestAnswer = new Map<string, number>();
+/** Notes the answer of a read; false when a newer read has answered already. */
+function isNewestAnswer(key: readonly string[], { order }: NodeRead): boolean {
+  const id = key.join();
+  if (order < (newestAnswer.get(id) ?? 0)) return false;
+  newestAnswer.set(id, order);
+  return true;
+}
 
 export type FreshUtxos = NodeRead & {
   rows: AccountUtxo[];
@@ -75,6 +94,7 @@ export function useAccountUtxos({
     if (!isConnected || !rpcClient || !networkId || !address) {
       throw new Error("The wallet is not connected to a node");
     }
+    const order = ++readsStarted;
     const [{ entries }, virtualDaaScore] = await Promise.all([
       rpcClient.getUtxosByAddresses(addresses),
       readDaaScore(rpcClient),
@@ -83,10 +103,18 @@ export function useAccountUtxos({
       throw new Error("The node answered without a UTXO list");
     }
     const listed = new Set(entries.map((e) => outpointKey(e.outpoint)));
-    const inUse = await settleInFlight(networkId, address, listed).catch(
+    // one moment for both: what is in use now has an end that is still to come
+    const now = Date.now();
+    const inUse = await settleInFlight(networkId, address, listed, now).catch(
       () => [],
     );
-    return { entries, virtualDaaScore, inUse };
+    const inUseUntil =
+      inUse.length > 0
+        ? await nextInFlightExpiry(networkId, address, now).catch(
+            () => undefined,
+          )
+        : undefined;
+    return { order, entries, virtualDaaScore, inUse, inUseUntil };
   };
 
   const key =
@@ -94,7 +122,13 @@ export function useAccountUtxos({
       ? ["accountUtxos", networkId, addressKey]
       : null;
   const { mutate: mutateKey } = useSWRConfig();
-  const { data, error, isValidating, mutate } = useSWR(key, read, {
+  const readForCache = async (cacheKey: readonly string[]) => {
+    const answer = await read();
+    // SWR itself drops it when readFresh wrote to the cache meanwhile
+    isNewestAnswer(cacheKey, answer);
+    return answer;
+  };
+  const { data, error, isValidating, mutate } = useSWR(key, readForCache, {
     dedupingInterval: 5_000,
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
@@ -145,6 +179,27 @@ export function useAccountUtxos({
       clearInterval(timer);
     };
   }, [paused, isWaiting, rpcClient, data]);
+
+  // UTXOs in use become available again when their time is up, and no balance
+  // changes then.
+  const inUseUntil = data?.inUseUntil;
+  useEffect(() => {
+    if (paused || inUseUntil === undefined) return;
+    let isStale = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const readIn = (ms: number) => {
+      timer = setTimeout(async () => {
+        await mutate();
+        // the read failed: an answer starts this effect again
+        if (!isStale) readIn(IN_USE_RETRY_MS);
+      }, ms);
+    };
+    readIn(Math.max(0, inUseUntil - Date.now()));
+    return () => {
+      isStale = true;
+      clearTimeout(timer);
+    };
+  }, [paused, data]);
 
   // A balance change means the list changed too. The first balance seen is the
   // one the first read already saw.
@@ -225,7 +280,9 @@ export function useAccountUtxos({
     );
     // this read's own key: the bound mutate writes to the current one, which
     // is another account's after a switch
-    await mutateKey(key, fresh, { revalidate: false });
+    if (key && isNewestAnswer(key, fresh!)) {
+      await mutateKey(key, fresh, { revalidate: false });
+    }
     return {
       ...fresh!,
       ...toAccountUtxos(fresh!.entries, {

@@ -147,4 +147,8 @@ export const isOverviewFresh = (
   overview: UtxoOverview,
   balance: number,
   now: number,
-) => overview.balance === balance && now - overview.at < FRESH_MS;
+) => overview.balance === balance && overviewExpiresIn(overview, now) > 0;
+
+/** How long until it is 10 minutes old; 0 or less when it already is. */
+export const overviewExpiresIn = (overview: UtxoOverview, now: number) =>
+  overview.at + FRESH_MS - now;

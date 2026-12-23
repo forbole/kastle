@@ -2,6 +2,7 @@
 // Knobs from the query string, one for each Send guard, so a case changes one
 // guard only:
 //   ledger=1      the wallet is a Ledger
+//   settingsLoading=1  the settings have not loaded, until __loadSettings()
 //   walletLoading=1  wallet settings have not loaded: no wallet yet
 //   kas0=1        the KAS balance is 0
 //   notOwner=1    someone else owns the .k name
@@ -166,6 +167,12 @@ let settings: Record<string, unknown> = {
   networkId: "mainnet",
   utxoMode: query.has("utxoMode"),
 };
+let isSettingsLoading = query.has("settingsLoading");
+(window as unknown as { __loadSettings: () => void }).__loadSettings = () => {
+  isSettingsLoading = false;
+  settings = { ...settings };
+  settingsListeners.forEach((listener) => listener());
+};
 const settingsListeners = new Set<() => void>();
 const subscribeSettings = (listener: () => void) => {
   settingsListeners.add(listener);
@@ -177,9 +184,12 @@ export function useSettings() {
   return [
     useSyncExternalStore(subscribeSettings, () => settings),
     async (change: (prev: typeof settings) => typeof settings) => {
+      // dropped without a word, like hooks/useStorageState does
+      if (isSettingsLoading) return;
       settings = change(settings);
       settingsListeners.forEach((listener) => listener());
     },
+    isSettingsLoading,
   ] as const;
 }
 

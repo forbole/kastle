@@ -610,6 +610,117 @@ test.describe("full tab", () => {
   });
 });
 
+test.describe("UTXOs in use", () => {
+  /** A combine of 100 whose first transaction, 50 inputs, got no answer. */
+  async function leaveHalfInUse(page: Page) {
+    await page.clock.install();
+    await open(page, {
+      utxos: [{ count: 100, sompi: 1 * KAS }],
+      node: { hangFrom: 1 },
+    });
+    await reviewAll(page);
+    await button(page, "Combine").click();
+    await expect.poll(async () => (await state(page)).calls.submit).toBe(1);
+    await page.clock.fastForward(21_000);
+    await button(page, "Try again").click();
+    await expect(page.getByText("50 UTXOs into 1")).toBeVisible();
+  }
+  const inUse = (page: Page) => rows(page, "In use");
+  const reads = async (page: Page) => (await state(page)).calls.utxos;
+
+  test("on the open list they are free again after 10 minutes, with no balance change", async ({
+    page,
+  }) => {
+    await leaveHalfInUse(page);
+    await button(page, "Back").click();
+    await expect(inUse(page)).toHaveCount(50);
+    const before = await reads(page);
+    await page.clock.fastForward(500_000);
+    await expect(inUse(page)).toHaveCount(50);
+    expect(await reads(page)).toBe(before);
+
+    // the read at that moment fails: another one follows
+    await update(page, { node: { failsReads: true } });
+    await page.clock.fastForward(100_000);
+    await expect.poll(() => reads(page)).toBe(before + 1);
+    await expect(inUse(page)).toHaveCount(50);
+    await update(page, { node: { failsReads: false } });
+    await page.clock.fastForward(10_000);
+    await expect(inUse(page)).toHaveCount(0);
+    expect(await reads(page)).toBe(before + 2);
+
+    // and then there is nothing to wait for
+    await page.clock.fastForward(1_200_000);
+    expect(await reads(page)).toBe(before + 2);
+    await selectAll(page).click();
+    await expect(page.getByText("100 UTXOs selected")).toBeVisible();
+  });
+
+  test("a review reads nothing when their time is up; the list does after it", async ({
+    page,
+  }) => {
+    await leaveHalfInUse(page);
+    const before = await reads(page);
+    await page.clock.fastForward(700_000);
+    await expect(page.getByText("50 UTXOs into 1")).toBeVisible();
+    expect(await reads(page)).toBe(before);
+    await button(page, "Back").click();
+    await expect(inUse(page)).toHaveCount(0);
+    expect(await reads(page)).toBe(before + 1);
+  });
+});
+
+test.describe("fresh reads that overlap", () => {
+  const cached = (page: Page, count: number) =>
+    page.getByText(`${count} UTXOs in the cache`);
+  const readFresh = (page: Page) =>
+    page.evaluate(() => window.__utxo.readFresh!());
+  const spendOne = (page: Page) =>
+    page.evaluate(() =>
+      window.__utxo.update({ utxos: window.__utxo.state().utxos.slice(1) }),
+    );
+
+  test("the older one answers last: its caller gets it, the cache keeps the newer", async ({
+    page,
+  }) => {
+    await open(
+      page,
+      { utxos: [{ count: 3, sompi: 1 * KAS }], node: { holdReadAt: 1 } },
+      "/reads",
+    );
+    const older = readFresh(page);
+    await expect.poll(async () => (await state(page)).calls.utxos).toBe(1);
+    await spendOne(page);
+    expect(await readFresh(page)).toBe(2);
+    await expect(cached(page, 2)).toBeVisible();
+    await update(page, { node: { holdReadAt: undefined } });
+    expect(await older).toBe(3);
+    await expect(cached(page, 2)).toBeVisible();
+
+    // the next one is newer than both
+    await spendOne(page);
+    expect(await readFresh(page)).toBe(1);
+    await expect(cached(page, 1)).toBeVisible();
+  });
+
+  test("the newer one fails: the older answer still counts", async ({
+    page,
+  }) => {
+    await open(
+      page,
+      { utxos: [{ count: 3, sompi: 1 * KAS }], node: { holdReadAt: 1 } },
+      "/reads",
+    );
+    const older = readFresh(page);
+    await expect.poll(async () => (await state(page)).calls.utxos).toBe(1);
+    await update(page, { node: { failsReads: true } });
+    await expect(readFresh(page)).rejects.toThrow("could not read");
+    await update(page, { node: { failsReads: false, holdReadAt: undefined } });
+    expect(await older).toBe(3);
+    await expect(cached(page, 3)).toBeVisible();
+  });
+});
+
 test.describe("popup", () => {
   const SMALL = { count: 12, sompi: 0.25 * KAS };
   const NOT_COMBINED = "UTXOs not combined";
@@ -676,6 +787,55 @@ test.describe("popup", () => {
     await expect(page.getByText("50 UTXOs · 25.00 KAS")).toBeVisible();
     await expect(offer).toHaveCount(0);
     expect((await state(page)).calls.utxos).toBe(1);
+  });
+
+  test("Home reads the node again when what it knows is 10 minutes old", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await open(
+      page,
+      { utxos: [{ count: 100, sompi: 0.5 * KAS }] },
+      "/dashboard",
+    );
+    const offer = page.getByText("Combine 100 small UTXOs");
+    const count = page.getByText("100 UTXOs · 50.00 KAS");
+    const reads = async () => (await state(page)).calls.utxos;
+    await expect(offer).toBeVisible();
+
+    // a combine of all of them got no answer: nothing left to offer
+    await page.evaluate(() => {
+      localStorage.clear();
+      const entries = window.__utxo.state().utxos.map((utxo) => ({
+        key: `${utxo.outpoint.transactionId}:${utxo.outpoint.index}`,
+        networkId: "mainnet",
+        address: String(utxo.address),
+        at: Date.now(),
+        state: "unconfirmed",
+      }));
+      localStorage.setItem("session:utxo-in-flight", JSON.stringify(entries));
+    });
+    await page.reload();
+    await expect(count).toBeVisible();
+    await expect(offer).toHaveCount(0);
+    expect(await reads()).toBe(1);
+
+    // the popup opened again 5 minutes later: from storage, for what is left
+    await page.clock.fastForward(300_000);
+    await page.reload();
+    await expect(count).toBeVisible();
+    await page.clock.fastForward(270_000);
+    await expect(offer).toHaveCount(0);
+    expect(await reads()).toBe(0);
+    await page.clock.fastForward(30_000);
+    await expect(offer).toBeVisible();
+    expect(await reads()).toBe(1);
+
+    // and again 10 minutes after what it read itself
+    await page.clock.fastForward(570_000);
+    expect(await reads()).toBe(1);
+    await page.clock.fastForward(30_000);
+    await expect.poll(reads).toBe(2);
   });
 
   test("the review shows the small UTXOs of the account's own address", async ({

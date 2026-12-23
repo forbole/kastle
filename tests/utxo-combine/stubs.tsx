@@ -69,6 +69,8 @@ export type NodeBehaviour = {
   failNextReads?: number;
   /** The first read finds only this many UTXOs: the others arrive after it. */
   firstReadLists?: number;
+  /** Read N answers once this is not N any more, with the list as it was. */
+  holdReadAt?: number;
   /** Rejects submit N. */
   rejectAt?: number;
   /** Never answers submit N or a later one, and lists its inputs for ever. */
@@ -287,7 +289,7 @@ const rpcClient = {
     return { virtualDaaScore: BigInt(DAA_NOW) };
   },
   getUtxosByAddresses: async (addresses: string[]) => {
-    state.calls.utxos++;
+    const nth = ++state.calls.utxos;
     const {
       failsReads,
       failNextReads = 0,
@@ -299,11 +301,13 @@ const rpcClient = {
       throw new Error(`stub node: request timed out for ${addresses[0]}`);
     }
     const asked = new Set(addresses);
-    return {
-      entries: state.utxos
-        .slice(0, state.calls.utxos === 1 ? firstReadLists : undefined)
-        .filter((e) => asked.has(String(e.address))),
-    };
+    const entries = state.utxos
+      .slice(0, nth === 1 ? firstReadLists : undefined)
+      .filter((e) => asked.has(String(e.address)));
+    while (state.node.holdReadAt === nth) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    return { entries };
   },
   getDaaScoreTimestampEstimate: async ({
     daaScores,

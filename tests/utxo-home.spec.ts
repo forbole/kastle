@@ -66,11 +66,13 @@ async function open(
     utxo,
     isModeOn = false,
     isHidden = false,
+    isSettingsLoading = false,
   }: {
     route?: string;
     utxo?: Partial<UtxoOverview>;
     isModeOn?: boolean;
     isHidden?: boolean;
+    isSettingsLoading?: boolean;
   },
 ) {
   const errors: string[] = [];
@@ -80,6 +82,7 @@ async function open(
     ...(utxo && { utxo: JSON.stringify(utxo) }),
     ...(isModeOn && { utxoMode: "1" }),
     ...(isHidden && { hidden: "1" }),
+    ...(isSettingsLoading && { settingsLoading: "1" }),
   });
   await page.goto(`${base}/?${query}`);
   return errors;
@@ -275,6 +278,30 @@ test("the settings row follows Experimental features and opens the intro once", 
   // the very next row
   expect(row.y).toBeGreaterThan(above.y);
   expect(row.y - above.y).toBeLessThan(90);
+  await modeSwitch(page).click();
+  await expect(page.getByText("UTXO mode is on")).toBeVisible();
+  await button(page, "Close").click();
+  await expect(modeSwitch(page)).toBeChecked();
+  expect(errors).toEqual([]);
+});
+
+test("UTXO mode clicked before the settings have loaded: nothing is saved, no intro", async ({
+  page,
+}) => {
+  const errors = await open(page, {
+    route: "/settings",
+    isSettingsLoading: true,
+  });
+  await modeSwitch(page).click();
+  // the intro would be there by now
+  await page.waitForTimeout(300);
+  await expect(page.getByText("UTXO mode is on")).toHaveCount(0);
+  await expect(modeSwitch(page)).not.toBeChecked();
+
+  await page.evaluate(() =>
+    (window as unknown as { __loadSettings: () => void }).__loadSettings(),
+  );
+  await expect(modeSwitch(page)).not.toBeChecked();
   await modeSwitch(page).click();
   await expect(page.getByText("UTXO mode is on")).toBeVisible();
   await button(page, "Close").click();
