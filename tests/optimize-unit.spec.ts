@@ -252,6 +252,68 @@ test.describe("optimize run loop", () => {
     }
   });
 
+  // Three transactions; the last one's inputs cannot be stored. `answer(n)` is
+  // what the node does with the nth submit.
+  const lastNotStored = async (answer: (n: number) => void) => {
+    let n = 0;
+    const result = await runConsolidation(
+      planned(3),
+      signer,
+      {
+        submitTransaction: async () => {
+          answer(++n);
+          return { transactionId: `id${n}` };
+        },
+      } as any,
+      {
+        ...ownerOpts(),
+        quarantine: async ([key]) => {
+          if (key === "tx2:0") throw new Error("quota exceeded");
+        },
+      },
+    );
+    expect(n).toBe(3);
+    // nothing was left to send: it did not stop for this
+    expect(result).not.toHaveProperty("stopReason");
+    // and it is still on record
+    expect(result).toMatchObject({
+      quarantineFailed: true,
+      lastError: "Error: quota exceeded",
+    });
+    return {
+      result,
+      outcome: classifyConsolidation({ ...result, failed: false }),
+    };
+  };
+
+  test("every transaction accepted, the last one's inputs not stored: a success", async () => {
+    const { result, outcome } = await lastNotStored(() => {});
+    expect(outcome).toBe("success");
+    expect(result).toMatchObject({
+      submitted: 3,
+      rejected: 0,
+      unconfirmed: 0,
+      cancelled: false,
+      transactionIds: ["id1", "id2", "id3"],
+      spentOutpoints: ["tx0:0", "tx1:0", "tx2:0"],
+    });
+    expect(String(result.feePaid)).toBe("3000");
+  });
+
+  test("one transaction not accepted, the last one's inputs not stored: incomplete", async () => {
+    const refused = await lastNotStored((n) => {
+      if (n === 2) throw new Error("orphan");
+    });
+    expect(refused.outcome).toBe("incomplete");
+    expect(refused.result).toMatchObject({ submitted: 2, rejected: 1 });
+
+    const unanswered = await lastNotStored((n) => {
+      if (n === 3) throw new Error("WebSocket disconnected");
+    });
+    expect(unanswered.outcome).toBe("incomplete");
+    expect(unanswered.result).toMatchObject({ submitted: 2, unconfirmed: 1 });
+  });
+
   test("a cancel pressed during the last transaction is not a cancel", async () => {
     let calls = 0;
     const result = await runConsolidation(
@@ -865,6 +927,18 @@ test.describe("optimize diagnostics", () => {
       }),
     ).toBe(
       "2 of 5 transactions sent · 0 rejected · stopped: the UTXOs in use could not be stored · fee paid 0.2 KAS",
+    );
+    // after the last one it stopped nothing
+    expect(
+      describeRound({
+        submitted: 5,
+        rejected: 0,
+        total: 5,
+        feePaid: "0.5",
+        quarantineFailed: true,
+      }),
+    ).toBe(
+      "5 of 5 transactions sent · 0 rejected · the UTXOs in use could not be stored · fee paid 0.5 KAS",
     );
   });
 

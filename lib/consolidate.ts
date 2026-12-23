@@ -497,7 +497,7 @@ export type ConsolidationStop =
   // MAX_CONSECUTIVE_FAILURES in a row
   | "failure-streak"
   // the inputs of the last transaction sent could not be kept out of a later
-  // combine
+  // combine, and there were more to send
   | "quarantine-failed";
 
 export type ConsolidationResult = ConsolidationProgress & {
@@ -505,6 +505,9 @@ export type ConsolidationResult = ConsolidationProgress & {
   // flight had no answer yet
   cancelled: boolean;
   stopReason?: ConsolidationStop;
+  // the inputs of the last transaction sent could not be stored (lastError says
+  // why). Without a stopReason nothing was left to send: the round is complete
+  quarantineFailed?: true;
 };
 
 export type ConsolidationOutcome = "success" | "incomplete" | "cancelled-early";
@@ -513,7 +516,9 @@ export type ConsolidationOutcome = "success" | "incomplete" | "cancelled-early";
  * What the user is told once the round ends. "success" only when at
  * least one transaction landed, none was rejected or left unconfirmed and no
  * stop rule ended the round; a cancel before anything was sent paid nothing and
- * is not a failure. An unconfirmed transaction may still pay its fee.
+ * is not a failure. An unconfirmed transaction may still pay its fee. Inputs
+ * that could not be stored after the last transaction (`quarantineFailed`
+ * without a stop reason) take nothing back from what the node accepted.
  */
 export function classifyConsolidation({
   submitted,
@@ -555,6 +560,7 @@ export function describeRound({
   total,
   feePaid,
   stopReason,
+  quarantineFailed,
 }: {
   submitted: number;
   rejected: number;
@@ -562,6 +568,7 @@ export function describeRound({
   total: number;
   feePaid: string;
   stopReason?: ConsolidationStop;
+  quarantineFailed?: boolean;
 }): string {
   // an unconfirmed transaction was sent too, so "sent" would leave it out
   const sent = `${submitted} of ${total} transactions ${
@@ -592,7 +599,9 @@ export function describeRound({
       : []),
     ...(stopReason === "quarantine-failed"
       ? ["stopped: the UTXOs in use could not be stored"]
-      : []),
+      : quarantineFailed
+        ? ["the UTXOs in use could not be stored"]
+        : []),
     `fee paid ${feePaid} KAS`,
   ].join(" · ");
 }
@@ -765,7 +774,8 @@ export function isUnknownSubmitOutcome(error: unknown): boolean {
  * `quarantine` stores the inputs of each transaction that went out, accepted or
  * unanswered, before the next one is signed. When it rejects, a later combine
  * could take them again, so nothing more is sent ("quarantine-failed"). The
- * transaction itself went out and keeps its count.
+ * transaction itself went out and keeps its count. After the last transaction
+ * there is nothing to stop: the result only says `quarantineFailed`.
  *
  * Submits are spaced for the node's rate limiter (SUBMIT_MIN_INTERVAL_MS).
  * Every wait on the node (reconnect, spacing, answer) is bounded and ends
@@ -814,6 +824,7 @@ export async function runConsolidation(
   };
   let cancelled = false;
   let stopReason: ConsolidationStop | undefined;
+  let quarantineFailed = false;
   let failureStreak = 0;
 
   // when the next submit is due at one per SUBMIT_MIN_INTERVAL_MS; it may go
@@ -853,7 +864,7 @@ export async function runConsolidation(
     },
   };
 
-  for (const pending of transactions) {
+  for (const [index, pending] of transactions.entries()) {
     if (isCanceled()) {
       cancelled = true;
       break;
@@ -958,12 +969,18 @@ export async function runConsolidation(
       try {
         await quarantine(sent.inputKeys, sent.state);
       } catch (error) {
-        stopReason = "quarantine-failed";
+        quarantineFailed = true;
         progress.lastError = reportError(error);
+        if (index < transactions.length - 1) stopReason = "quarantine-failed";
       }
     }
     onTransaction?.({ ...progress });
     if (cancelled || stopReason) break;
   }
-  return { ...progress, cancelled, ...(stopReason && { stopReason }) };
+  return {
+    ...progress,
+    cancelled,
+    ...(stopReason && { stopReason }),
+    ...(quarantineFailed && { quarantineFailed }),
+  };
 }

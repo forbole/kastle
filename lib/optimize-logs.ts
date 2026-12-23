@@ -101,9 +101,9 @@ export type OptimizeRunLog = {
   feePaid?: string;
   cancelled?: boolean;
   // why the run ended. "first-failure", "failure-streak" and
-  // "quarantine-failed" (the inputs of a sent transaction could not be stored)
-  // are runConsolidation's stop rules; "error": a sign or reconnect failure
-  // threw
+  // "quarantine-failed" (the inputs of a sent transaction could not be stored,
+  // with more to send) are runConsolidation's stop rules; "error": a sign or
+  // reconnect failure threw
   stopReason?:
     | "completed"
     | "cancelled"

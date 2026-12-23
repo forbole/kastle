@@ -36,7 +36,8 @@ export type CombineOutcome =
  * Signs and sends a planned combine through runConsolidation and says how it
  * ended. What goes out is recorded transaction by transaction: its inputs stay
  * out of the next combine until the node stops listing them, and the KAS
- * history can name it. A run whose inputs cannot be stored stops. Never throws.
+ * history can name it. A run whose inputs cannot be stored stops; when nothing
+ * was left to send it is as complete as any other. Never throws.
  */
 export async function runCombine({
   plan,
@@ -159,6 +160,7 @@ export async function runCombine({
         total,
         feePaid: feePaid ?? "?",
         stopReason: result.stopReason,
+        quarantineFailed: result.quarantineFailed,
       }),
     ),
   } satisfies OptimizeRunLog);
@@ -172,6 +174,8 @@ export async function runCombine({
     failed: error !== undefined,
   });
   if (outcome === "success") {
+    // a success has no report to say it in
+    if (result.quarantineFailed) console.warn(result.lastError);
     return {
       kind: "success",
       combinedCount: plan.inputCount,
