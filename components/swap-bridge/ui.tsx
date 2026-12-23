@@ -161,6 +161,7 @@ export function BottomSheet({
 function Modal({
   label,
   onCancel,
+  onClose,
   onBackdropClick,
   focusDialog,
   className,
@@ -168,6 +169,12 @@ function Modal({
 }: {
   label: string;
   onCancel: () => void;
+  /**
+   * The browser closed the dialog by itself. Chromium lets Escape's cancel be
+   * prevented once per user activation, so a second Escape closes the dialog
+   * anyway. Defaults to onCancel.
+   */
+  onClose?: (dialog: HTMLDialogElement) => void;
   onBackdropClick?: () => void;
   /** Focus the dialog itself instead of its first focusable child. */
   focusDialog?: boolean;
@@ -175,14 +182,19 @@ function Modal({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const unmounting = useRef(false);
   // Layout effect: its cleanup runs while the dialog is still attached, so
   // close() can restore focus.
   useLayoutEffect(() => {
     const dialog = ref.current!;
+    unmounting.current = false;
     dialog.showModal();
     // showModal() focuses the first focusable child (a link, in the T&C gate).
     if (focusDialog) dialog.focus();
-    return () => dialog.close();
+    return () => {
+      unmounting.current = true;
+      dialog.close();
+    };
   }, [focusDialog]);
   return (
     <dialog
@@ -191,7 +203,16 @@ function Modal({
       aria-label={label}
       onCancel={(e) => {
         e.preventDefault();
-        onCancel();
+        // A cancel that cannot be prevented is followed by close; see onClose.
+        if (e.cancelable) onCancel();
+      }}
+      onClose={(e) => {
+        const dialog = e.currentTarget;
+        // Our own close() on unmount, or a close the dialog has since reopened
+        // from (StrictMode remounts it).
+        if (unmounting.current || dialog.open) return;
+        if (onClose) onClose(dialog);
+        else onCancel();
       }}
       onClick={(e) => {
         // Backdrop clicks target the dialog itself, above the sheet.
@@ -593,49 +614,109 @@ export function ProviderRow({
   );
 }
 
-/** Pre-first-use T&C gate (Figma "Dropdown Menu/bottom sheet"); Cancel leaves the flow. */
-export function TermsGate({ kind }: { kind: "Swap" | "Bridge" }) {
-  const navigate = useNavigate();
-  const [accepted, setAccepted, loading] = useStorageState(
-    `local:${kind.toLowerCase()}_terms_accepted`,
-    false,
-  );
+// TermsSheet spacing. "regular" is the Figma sheet the Swap and Bridge gates
+// show; "compact" trims the padding so a long block of terms, the checkbox,
+// an error and the buttons all fit the 375 × 600 popup without scrolling,
+// with room left for text that wraps wider (Linux sets 12 px text ~3 % wider).
+const TERMS_SHEET_LAYOUT = {
+  regular: {
+    dialog:
+      "max-h-full rounded-t-2xl border border-daintree-700 bg-daintree-800 py-4 drop-shadow-lg backdrop:bg-transparent",
+    header: "px-2 pb-2 pt-4",
+    divider: "py-2",
+    body: "no-scrollbar min-h-0 overflow-y-auto px-6 pt-2",
+    agreement:
+      "flex items-center justify-between gap-2 px-6 pb-10 pt-2 text-sm text-white",
+    error: "flex items-center gap-2 px-6 pb-2 text-sm font-medium text-red-500",
+    actions: "flex items-center gap-3 px-4 pb-6 pt-3",
+    cancel:
+      "rounded-lg px-5 py-[22px] text-[15px] font-semibold text-daintree-400",
+  },
+  compact: {
+    dialog:
+      "max-h-full rounded-t-2xl border border-daintree-700 bg-daintree-800 pb-2 drop-shadow-lg backdrop:bg-transparent",
+    header: "px-2 pb-1 pt-2",
+    divider: "py-1",
+    // Should a long error still crowd it, the overflow shows a scrollbar.
+    body: "thin-scrollbar min-h-0 overflow-y-auto px-4 pt-1",
+    agreement:
+      "flex items-center justify-between gap-2 px-4 pb-4 pt-2 text-sm text-white",
+    error: "flex items-center gap-2 px-4 pb-1 text-sm font-medium text-red-500",
+    actions: "flex items-center gap-3 px-4 pt-1",
+    cancel:
+      "rounded-lg px-5 py-3.5 text-[15px] font-semibold text-daintree-400",
+  },
+};
+
+/**
+ * The T&C sheet (Figma "Dropdown Menu/bottom sheet"): title, an optional
+ * scrolling block, an agree checkbox, then Cancel / Confirm. Confirm stays
+ * disabled until the box is checked; while busy, nothing can be pressed.
+ */
+export function TermsSheet({
+  title,
+  agreement,
+  checkboxLabel,
+  children,
+  error,
+  busy,
+  busyLabel,
+  compact,
+  onCancel,
+  onConfirm,
+}: {
+  title: string;
+  /** The text beside the checkbox. */
+  agreement: ReactNode;
+  /** The checkbox's accessible name. */
+  checkboxLabel: string;
+  /** Scrolls above the checkbox row. */
+  children?: ReactNode;
+  error?: string;
+  busy?: boolean;
+  /** Replaces "Confirm" while busy. */
+  busyLabel?: string;
+  /** Tighter spacing, for terms that must fit the popup unscrolled. */
+  compact?: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
   const [checked, setChecked] = useState(false);
-  if (loading || accepted) return null;
+  const layout = TERMS_SHEET_LAYOUT[compact ? "compact" : "regular"];
   return (
     <Modal
-      label={`${kind} Terms & Conditions`}
-      // Escape is Cancel: the gate must not just vanish.
-      onCancel={() => navigate("/dashboard")}
+      label={title}
+      // Escape is Cancel: the sheet must not just vanish.
+      onCancel={() => {
+        if (!busy) onCancel();
+      }}
+      // While busy the sheet stays: reopen it. Otherwise this is Cancel too.
+      onClose={(dialog) => {
+        if (!busy) {
+          onCancel();
+          return;
+        }
+        dialog.showModal();
+        dialog.focus();
+      }}
       focusDialog
-      className="max-h-full rounded-t-2xl border border-daintree-700 bg-daintree-800 py-4 drop-shadow-lg backdrop:bg-transparent"
+      className={layout.dialog}
     >
-      <div className="px-2 pb-2 pt-4">
-        <h2 className="pl-2 text-lg font-semibold text-gray-200">
-          {kind} Terms & Conditions
-        </h2>
+      <div className={layout.header}>
+        <h2 className="pl-2 text-lg font-semibold text-gray-200">{title}</h2>
       </div>
-      <div className="py-2">
+      <div className={layout.divider}>
         <div className="h-px w-full bg-daintree-700" />
       </div>
-      <div className="flex items-center justify-between gap-2 px-6 pb-10 pt-2 text-sm text-white">
-        <span>
-          I have read and agree to the {kind}{" "}
-          <a
-            href="https://kastle.cc/term-and-conditions"
-            target="_blank"
-            rel="noreferrer"
-            className="text-icy-blue-400 underline"
-          >
-            T&C
-          </a>
-          .
-        </span>
+      {children && <div className={layout.body}>{children}</div>}
+      <div className={layout.agreement}>
+        <span>{agreement}</span>
         <button
           type="button"
           role="checkbox"
           aria-checked={checked}
-          aria-label={`Agree to the ${kind} T&C`}
+          aria-label={checkboxLabel}
+          disabled={busy}
           onClick={() => setChecked(!checked)}
           className={twMerge(
             "flex size-4 flex-none items-center justify-center rounded border",
@@ -647,28 +728,67 @@ export function TermsGate({ kind }: { kind: "Swap" | "Bridge" }) {
           {checked && <Check size={14} className="text-white" />}
         </button>
       </div>
-      <div className="flex items-center gap-3 px-4 pb-6 pt-3">
+      {error && (
+        <p role="alert" className={layout.error}>
+          <AlertCircle size={16} className="flex-none" />
+          {error}
+        </p>
+      )}
+      <div className={layout.actions}>
         <button
           type="button"
-          className="rounded-lg px-5 py-[22px] text-[15px] font-semibold text-daintree-400"
-          onClick={() => navigate("/dashboard")}
+          disabled={busy}
+          className={layout.cancel}
+          onClick={onCancel}
         >
           Cancel
         </button>
         <button
           type="button"
-          disabled={!checked}
-          onClick={() =>
-            setAccepted(true).catch(() =>
-              toast.error("Couldn't save your choice. Please try again."),
-            )
-          }
+          disabled={!checked || busy}
+          onClick={onConfirm}
           className="flex-1 rounded-full bg-icy-blue-400 px-4 py-3.5 text-[15px] font-semibold text-white disabled:bg-icy-blue-700/30 disabled:text-white/20"
         >
-          Confirm
+          {busy && busyLabel ? busyLabel : "Confirm"}
         </button>
       </div>
     </Modal>
+  );
+}
+
+/** Pre-first-use T&C gate (Figma "Dropdown Menu/bottom sheet"); Cancel leaves the flow. */
+export function TermsGate({ kind }: { kind: "Swap" | "Bridge" }) {
+  const navigate = useNavigate();
+  const [accepted, setAccepted, loading] = useStorageState(
+    `local:${kind.toLowerCase()}_terms_accepted`,
+    false,
+  );
+  if (loading || accepted) return null;
+  return (
+    <TermsSheet
+      title={`${kind} Terms & Conditions`}
+      checkboxLabel={`Agree to the ${kind} T&C`}
+      agreement={
+        <>
+          I have read and agree to the {kind}{" "}
+          <a
+            href="https://kastle.cc/term-and-conditions"
+            target="_blank"
+            rel="noreferrer"
+            className="text-icy-blue-400 underline"
+          >
+            T&C
+          </a>
+          .
+        </>
+      }
+      onCancel={() => navigate("/dashboard")}
+      onConfirm={() =>
+        setAccepted(true).catch(() =>
+          toast.error("Couldn't save your choice. Please try again."),
+        )
+      }
+    />
   );
 }
 

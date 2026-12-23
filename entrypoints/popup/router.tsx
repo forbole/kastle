@@ -12,7 +12,7 @@ import PopupLayout from "@/components/layouts/PopupLayout.tsx";
 import KasSend from "@/components/send/kas-send/KasSend";
 import ConnectConfirm from "@/components/screens/browser-api/ConnectConfirm";
 import SignAndBroadcastTxConfirm from "@/components/screens/browser-api/kaspa/SignAndBroadcastTxConfirm";
-import Dashboard from "@/components/screens/Dashboard";
+import WalletDashboard from "@/components/screens/WalletDashboard";
 import Settings from "@/components/screens/Settings.tsx";
 import Onboarding from "@/components/screens/Onboarding.tsx";
 import AddWallet from "@/components/screens/AddWallet.tsx";
@@ -100,6 +100,50 @@ import { KeyringStatusCheckerProvider } from "@/contexts/KeyringStatusChecker";
 import { PostHogWrapperProvider } from "@/contexts/PostHogWrapperProvider.tsx";
 import Erc721 from "@/components/screens/ERC721";
 import Erc721Transfer from "@/components/screens/Erc721Transfer";
+import ZKasAsset from "@/components/screens/zkas/ZKasAsset";
+import ZKasReceive from "@/components/screens/zkas/ZKasReceive";
+import ZKasSend from "@/components/send/zkas-send/ZKasSend";
+import ZKasSettings from "@/components/screens/zkas/ZKasSettings";
+import ZKasConnect from "@/components/screens/browser-api/zkas/ZKasConnect";
+import ZKasDappSend from "@/components/screens/browser-api/zkas/ZKasDappSend";
+import ZKasHistoryGrant from "@/components/screens/browser-api/zkas/ZKasHistoryGrant";
+import { useSettings } from "@/hooks/useSettings";
+import {
+  getVisibleWalletNetworks,
+  isZKasActive,
+  ZKAS_EXPERIMENTAL_KEY,
+  ZKAS_MAINNET,
+} from "@/lib/wallet-network";
+import useStorageState from "@/hooks/useStorageState";
+
+function ZKasOnly({ children }: { children: ReactNode }) {
+  const [settings, , isLoading] = useSettings();
+  const [enabled, , gateLoading] = useStorageState<boolean | null>(
+    ZKAS_EXPERIMENTAL_KEY,
+    null,
+  );
+  if (isLoading || gateLoading) return null;
+  return isZKasActive(settings, enabled) ? (
+    children
+  ) : (
+    <Navigate to="/dashboard" replace />
+  );
+}
+
+function ZKasAvailable({ children }: { children: ReactNode }) {
+  const [settings, , isLoading] = useSettings();
+  const [enabled, , gateLoading] = useStorageState<boolean | null>(
+    ZKAS_EXPERIMENTAL_KEY,
+    null,
+  );
+  if (isLoading || gateLoading) return null;
+  return settings &&
+    getVisibleWalletNetworks(settings, enabled).includes(ZKAS_MAINNET) ? (
+    children
+  ) : (
+    <Navigate to="/dashboard" replace />
+  );
+}
 
 const loadKaspaWasm = async () => {
   await init({ module_or_path: kaspaModule });
@@ -182,7 +226,10 @@ const SwapRoute = () => {
   const { isSwapEnabled } = useFeatureFlags();
   const { wallet, isWalletSettingsLoading } = useWalletManager();
   if (isWalletSettingsLoading) return null;
-  return isSwapEnabled && wallet?.type !== "ledger" ? (
+  // Ledger cannot sign it; a spending seed has no Kaspa keys.
+  return isSwapEnabled &&
+    wallet?.type !== "ledger" &&
+    wallet?.type !== "zkasSeed" ? (
     <Swap />
   ) : (
     <Navigate to="/dashboard" replace />
@@ -194,7 +241,9 @@ const BridgeRoute = ({ children = <Bridge /> }: { children?: ReactNode }) => {
   const { isBridgeEnabled } = useFeatureFlags();
   const { wallet, isWalletSettingsLoading } = useWalletManager();
   if (isWalletSettingsLoading) return null;
-  return isBridgeEnabled && wallet?.type !== "ledger" ? (
+  return isBridgeEnabled &&
+    wallet?.type !== "ledger" &&
+    wallet?.type !== "zkasSeed" ? (
     children
   ) : (
     <Navigate to="/dashboard" replace />
@@ -301,6 +350,14 @@ export const router = createHashRouter([
                   { path: "activity", element: <ActivityRoute /> },
                   { path: "token-transfer", element: <Krc20Transfer /> },
                   { path: "kas/send", element: <KasSend /> },
+                  {
+                    path: "zkas/send",
+                    element: (
+                      <ZKasOnly>
+                        <ZKasSend />
+                      </ZKasOnly>
+                    ),
+                  },
                   { path: "krc20/send/:tick", element: <Krc20Send /> },
                   {
                     path: "kcc20/:covenantId",
@@ -346,10 +403,26 @@ export const router = createHashRouter([
                   },
                   { path: "receive/kaspa", element: <KaspaReceiveAddress /> },
                   {
+                    path: "receive/zkas",
+                    element: (
+                      <ZKasAvailable>
+                        <ZKasReceive />
+                      </ZKasAvailable>
+                    ),
+                  },
+                  {
                     path: "receive/evm/:chainId",
                     element: <EvmReceiveAddress />,
                   },
                   { path: "settings", element: <Settings /> },
+                  {
+                    path: "zkas/settings",
+                    element: (
+                      <ZKasAvailable>
+                        <ZKasSettings />
+                      </ZKasAvailable>
+                    ),
+                  },
                   {
                     path: "connected-apps",
                     element: <ConnectedApps />,
@@ -362,7 +435,7 @@ export const router = createHashRouter([
                     path: "dev-mode",
                     element: <DevMode />,
                   },
-                  { path: "dashboard", element: <Dashboard /> },
+                  { path: "dashboard", element: <WalletDashboard /> },
                   { path: "asset-search", element: <AssetSearch /> },
                   { path: "manage-assets", element: <ManageAssets /> },
                   { path: "add-wallet", element: <AddWallet /> },
@@ -430,6 +503,14 @@ export const router = createHashRouter([
                     path: "kas-asset",
                     element: <KasAsset />,
                   },
+                  {
+                    path: "zkas-asset",
+                    element: (
+                      <ZKasOnly>
+                        <ZKasAsset />
+                      </ZKasOnly>
+                    ),
+                  },
 
                   {
                     path: "erc20-asset/:chainId/:address",
@@ -463,6 +544,8 @@ export const router = createHashRouter([
                     children: [
                       // Kaspa BrowserAPI routes
                       { path: "connect", element: <ConnectConfirm /> },
+                      { path: "zkas-connect", element: <ZKasConnect /> },
+                      { path: "zkas-send", element: <ZKasDappSend /> },
                       {
                         path: "sign-and-broadcast-tx",
                         element: <SignAndBroadcastTxConfirm />,
@@ -508,6 +591,12 @@ export const router = createHashRouter([
                     ],
                   },
                 ],
+              },
+
+              {
+                path: "zkas-history-grant",
+                element: <ZKasHistoryGrant />,
+                loader: browserAPIKeyringGuard,
               },
 
               { path: "password-lost", element: <ResetWallet /> },
@@ -560,6 +649,10 @@ export const router = createHashRouter([
                 element: <ImportRecoveryPhraseWithPassphrase />,
               },
               { path: "import-private-key", element: <ImportPrivateKey /> },
+              {
+                path: "import-zkas-seed",
+                element: <Navigate to="/import-private-key" replace />,
+              },
               {
                 path: "show-wallet-secret/:walletId/:type",
                 element: <ShowWalletSecret />,
