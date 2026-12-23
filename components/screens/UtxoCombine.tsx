@@ -12,6 +12,7 @@ import { doneBannerKey, setDoneBanner } from "@/lib/utxo/done-banner";
 import { combineExplorerUrl } from "@/lib/utxo/explorer";
 import { openUtxoPage } from "@/lib/utxo/open-page";
 import { toCombineSummary } from "@/lib/utxo/review";
+import PageHeader from "@/ui/general/PageHeader";
 import CombineReviewPage from "@/ui/popup/utxo/CombineReviewPage";
 import UtxoToast from "@/ui/popup/utxo/UtxoToast";
 
@@ -36,6 +37,9 @@ export default function UtxoCombine() {
   const flow = useCombineFlow("popup", useAccountUtxos({ paused: true }));
   const { plan, progress, isRunning } = flow;
   const goHome = () => navigate("/dashboard");
+  // as of the latest render: a combine outlives the render that started it
+  const current = useRef<{ address?: string; networkId?: string }>({});
+  current.current = { address: account?.address, networkId };
 
   // how the last combine ended is said and done
   useEffect(() => toast.dismiss(PILL_ID), []);
@@ -58,7 +62,16 @@ export default function UtxoCombine() {
     isClosing.current = false;
     const outcome = await flow.combine();
     if (outcome.kind === "cancelled-early") {
-      if (isClosing.current) goHome();
+      if (isClosing.current) return goHome();
+      // Another account or network was picked meanwhile. The flow kept the plan
+      // for the running combine: without it, the effect above plans for the new
+      // one.
+      if (
+        plan.ownerAddress !== current.current.address ||
+        networkId !== current.current.networkId
+      ) {
+        flow.reset();
+      }
       return;
     }
     if (outcome.kind === "failed") {
@@ -85,7 +98,23 @@ export default function UtxoCombine() {
     goHome();
   };
 
-  if (!plan) return <Splash />;
+  if (!plan) {
+    if (flow.isReady) return <Splash />;
+    // Home offers the combine from its stored overview, also without a node:
+    // planning starts once there is one, and until then there is a way out
+    return (
+      <>
+        <PageHeader
+          title="Combine UTXOs"
+          showBack
+          showClose
+          onBack={() => navigate(-1)}
+          onClose={goHome}
+        />
+        <Splash />
+      </>
+    );
+  }
   if (flow.needsLedgerConnect && !isRunning) {
     return (
       <LedgerConnectForSign onBack={() => navigate(-1)} onClose={goHome} />

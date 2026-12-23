@@ -53,6 +53,8 @@ export type HarnessConfig = {
   isLedgerConnected?: boolean;
   /** The app has not read its wallets yet: no account. */
   isWalletLoading?: boolean;
+  /** The app's context has a node; what the client's socket does is `node`'s. */
+  isAppConnected?: boolean;
   /** USD per KAS; 0: not known. */
   price?: number;
   node?: Partial<NodeBehaviour>;
@@ -93,6 +95,7 @@ export type HarnessState = {
   isLedger: boolean;
   isLedgerConnected: boolean;
   isWalletLoading: boolean;
+  isAppConnected: boolean;
   price: number;
   node: NodeBehaviour;
   utxos: IUtxoEntry[];
@@ -231,6 +234,7 @@ export function initStore(config: HarnessConfig) {
     isLedger: config.isLedger ?? false,
     isLedgerConnected: config.isLedgerConnected ?? true,
     isWalletLoading: config.isWalletLoading ?? false,
+    isAppConnected: config.isAppConnected ?? true,
     price: config.price ?? 0.5,
     node: { isConnected: true, failsReads: false, ...config.node },
     utxos: (config.utxos ?? []).flatMap((group) =>
@@ -353,7 +357,7 @@ const rpcClient = {
 
 export function useRpcClientStateful() {
   useStore();
-  return { rpcClient, networkId: NETWORK, isConnected: true };
+  return { rpcClient, networkId: NETWORK, isConnected: state.isAppConnected };
 }
 
 // fresh objects every render, like the real provider

@@ -811,6 +811,62 @@ test.describe("popup", () => {
     expect((await state(page)).calls.submit).toBe(0);
   });
 
+  test("another account picked during a combine: cancelled, the review is that account's", async ({
+    page,
+  }) => {
+    const errors = await openReview(page, {
+      utxos: [SMALL, { count: 5, sompi: 0.3 * KAS, account: 1 }],
+    });
+    await update(page, { holdSignAt: 1 });
+    await button(page, "Combine").click();
+    await expect.poll(async () => (await state(page)).signed.length).toBe(1);
+    await update(page, { accountIndex: 1 });
+    // the running combine is still the first account's
+    await expect(page.getByText("12 small UTXOs into 1")).toBeVisible();
+    await button(page, "Back").click();
+    await update(page, { holdSignAt: undefined });
+
+    await expect(page.getByText("5 small UTXOs into 1")).toBeVisible();
+    await expect(summary(page, "Amount")).toContainText("1.50 KAS");
+    const other = await page.evaluate(
+      () => window.__utxo.state().utxos.at(-1)!.address,
+    );
+    await expect(page.getByText(String(other), { exact: true })).toBeVisible();
+    expect((await state(page)).calls.submit).toBe(0);
+
+    // and what it combines is that account's
+    await button(page, "Combine").click();
+    await expect(pill(page, "Combined 5 UTXOs into 1")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("without a node: Back and Close lead Home, and the review comes with the node", async ({
+    page,
+  }) => {
+    const errors = await open(
+      page,
+      { utxos: [SMALL], isAppConnected: false },
+      "/dashboard",
+    );
+    for (const leave of ["Back", "Close"]) {
+      await button(page, "Combine small").click();
+      await expect(
+        page.getByRole("heading", { name: "Combine UTXOs" }),
+      ).toBeVisible();
+      await expect(button(page, leave)).toBeInViewport();
+      await button(page, leave).click();
+      await expect(home(page)).toBeVisible();
+    }
+    // nothing failed: there is nothing to tell
+    await expect(pill(page, NOT_COMBINED)).toHaveCount(0);
+
+    await button(page, "Combine small").click();
+    await expect(button(page, "Back")).toBeVisible();
+    await update(page, { isAppConnected: true });
+    await expect(page.getByText("12 small UTXOs into 1")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
   test("Ledger: connect first, then the approvals it will ask for", async ({
     page,
   }) => {
