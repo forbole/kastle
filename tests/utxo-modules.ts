@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-// The real lib/utxo modules and the real WASM, bundled with wxt/storage swapped
-// for a Map (re-exported as `store`) and images as text. Its own module graph:
-// wxt/storage keeps the `browser` it first saw, which another spec in the same
-// worker may have stubbed.
+// Real app modules and the real WASM, bundled for node: Playwright's own loader
+// cannot read the images some of them import. wxt/storage is swapped for a Map
+// (`store`): the package keeps the `browser` it first saw, which another spec in
+// the same worker may have stubbed.
+
+/** The real lib/utxo modules. `store` is what wxt/storage holds. */
 export type UtxoModules = typeof import("@/lib/utxo/combine-history") &
   typeof import("@/lib/utxo/done-banner") &
   typeof import("@/lib/utxo/format") &
@@ -47,24 +49,35 @@ const stubStorage: Plugin = {
   },
 };
 
-export async function loadUtxoModules(name: string): Promise<UtxoModules> {
+export const loadUtxoModules = (name: string) =>
+  loadBundle<UtxoModules>(name, [
+    ...[
+      "combine-history",
+      "done-banner",
+      "format",
+      "in-flight",
+      "open-page",
+      "overview",
+      "review",
+      "rows",
+    ].map((file) => `export * from "@/lib/utxo/${file}";`),
+    `export { outpointKey, planCombine } from "@/lib/consolidate";`,
+    `export { PrivateKey, payToAddressScript } from "@/wasm/core/kaspa";`,
+    `export { store } from "wxt/storage";`,
+  ]);
+
+/** What `lines` export, from one bundle whose WASM is ready. */
+export async function loadBundle<T>(
+  name: string,
+  lines: readonly string[],
+  plugins: Plugin[] = [],
+): Promise<T> {
   const outfile = path.join(tmpdir(), `${name}-${process.pid}.mjs`);
   await build({
     stdin: {
       contents: [
-        ...[
-          "combine-history",
-          "done-banner",
-          "format",
-          "in-flight",
-          "open-page",
-          "overview",
-          "review",
-          "rows",
-        ].map((file) => `export * from "@/lib/utxo/${file}";`),
-        `export { outpointKey, planCombine } from "@/lib/consolidate";`,
-        `export { default as init, PrivateKey, payToAddressScript } from "@/wasm/core/kaspa";`,
-        `export { store } from "wxt/storage";`,
+        ...lines,
+        `export { default as init } from "@/wasm/core/kaspa";`,
       ].join("\n"),
       resolveDir: repo,
       loader: "ts",
@@ -80,14 +93,14 @@ export async function loadUtxoModules(name: string): Promise<UtxoModules> {
     },
     loader: { ".svg": "text", ".png": "empty" },
     logLevel: "error",
-    plugins: [stubStorage],
+    plugins: [stubStorage, ...plugins],
   });
   try {
     const { init, ...modules } = await import(pathToFileURL(outfile).href);
     await init({
       module_or_path: fs.readFileSync(path.join(repo, "assets/kaspa_bg.wasm")),
     });
-    return modules;
+    return modules as T;
   } finally {
     fs.rmSync(outfile, { force: true });
   }
