@@ -109,6 +109,40 @@ test.describe("full tab", () => {
     await expect(button(page, "Review")).toBeEnabled();
   });
 
+  test("Shift ticks and unticks the range from the row clicked last, in the order shown", async ({
+    page,
+  }) => {
+    await open(page, {
+      utxos: [1, 2, 3, 4, 5, 6].map((kas) => ({ count: 1, sompi: kas * KAS })),
+    });
+    await button(page, "Sort").click();
+    await page.getByText("Smallest", { exact: true }).click();
+    const row = (kas: number) => rows(page, `${kas}.00 KAS`);
+    const ticked = async () => {
+      const states = await Promise.all(
+        [1, 2, 3, 4, 5, 6].map((kas) => row(kas).getAttribute("aria-checked")),
+      );
+      return states.flatMap((value, i) => (value === "true" ? [i + 1] : []));
+    };
+    await row(2).click();
+    await row(5).click({ modifiers: ["Shift"] });
+    expect(await ticked()).toEqual([2, 3, 4, 5]);
+    await expect(page.getByText("14.00 KAS · ≈ $7.00")).toBeVisible();
+
+    // from a row that has not changed since: it unticks what is ticked by now
+    await row(4).click();
+    expect(await ticked()).toEqual([2, 3, 5]);
+    await row(3).click({ modifiers: ["Shift"] });
+    expect(await ticked()).toEqual([2, 5]);
+
+    // and after another order, the range is the one on screen
+    await button(page, "Sort").click();
+    await page.getByText("Largest", { exact: true }).click();
+    await row(6).click();
+    await row(4).click({ modifiers: ["Shift"] });
+    expect(await ticked()).toEqual([2, 4, 5, 6]);
+  });
+
   test("UTXOs worth less than their fee cannot be reviewed", async ({
     page,
   }) => {

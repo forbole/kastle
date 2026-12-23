@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { twMerge } from "tailwind-merge";
 import Button from "@/ui/general/Button";
 import PageHeader from "@/ui/general/PageHeader";
@@ -13,7 +21,10 @@ import UtxoCheckbox, {
   type UtxoCheckboxState,
 } from "@/ui/full-page/utxo/UtxoCheckbox";
 import UtxoPageFrame from "@/ui/full-page/utxo/UtxoPageFrame";
-import UtxoRow, { type UtxoItem } from "@/ui/full-page/utxo/UtxoRow";
+import UtxoRow, {
+  type UtxoItem,
+  type UtxoRowProps,
+} from "@/ui/full-page/utxo/UtxoRow";
 
 export interface UtxoGroup {
   /** Address as shown, with its `kaspa:` prefix. */
@@ -83,6 +94,20 @@ function stateOf(selected: number, available: number): UtxoCheckboxState {
   if (selected === 0) return "unchecked";
   return selected === available ? "checked" : "indeterminate";
 }
+
+// A wallet can hold thousands of UTXOs, and each tick renders the page twice
+// (the parent stores what it is told): only the rows that change render again.
+// `onToggle` has to stay the same function for that.
+const ListRow = memo(function ListRow({
+  onToggle,
+  ...row
+}: Omit<UtxoRowProps, "onToggle"> & {
+  onToggle: (utxo: UtxoItem, isRange: boolean) => void;
+}) {
+  return (
+    <UtxoRow {...row} onToggle={(isRange) => onToggle(row.utxo, isRange)} />
+  );
+});
 
 /**
  * Full-tab coin list: select, select all, group select, shift-click range.
@@ -206,6 +231,16 @@ export default function UtxoListPage({
     toggleIds([utxo.id], isOn);
     setLastClickedId(utxo.id);
   };
+
+  // one function for good, that does what the latest render would
+  const onRowToggleRef = useRef(onRowToggle);
+  useLayoutEffect(() => {
+    onRowToggleRef.current = onRowToggle;
+  });
+  const toggleRow = useCallback(
+    (utxo: UtxoItem, isRange: boolean) => onRowToggleRef.current(utxo, isRange),
+    [],
+  );
 
   const onGroupToggle = (group: UtxoGroup) => {
     const ids = group.utxos.filter((u) => !u.status).map((u) => u.id);
@@ -369,12 +404,12 @@ export default function UtxoListPage({
               onToggleGroup={() => onGroupToggle(group)}
             >
               {rows.map((utxo) => (
-                <UtxoRow
+                <ListRow
                   key={utxo.id}
                   utxo={utxo}
                   isSelected={selectedSet.has(utxo.id)}
                   isDisabled={!canSelect}
-                  onToggle={(isRange) => onRowToggle(utxo, isRange)}
+                  onToggle={toggleRow}
                 />
               ))}
             </UtxoAddressGroup>
