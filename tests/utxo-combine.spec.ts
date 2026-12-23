@@ -14,6 +14,7 @@ import {
   startHarness,
   state,
   stopHarness,
+  stored,
   summary,
   update,
 } from "./utxo-combine/page";
@@ -787,6 +788,17 @@ test.describe("popup", () => {
       .getByRole(text === NOT_COMBINED ? "alert" : "status")
       .filter({ hasText: text });
   const home = (page: Page) => page.getByRole("heading", { name: "Home" });
+  /**
+   * Home shows an overview a moment before it stores it. What is done to the
+   * storage, or a reload, has to wait for that write: it would land after a
+   * clear and bring the cleared overview back, or be lost.
+   */
+  const overviewStored = async (page: Page, smallCount: number) => {
+    const [own] = await addresses(page);
+    await expect
+      .poll(() => stored(page, `local:cache:utxoOverview:mainnet:${own}`))
+      .toMatchObject({ smallCount });
+  };
 
   /** From Home to the review, as the banner does it. */
   async function openReview(page: Page, config: HarnessConfig) {
@@ -830,6 +842,7 @@ test.describe("popup", () => {
     const offer = page.getByText("Combine 100 small UTXOs");
     await expect(offer).toBeVisible();
     expect((await state(page)).calls.utxos).toBe(1);
+    await overviewStored(page, 100);
 
     // the next open of the popup: from storage
     await page.reload();
@@ -859,6 +872,7 @@ test.describe("popup", () => {
     const count = page.getByText("100 UTXOs · 50.00 KAS");
     const reads = async () => (await state(page)).calls.utxos;
     await expect(offer).toBeVisible();
+    await overviewStored(page, 100);
 
     // a combine of all of them got no answer: nothing left to offer
     await page.evaluate(() => {
@@ -876,6 +890,7 @@ test.describe("popup", () => {
     await expect(count).toBeVisible();
     await expect(offer).toHaveCount(0);
     expect(await reads()).toBe(1);
+    await overviewStored(page, 0);
 
     // the popup opened again 5 minutes later: from storage, for what is left
     await page.clock.fastForward(300_000);
