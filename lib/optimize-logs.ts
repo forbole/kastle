@@ -89,7 +89,8 @@ export type OptimizeRunLog = {
   isLegacy?: boolean;
   submitted?: number;
   rejected?: number;
-  // sent without an answer: timed out (submitTimeouts), or cancelled in flight
+  // sent without an answer: timed out (submitTimeouts), cancelled in flight, or
+  // the connection was lost (lastError names it)
   unconfirmed?: number;
   submitTimeouts?: number;
   feePaid?: string;
@@ -104,9 +105,9 @@ export type OptimizeRunLog = {
     | "error";
   // describeRound's line, "· nothing paid" when nothing was
   summary?: string;
-  // the node's last rejection, or SUBMIT_TIMEOUT_TEXT when it did not answer;
-  // not the error that stopped the round when a later sign or reconnect
-  // failure ended it
+  // the last rejection or lost connection, or SUBMIT_TIMEOUT_TEXT when the
+  // node did not answer; not the error that stopped the round when a later
+  // sign or reconnect failure ended it
   lastError?: string;
   // the sweep's whole duration, its slowest accepted submit, and the time it
   // spent holding submits back for the node's rate limiter

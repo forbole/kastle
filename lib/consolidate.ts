@@ -357,18 +357,19 @@ export type ConsolidationProgress = {
   // node rejected the signed transaction (for example a double spend of an
   // input still in the mempool): skipped, the round continues
   rejected: number;
-  // sent, but the node had not answered when the wait timed out or Cancel
-  // ended it: it may still accept the transaction
+  // sent, but the node had not answered when the wait timed out, Cancel ended
+  // it or the client lost the connection (isUnknownSubmitOutcome): the node may
+  // still accept the transaction
   unconfirmed: number;
-  // the unconfirmed ones that timed out; the rest were cancelled
+  // the unconfirmed ones that hit SUBMIT_TIMEOUT_MS
   submitTimeouts: number;
   // fees of the submitted transactions only, never of an unconfirmed one
   feePaid: bigint;
   // outpoints of the submitted and unconfirmed transactions' inputs: a retry
   // drops them, the UTXO index lists them until the node accepts the spend
   spentOutpoints: string[];
-  // the node's text for the last rejection, scrubbed and trimmed, or
-  // SUBMIT_TIMEOUT_TEXT when the last failure was a timeout
+  // the text of the last rejection or lost connection, scrubbed and trimmed,
+  // or SUBMIT_TIMEOUT_TEXT when the last failure was a timeout
   lastError?: string;
   // the slowest accepted submit, and the time spent on the send interval
   slowestSubmitMs: number;
@@ -442,7 +443,10 @@ export function describeRound({
   feePaid: string;
   stopReason?: ConsolidationStop;
 }): string {
-  const sent = `${submitted} of ${total} transactions sent`;
+  // an unconfirmed transaction was sent too, so "sent" would leave it out
+  const sent = `${submitted} of ${total} transactions ${
+    unconfirmed > 0 ? "accepted by the node" : "sent"
+  }`;
   // never "nothing paid": the node may still accept an unconfirmed one
   if (submitted === 0 && unconfirmed > 0) {
     return `${sent} · stopped before any was confirmed · ${unconfirmed} unconfirmed`;
@@ -586,13 +590,50 @@ class UnansweredSubmitError extends Error {
 }
 
 /**
+ * What a submit rejects with when the WASM client gave up on the answer. Its
+ * RPC methods put `RPC Server (remote error) -> ` before every error, the
+ * node's refusals ("Rejected transaction ...") and these alike. Source:
+ * workflow-rpc 0.18.0, each text present in assets/kaspa_bg.wasm.
+ *
+ * "WebSocket -> WebSocket is not connected" is left out on purpose: the client
+ * raises it before it posts anything, so that transaction never went out.
+ */
+export const UNKNOWN_SUBMIT_OUTCOMES: readonly string[] = [
+  // client/error.rs, what the client fails a pending request with
+  "RPC request timeout",
+  "WebSocket disconnected",
+  "RPC: channel receive error",
+  // client/error.rs, not raised by a submit today
+  "RPC: channel send error",
+  "Receiver ctl failure",
+  // error.rs (ServerError), the server's end giving up on the call
+  "RPC call timed out",
+  "connection is closed",
+];
+
+/**
+ * Whether a failed submit says nothing about the transaction: the node may have
+ * accepted it. The whole text must match, so a node's reason that quotes one of
+ * these is still a refusal.
+ */
+export function isUnknownSubmitOutcome(error: unknown): boolean {
+  const text = String(error).replace(
+    /^(?:Error: )?(?:RPC Server \(remote error\) -> )?/,
+    "",
+  );
+  return UNKNOWN_SUBMIT_OUTCOMES.includes(text);
+}
+
+/**
  * Signs and submits each planned transaction on its own, stopping early when
  * `isCanceled` turns true. A signing failure (locked keyring, Ledger
  * rejection, inputs the signer left unsigned) throws; a submit rejection
  * increments `rejected` and continues, since the chunks are disjoint and the
- * next one does not depend on it. So does a submit the node leaves unanswered
- * for SUBMIT_TIMEOUT_MS, counted `unconfirmed`: it may still be accepted, so
- * its inputs join `spentOutpoints` and no retry spends them again.
+ * next one does not depend on it. So does a submit whose outcome is unknown,
+ * counted `unconfirmed`: the node left it unanswered for SUBMIT_TIMEOUT_MS, or
+ * the client lost the connection first (isUnknownSubmitOutcome). It may still
+ * be accepted, so its inputs join `spentOutpoints` and no retry spends them
+ * again.
  *
  * Two failure rules stop the round: a first failure before anything landed,
  * since a transaction-wide refusal would only repeat on every remaining chunk,
@@ -710,6 +751,12 @@ export async function runConsolidation(
         );
       }
     }
+    // the reconnect can settle before the next poll sees a cancel: a Ledger
+    // must not ask for an approval after it
+    if (isCanceled()) {
+      cancelled = true;
+      break;
+    }
     let signed = false;
     const markSigned: Pick<IWalletWithGetAddress, "signTx"> = {
       signTx: async (transaction) => {
@@ -749,7 +796,12 @@ export async function runConsolidation(
       } else {
         // unsigned inputs are a local signing failure, never a node rejection
         if (!signed || error instanceof UnsignedInputsError) throw error;
-        progress.rejected++;
+        if (isUnknownSubmitOutcome(error)) {
+          progress.unconfirmed++;
+          markSpent();
+        } else {
+          progress.rejected++;
+        }
         progress.lastError = reportError(error);
       }
       failureStreak++;

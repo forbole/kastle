@@ -66,6 +66,8 @@ export type HarnessState = {
   submitFails: boolean;
   // the node never answers a submit after the first N; undefined: it always does
   submitHangAfter?: number;
+  // the node rejects submit N and no other
+  submitRejectAt?: number;
   // the signer hooks get the raw wallet flag, as before 10e0bc6
   // (./resolve-derivation-spy.ts)
   preFix: boolean;
@@ -229,7 +231,9 @@ const rpcClient = {
         .reduce((sum, o) => sum + o.value, 0n)
         .toString(),
     });
-    if (state.submitFails) throw new Error("rejected by the stub node");
+    if (state.submitFails || state.calls.submit === state.submitRejectAt) {
+      throw new Error("rejected by the stub node");
+    }
     if (state.calls.submit > (state.submitHangAfter ?? Infinity)) {
       return new Promise<never>(() => {});
     }

@@ -77,17 +77,30 @@ export function describeSkipped({
 export const MATURITY_UNKNOWN_NOTE =
   "Coinbase maturity could not be checked, so the node may refuse the round if it includes a payout that is not spendable yet.";
 
-/** Why there is no round to run, true whether or not entries were dropped. */
-export function describeNoPlan(screen: EntryScreen | undefined): string {
-  const skipped = screen ? describeSkipped(screen) : [];
-  if (!screen || skipped.length === 0) {
+/**
+ * Why there is no round to run, true whether or not entries were dropped.
+ * `excluded`: the inputs a retry leaves out because an earlier round sent them.
+ */
+export function describeNoPlan(
+  screen: EntryScreen | undefined,
+  excluded = 0,
+): string {
+  const leftOut = screen ? describeSkipped(screen) : [];
+  if (excluded > 0) {
+    leftOut.push(
+      excluded === 1
+        ? "1 UTXO is an input of an earlier submitted or unconfirmed transaction and stays out of this round."
+        : `${excluded.toLocaleString()} UTXOs are inputs of earlier submitted or unconfirmed transactions and stay out of this round.`,
+    );
+  }
+  if (leftOut.length === 0) {
     return "Your funds already fit in a single transaction.";
   }
   const head =
-    screen.spendable === 0
+    screen?.spendable === 0
       ? "No UTXO can be optimized."
       : "The UTXOs this round can spend already fit in a single transaction.";
-  return [head, ...skipped].join(" ");
+  return [head, ...leftOut].join(" ");
 }
 
 export function OptimizeFundsConfirm({
@@ -597,7 +610,7 @@ export default function OptimizeFunds() {
 
           {!isRunning && !cancelledEarly && plan === null && !planError && (
             <span className="self-center text-daintree-400">
-              {describeNoPlan(screened)}
+              {describeNoPlan(screened, spentOutpoints?.length ?? 0)}
             </span>
           )}
 
@@ -646,7 +659,9 @@ export default function OptimizeFunds() {
                 </div>
                 {(progress.rejected > 0 || progress.unconfirmed > 0) && (
                   <span className="text-daintree-400">
-                    {`${progress.submitted} of ${total} transactions sent · ${progress.rejected} rejected${
+                    {`${progress.submitted} of ${total} transactions ${
+                      progress.unconfirmed > 0 ? "accepted by the node" : "sent"
+                    } · ${progress.rejected} rejected${
                       progress.unconfirmed > 0
                         ? ` · ${progress.unconfirmed} unconfirmed`
                         : ""

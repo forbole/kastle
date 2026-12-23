@@ -15,10 +15,12 @@ import {
   OPTIMIZE_FEE_THRESHOLD_SOMPI,
   reportError,
   runConsolidation,
+  isUnknownSubmitOutcome,
   shouldOfferOptimize,
   SUBMIT_TIMEOUT_TEXT,
   type SweepClock,
   UNCONFIRMED_NOTE,
+  UNKNOWN_SUBMIT_OUTCOMES,
 } from "@/lib/consolidate";
 import { describeTokenOperationError } from "@/lib/token-operation-error";
 import * as optimizeLogsModule from "@/lib/optimize-logs";
@@ -304,7 +306,7 @@ test.describe("optimize sweep against a silent node", () => {
     } satisfies SweepClock & Record<string, unknown>;
   };
 
-  type Answer = "ok" | "hang" | "reject" | number;
+  type Answer = "ok" | "hang" | "reject" | number | Error;
   /** A round of `count`; `answer(n)`: the node's to submit n, a number in ms. */
   const sweep = (
     count: number,
@@ -326,6 +328,7 @@ test.describe("optimize sweep against a silent node", () => {
         const done = { transactionId: "id" };
         if (what === "ok") return Promise.resolve(done);
         if (what === "reject") return Promise.reject(new Error("orphan"));
+        if (what instanceof Error) return Promise.reject(what);
         return new Promise((resolve, reject) => {
           if (what === "hang") hung.push({ resolve, reject });
           else clock.setTimeout(() => resolve(done), what);
@@ -530,6 +533,110 @@ test.describe("optimize sweep against a silent node", () => {
     await s.clock.advance(20_000);
     expect(await s.ended()).toMatchObject({ threw: "keyring locked" });
     expect(s.reported.at(-1)).toEqual(spent(0, 1));
+  });
+
+  // as the WASM client words every failed call, the node's refusals included
+  const wrapped = (text: string) =>
+    new Error(`RPC Server (remote error) -> ${text}`);
+  const REFUSED = `Rejected transaction ${"a".repeat(64)}: transaction ${"a".repeat(64)} is already in the mempool`;
+
+  test("a submit whose connection was lost is unconfirmed, a node's refusal is rejected", async () => {
+    for (const text of ["RPC request timeout", "WebSocket disconnected"]) {
+      const s = sweep(3, (n) => (n === 1 ? wrapped(text) : "ok"));
+      expect(await s.ended()).toMatchObject({
+        submitted: 2,
+        rejected: 0,
+        unconfirmed: 1,
+        // only our own 20 s timer counts here
+        submitTimeouts: 0,
+        feePaid: "2000",
+        lastError: `Error: RPC Server (remote error) -> ${text}`,
+        // the node may have it: a retry must not spend its input again
+        spentOutpoints: spent(0, 1, 2),
+      });
+    }
+    const refused = sweep(3, (n) => (n === 1 ? wrapped(REFUSED) : "ok"));
+    expect(await refused.ended()).toMatchObject({
+      submitted: 2,
+      rejected: 1,
+      unconfirmed: 0,
+      spentOutpoints: spent(0, 2),
+    });
+  });
+
+  test("lost connections count for both stop rules", async () => {
+    const lost = wrapped("WebSocket disconnected");
+    const streak = sweep(10, (n) => (n === 0 ? "ok" : lost));
+    expect(await streak.ended()).toMatchObject({
+      submitted: 1,
+      unconfirmed: 3,
+      stopReason: "failure-streak",
+      spentOutpoints: spent(0, 1, 2, 3),
+    });
+    expect(streak.starts).toHaveLength(4);
+    const first = sweep(144, () => lost);
+    expect(await first.ended()).toMatchObject({
+      submitted: 0,
+      rejected: 0,
+      unconfirmed: 1,
+      stopReason: "first-failure",
+      spentOutpoints: spent(0),
+    });
+    expect(first.starts).toHaveLength(1);
+  });
+
+  test("which submit errors leave the outcome unknown", () => {
+    const wasm = fs.readFileSync(
+      path.join(__dirname, "../assets/kaspa_bg.wasm"),
+    );
+    for (const text of UNKNOWN_SUBMIT_OUTCOMES) {
+      // a WASM upgrade that rewords one must be seen here
+      expect(wasm.includes(text), text).toBe(true);
+      for (const error of [
+        wrapped(text),
+        wrapped(text).message,
+        new Error(text),
+        text,
+      ]) {
+        expect(isUnknownSubmitOutcome(error), text).toBe(true);
+      }
+    }
+    for (const error of [
+      wrapped(REFUSED),
+      wrapped(
+        "Rejected transaction x: at least one outpoint of the transaction is lacking a matching UTXO entry",
+      ),
+      // raised before anything is posted: never sent
+      wrapped("WebSocket -> WebSocket is not connected"),
+      // a node's reason that quotes one of the texts
+      wrapped("Rejected transaction x: connection is closed"),
+      new Error("orphan"),
+      undefined,
+    ]) {
+      expect(isUnknownSubmitOutcome(error), String(error)).toBe(false);
+    }
+  });
+
+  test("a cancel just before the reconnect answers: nothing is signed", async () => {
+    let connected = () => {};
+    const s = sweep(3, () => "ok", {
+      rpc: {
+        isConnected: false,
+        connect: () => new Promise<void>((r) => (connected = r)),
+      },
+    });
+    // between two polls, so only the check after the reconnect can see it
+    await s.clock.advance(150);
+    s.state.canceled = true;
+    connected();
+    expect(await s.ended()).toMatchObject({
+      submitted: 0,
+      unconfirmed: 0,
+      cancelled: true,
+      spentOutpoints: [],
+    });
+    expect(s.state.signs).toBe(0);
+    expect(s.starts).toEqual([]);
   });
 
   test("a reconnect without an answer ends after 15 s, or on cancel", async () => {
@@ -802,7 +909,11 @@ test.describe("optimize diagnostics", () => {
   test("summary names unconfirmed transactions and a failure streak", () => {
     const round = { rejected: 0, total: 144, feePaid: "8.73" };
     expect(describeRound({ ...round, submitted: 97, unconfirmed: 1 })).toBe(
-      "97 of 144 transactions sent · 0 rejected · 1 unconfirmed · fee paid 8.73 KAS",
+      "97 of 144 transactions accepted by the node · 0 rejected · 1 unconfirmed · fee paid 8.73 KAS",
+    );
+    // none unconfirmed: the wording it always had
+    expect(describeRound({ ...round, submitted: 97, unconfirmed: 0 })).toBe(
+      "97 of 144 transactions sent · 0 rejected · fee paid 8.73 KAS",
     );
     expect(
       describeRound({
@@ -813,7 +924,7 @@ test.describe("optimize diagnostics", () => {
         stopReason: "failure-streak",
       }),
     ).toBe(
-      "97 of 144 transactions sent · 2 rejected · 3 unconfirmed · stopped after 3 failures in a row · fee paid 8.73 KAS",
+      "97 of 144 transactions accepted by the node · 2 rejected · 3 unconfirmed · stopped after 3 failures in a row · fee paid 8.73 KAS",
     );
     // the node may still accept it, so never "nothing paid"
     expect(
@@ -824,7 +935,7 @@ test.describe("optimize diagnostics", () => {
         stopReason: "first-failure",
       }),
     ).toBe(
-      "0 of 144 transactions sent · stopped before any was confirmed · 1 unconfirmed",
+      "0 of 144 transactions accepted by the node · stopped before any was confirmed · 1 unconfirmed",
     );
     // a first rejection reads as it always did, with its stop reason passed
     expect(
@@ -964,7 +1075,7 @@ test.describe("optimize diagnostics", () => {
       stopReason: "failure-streak",
     });
     expect(html).toContain(
-      "134 of 2148 transactions sent · 0 rejected · 2 unconfirmed · stopped after 3 failures in a row · fee paid 12.05 KAS",
+      "134 of 2148 transactions accepted by the node · 0 rejected · 2 unconfirmed · stopped after 3 failures in a row · fee paid 12.05 KAS",
     );
     expect(html).toContain("may still be accepted");
     // no logs in the navigation: the fallback keeps the count and the reason
@@ -1087,5 +1198,25 @@ test.describe("optimize copy names why UTXOs were skipped", () => {
     });
     expect(all).toContain("No UTXO can be optimized.");
     expect(all).not.toContain("fit in a single transaction");
+  });
+
+  test("no plan on a retry: names the inputs an earlier round sent", () => {
+    const screen = {
+      spendable: 80,
+      skippedCovenant: 0,
+      skippedImmature: 0,
+      maturityUnknown: false,
+    };
+    const fits =
+      "The UTXOs this round can spend already fit in a single transaction.";
+    expect(describeNoPlan(screen, 1_320)).toBe(
+      `${fits} 1,320 UTXOs are inputs of earlier submitted or unconfirmed transactions and stay out of this round.`,
+    );
+    expect(describeNoPlan({ ...screen, skippedCovenant: 2 }, 1)).toBe(
+      `${fits} 2 UTXOs carry token state or belong to another key and stay as they are. 1 UTXO is an input of an earlier submitted or unconfirmed transaction and stays out of this round.`,
+    );
+    expect(describeNoPlan(screen, 0)).toBe(
+      "Your funds already fit in a single transaction.",
+    );
   });
 });

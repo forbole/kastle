@@ -11,7 +11,8 @@ import path from "node:path";
 // holds 200 entries (3 transactions), B 250 (4 transactions). utxo=no-data:
 // SWR's revalidation gives no answer; node=ok|empty|none|fail: what the
 // node's direct getUtxosByAddresses (the fallback) answers; spent=all|N.
-// hang=N: the node never answers a submit after the first N.
+// hang=N: the node never answers a submit after the first N; reject=N: it
+// rejects submit N.
 
 const ALREADY_FIT = "already fit in a single transaction";
 const MISMATCH = "signing key does not match";
@@ -640,7 +641,7 @@ test("the node stops answering: the round ends by itself, and Try again leaves t
     await page.clock.fastForward(21_000);
     await expect(
       page.getByText(
-        `1 of 5 transactions sent · 0 rejected · ${unconfirmed} unconfirmed`,
+        `1 of 5 transactions accepted by the node · 0 rejected · ${unconfirmed} unconfirmed`,
       ),
     ).toBeVisible();
   }
@@ -650,7 +651,7 @@ test("the node stops answering: the round ends by itself, and Try again leaves t
   await expect(page.getByText("Optimization Incomplete")).toBeVisible();
   await expect(
     page.getByText(
-      /^1 of 5 transactions sent · 0 rejected · 3 unconfirmed · stopped after 3 failures in a row · fee paid [\d.]+ KAS$/,
+      /^1 of 5 transactions accepted by the node · 0 rejected · 3 unconfirmed · stopped after 3 failures in a row · fee paid [\d.]+ KAS$/,
     ),
   ).toBeVisible();
   await expect(
@@ -680,7 +681,12 @@ test("the node stops answering: the round ends by itself, and Try again leaves t
   expect(await calls(page)).toMatchObject({ signTx: 4, submit: 4 });
   // the node still lists all 400: 80 spent, 240 of unknown fate, 80 left
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByText(ALREADY_FIT)).toBeVisible();
+  await expect(
+    page.getByText(
+      "The UTXOs this round can spend already fit in a single transaction. 320 UTXOs are inputs of earlier submitted or unconfirmed transactions and stay out of this round.",
+      { exact: true },
+    ),
+  ).toBeVisible();
   expect(
     await page.evaluate(() =>
       window.__optimize.state().plans.map((plan) => plan.entries),
@@ -690,11 +696,14 @@ test("the node stops answering: the round ends by itself, and Try again leaves t
 });
 
 for (const [answered, summary] of [
-  [1, /^1 of 3 transactions sent · 0 rejected · 1 unconfirmed · fee paid /],
+  [
+    1,
+    /^1 of 3 transactions accepted by the node · 0 rejected · 1 unconfirmed · fee paid /,
+  ],
   // the only transaction sent may still pay its fee: not "Nothing was paid"
   [
     0,
-    /^0 of 3 transactions sent · stopped before any was confirmed · 1 unconfirmed$/,
+    /^0 of 3 transactions accepted by the node · stopped before any was confirmed · 1 unconfirmed$/,
   ],
 ] as const) {
   test(`cancel while submit ${answered + 1} has no answer: the failure page shows at once`, async ({
@@ -725,6 +734,30 @@ for (const [answered, summary] of [
     expect(errors).toEqual([]);
   });
 }
+
+test("the card says sent until a transaction is unconfirmed, then accepted by the node", async ({
+  page,
+}) => {
+  await page.clock.install();
+  // 5 transactions: accepted, rejected, then no answer
+  const errors = await open(
+    page,
+    "account=A&signer=A&entries=400&reject=2&hang=2",
+  );
+  await optimizeBtn(page).click();
+  await expect(
+    page.getByText("1 of 5 transactions sent · 1 rejected", { exact: true }),
+  ).toBeVisible();
+  await expect.poll(async () => (await calls(page)).submit).toBe(3);
+  await page.clock.fastForward(21_000);
+  await expect(
+    page.getByText(
+      "1 of 5 transactions accepted by the node · 1 rejected · 1 unconfirmed",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  expect(errors).toEqual([]);
+});
 
 test("a signing error whose .cause getter throws: the failure page still copies the raw error", async ({
   page,
