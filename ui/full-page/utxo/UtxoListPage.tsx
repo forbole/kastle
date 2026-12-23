@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { twMerge } from "tailwind-merge";
 import Button from "@/ui/general/Button";
 import PageHeader from "@/ui/general/PageHeader";
 import SelectByAmountPopover, {
@@ -49,6 +50,11 @@ export interface UtxoListPageProps {
    * change the selection (fee above the amount), not while waiting.
    */
   isReviewHintError?: boolean;
+  /**
+   * The selection is being planned: the list takes no clicks, so the ticks do
+   * not change under the plan. Close keeps working.
+   */
+  isBusy?: boolean;
   onClose?: () => void;
   /** Reports the ticked ids on load and after every change, so the parent can estimate the fee. */
   onSelectionChange?: (selectedIds: string[]) => void;
@@ -96,6 +102,7 @@ export default function UtxoListPage({
   isReviewDisabled = false,
   reviewDisabledHint,
   isReviewHintError = false,
+  isBusy = false,
   onClose,
   onSelectionChange,
   onReview,
@@ -251,7 +258,13 @@ export default function UtxoListPage({
         paddingX="px-8"
         paddingBottom="pb-4"
       />
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-10 pb-6">
+      <div
+        aria-busy={isBusy}
+        className={twMerge(
+          "flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-10 pb-6",
+          isBusy && "pointer-events-none",
+        )}
+      >
         {hasToolbar && (
           <div className="relative flex items-start justify-between">
             <span onMouseDown={(e) => e.stopPropagation()}>

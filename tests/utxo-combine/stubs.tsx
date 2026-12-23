@@ -71,6 +71,8 @@ export type NodeBehaviour = {
   firstReadLists?: number;
   /** Read N answers once this is not N any more, with the list as it was. */
   holdReadAt?: number;
+  /** Never answers read N or a later one. */
+  hangReadsFrom?: number;
   /** Rejects submit N. */
   rejectAt?: number;
   /** Never answers submit N or a later one, and lists its inputs for ever. */
@@ -295,7 +297,9 @@ const rpcClient = {
       failNextReads = 0,
       isConnected,
       firstReadLists = Infinity,
+      hangReadsFrom = Infinity,
     } = state.node;
+    if (nth >= hangReadsFrom) return new Promise<never>(() => {});
     if (failNextReads > 0) state.node.failNextReads = failNextReads - 1;
     if (failsReads || failNextReads > 0 || !isConnected) {
       throw new Error(`stub node: request timed out for ${addresses[0]}`);

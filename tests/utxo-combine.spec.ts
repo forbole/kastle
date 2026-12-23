@@ -571,6 +571,59 @@ test.describe("full tab", () => {
     await expect(page.getByText("3 UTXOs into 1")).toBeVisible();
   });
 
+  test("Close works while a silent node holds the planning; the ticks do not change", async ({
+    page,
+  }) => {
+    await open(page, {
+      utxos: [{ count: 3, sompi: 2 * KAS }],
+      node: { hangReadsFrom: 2 },
+    });
+    await rows(page, "2.00 KAS").nth(0).click();
+    await rows(page, "2.00 KAS").nth(1).click();
+    await expect(button(page, "Review")).toBeEnabled();
+    await button(page, "Review").click();
+    await expect(page.getByText("Estimating fee…")).toBeVisible();
+
+    // Playwright will not click what takes no clicks unless told to
+    await rows(page, "2.00 KAS").nth(2).click({ force: true });
+    await expect(page.getByText("2 UTXOs selected")).toBeVisible();
+    await button(page, "Close").click();
+    expect((await state(page)).closed).toBe(1);
+  });
+
+  test("a silent node at Review: an error after 20 s for each of the two reads", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await open(page, {
+      utxos: [{ count: 3, sompi: 2 * KAS }],
+      node: { hangReadsFrom: 2 },
+    });
+    await selectAll(page).click();
+    await expect(button(page, "Review")).toBeEnabled();
+    await button(page, "Review").click();
+    const reads = async () => (await state(page)).calls.utxos;
+    await expect.poll(reads).toBe(2);
+    await page.clock.fastForward(20_000);
+    await expect.poll(reads).toBe(3);
+    await expect(page.getByText("Estimating fee…")).toBeVisible();
+    await page.clock.fastForward(20_000);
+    await expect(page.getByText("UTXOs not combined")).toBeVisible();
+    await button(page, "Copy logs").click();
+    expect(JSON.parse(await clipboard(page))).toMatchObject({
+      flow: "utxo-combine-plan",
+      stage: "plan:utxo-query",
+      code: "utxo-query-failed",
+      utxoQuery: "threw",
+      utxoFallback: "threw",
+      cause: "Error: The node did not list the UTXOs within 20 s",
+    });
+
+    await update(page, { node: { hangReadsFrom: undefined } });
+    await button(page, "Try again").click();
+    await expect(page.getByText("3 UTXOs into 1")).toBeVisible();
+  });
+
   test("the read at Review fails once: the second one plans", async ({
     page,
   }) => {

@@ -14,6 +14,9 @@ export const BALANCE_SETTLE_MS = 1_500;
 const DAA_TICK_MS = 10_000;
 // After a read that was to free the UTXOs in use and did not.
 const IN_USE_RETRY_MS = 10_000;
+// Someone waits for a fresh read. The WASM client fails an unanswered request by
+// itself only after 60 to 65 s, and readFresh asks a second time.
+const PLAN_READ_TIMEOUT_MS = 20_000;
 // One getDaaScoreTimestampEstimate answers this many scores in under a second.
 const DATE_BATCH = 2_000;
 
@@ -257,6 +260,23 @@ export function useAccountUtxos({
     [dates, networkId],
   );
 
+  /** Rejects when the node is silent; what it answers later is dropped. */
+  const readInTime = (): Promise<NodeRead> => {
+    let timer: ReturnType<typeof setTimeout>;
+    const silence = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () =>
+          reject(
+            new Error(
+              `The node did not list the UTXOs within ${PLAN_READ_TIMEOUT_MS / 1000} s`,
+            ),
+          ),
+        PLAN_READ_TIMEOUT_MS,
+      );
+    });
+    return Promise.race([read(), silence]).finally(() => clearTimeout(timer));
+  };
+
   const readFresh = async (log: OptimizeRunLog = {}): Promise<FreshUtxos> => {
     let fresh: NodeRead | undefined;
     // SWR's own revalidation would hand back the cached list when it fails
@@ -264,7 +284,7 @@ export function useAccountUtxos({
       async () => {
         log.utxoQuery = "threw";
         try {
-          fresh = await read();
+          fresh = await readInTime();
         } catch {
           return undefined;
         }
@@ -273,7 +293,7 @@ export function useAccountUtxos({
       },
       async () => {
         log.utxoFallback = "threw";
-        fresh = await read();
+        fresh = await readInTime();
         log.utxoFallback = "ok";
         return fresh.entries;
       },

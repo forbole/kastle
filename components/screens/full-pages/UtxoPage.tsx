@@ -285,36 +285,31 @@ export default function UtxoPage() {
   const isTooHigh = !isEstimating && estimate === "too-high";
   return (
     <Column>
-      {/* the ticks being planned must not change under the plan */}
-      <div
-        aria-busy={isPlanning}
-        className={isPlanning ? "pointer-events-none" : undefined}
-      >
-        <UtxoListPage
-          key={accountKey}
-          accountName={account?.name ?? ""}
-          groups={groups}
-          totalUtxoCount={totalUtxoCount}
-          totalLabel={totalLabel}
-          formatKas={format.formatKas}
-          formatFiat={format.formatFiat}
-          initialSelectedIds={selectedIds}
-          initialSort={sort}
-          isReviewDisabled={isEstimating || isTooHigh}
-          reviewDisabledHint={
-            isEstimating
-              ? "Estimating fee…"
-              : isTooHigh
-                ? "Fee is higher than the amount"
-                : undefined
-          }
-          isReviewHintError={isTooHigh}
-          onClose={() => window.close()}
-          onSelectionChange={setSelectedIds}
-          onSortChange={setSort}
-          onReview={review}
-        />
-      </div>
+      <UtxoListPage
+        key={accountKey}
+        accountName={account?.name ?? ""}
+        groups={groups}
+        totalUtxoCount={totalUtxoCount}
+        totalLabel={totalLabel}
+        formatKas={format.formatKas}
+        formatFiat={format.formatFiat}
+        initialSelectedIds={selectedIds}
+        initialSort={sort}
+        isReviewDisabled={isEstimating || isTooHigh}
+        reviewDisabledHint={
+          isEstimating
+            ? "Estimating fee…"
+            : isTooHigh
+              ? "Fee is higher than the amount"
+              : undefined
+        }
+        isReviewHintError={isTooHigh}
+        isBusy={isPlanning}
+        onClose={() => window.close()}
+        onSelectionChange={setSelectedIds}
+        onSortChange={setSort}
+        onReview={review}
+      />
     </Column>
   );
 }
