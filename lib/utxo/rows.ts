@@ -5,7 +5,7 @@ import {
   ownScriptSet,
   type UtxoStatus,
 } from "@/lib/consolidate";
-import { sompiToKas, utxoDateLabel } from "@/lib/utxo/format";
+import { kasLabel, sompiToKas, utxoDateLabel } from "@/lib/utxo/format";
 import type { UtxoGroup } from "@/ui/full-page/utxo/UtxoListPage";
 import { shortAddress } from "@/ui/popup/history/format";
 
@@ -112,8 +112,7 @@ export function toUtxoGroups(
   },
   order: readonly string[],
 ): { groups: UtxoGroup[]; totalUtxoCount: number; totalLabel: string } {
-  const label = (of: readonly AccountUtxo[]) =>
-    `${formatKas(sompiToKas(totalSompi(of)))} KAS`;
+  const label = (of: readonly AccountUtxo[]) => kasLabel(totalSompi(of));
   const byAddress = new Map<string, AccountUtxo[]>(
     order.map((address) => [address, []]),
   );

@@ -45,6 +45,26 @@ test.describe("format", () => {
     expect(m.sompiToKas(2_870_000_012_345_678n)).toBe(28_700_000.12345678);
   });
 
+  test("a label is exact where a number no longer is", () => {
+    for (const [sompi, label] of [
+      [10_000_000_000_000_002n, "100,000,000.00000002 KAS"],
+      // the whole supply, less one sompi
+      [2_870_399_999_999_999_999n, "28,703,999,999.99999999 KAS"],
+      [0n, "0.00 KAS"],
+      [1n, "0.00000001 KAS"],
+      [10_000_000n, "0.10 KAS"],
+      [100_000_000n, "1.00 KAS"],
+      [120_000_000n, "1.20 KAS"],
+      [123_000_000n, "1.23 KAS"],
+      [123_400_000n, "1.234 KAS"],
+      [100_000_010n, "1.0000001 KAS"],
+      [99_999_999_999n, "999.99999999 KAS"],
+      [100_000_000_000n, "1,000.00 KAS"],
+    ] as const) {
+      expect(m.kasLabel(sompi)).toBe(label);
+    }
+  });
+
   test("a UTXO's date and outpoint", () => {
     expect(m.utxoDateLabel(new Date(2026, 10, 30, 12).getTime())).toBe(
       "Nov 30",
@@ -125,6 +145,16 @@ test.describe("rows", () => {
     });
     expect(groups[0].utxos[1].status).toBe("pending");
     expect([totalUtxoCount, totalLabel]).toEqual([3, "33.70 KAS"]);
+  });
+
+  test("the totals are exact where a number no longer is", () => {
+    const { groups, totalLabel } = m.toUtxoGroups(
+      [row("a", A(), 10_000_000_000_000_000n), row("b", A(), 2n)],
+      fmt,
+      [A()],
+    );
+    expect(groups[0].totalLabel).toBe("100,000,000.00000002 KAS");
+    expect(totalLabel).toBe("100,000,000.00000002 KAS");
   });
 
   test("addresses that shorten to the same text get longer labels", () => {

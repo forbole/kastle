@@ -287,6 +287,13 @@ export type CombinePlan = CombineEstimate & {
 const sumAmounts = (entries: readonly IUtxoEntry[]) =>
   entries.reduce((sum, entry) => sum + BigInt(entry.amount), 0n);
 
+/** `ordered` dealt out in turn to `count` chunks, in one pass. */
+export function dealIntoChunks<T>(ordered: readonly T[], count: number): T[][] {
+  const chunks: T[][] = Array.from({ length: count }, () => []);
+  ordered.forEach((entry, i) => chunks[i % count].push(entry));
+  return chunks;
+}
+
 /**
  * The selected entries that are still available, split into chunks of at most
  * `inputsPerTransaction`. The chunks are striped over the entries ordered
@@ -330,9 +337,7 @@ async function prepareCombine({
   }
   const ordered = orderEntries(picked);
   const count = Math.ceil(ordered.length / inputsPerTransaction);
-  const chunks = Array.from({ length: count }, (_, chunk) =>
-    ordered.filter((_, i) => i % count === chunk),
-  );
+  const chunks = dealIntoChunks(ordered, count);
   const scripts = new Set(
     picked.map((entry) => entry.scriptPublicKey.script.toLowerCase()),
   );

@@ -1,6 +1,9 @@
 const SOMPI_PER_KAS = 100_000_000n;
 
-/** Whole and fractional part converted apart, so a large balance keeps its sompi. */
+/**
+ * For fiat values, sorting and approximate amounts: above about 67 million KAS
+ * a number no longer holds every sompi. kasLabel is exact.
+ */
 export const sompiToKas = (sompi: bigint) =>
   Number(sompi / SOMPI_PER_KAS) + Number(sompi % SOMPI_PER_KAS) / 1e8;
 
@@ -12,8 +15,17 @@ const kasFormat = new Intl.NumberFormat("en-US", {
 /** "31.20", "321,154.20", "0.00062": 2 decimals at least, 8 when they matter. */
 export const formatKasAmount = (kas: number) => kasFormat.format(kas);
 
-export const kasLabel = (sompi: bigint) =>
-  `${formatKasAmount(sompiToKas(sompi))} KAS`;
+const wholeFormat = new Intl.NumberFormat("en-US");
+
+/** The exact amount, with the decimals of formatKasAmount. */
+export function kasLabel(sompi: bigint) {
+  const decimals = (sompi % SOMPI_PER_KAS)
+    .toString()
+    .padStart(8, "0")
+    // the first 2 always stay
+    .replace(/0{1,6}$/, "");
+  return `${wholeFormat.format(sompi / SOMPI_PER_KAS)}.${decimals} KAS`;
+}
 
 const dateFormat = new Intl.DateTimeFormat("en-US", {
   month: "short",

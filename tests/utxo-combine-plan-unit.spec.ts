@@ -13,6 +13,7 @@ import {
   classifyUtxoEntry,
   type CombineArgs,
   type ConsolidationError,
+  dealIntoChunks,
   estimateCombine,
   outpointKey,
   ownScriptSet,
@@ -150,6 +151,42 @@ test.describe("planCombine", () => {
     expect(
       Math.min(...plan.parts.map((p) => p.inputKeys.length)),
     ).toBeGreaterThanOrEqual(76);
+  });
+
+  for (const count of [81, 200, 1_000]) {
+    test(`${count} UTXOs of mixed amounts: every n-th of the ordered ones, as filtering per chunk gave`, async () => {
+      const entries = Array.from({ length: count }, (_, i) =>
+        entry(200_000_000n + BigInt((i * 7_919) % count) * 1_000n),
+      );
+      const plan = await planCombine(argsFor(entries));
+      const chunks = Math.ceil(count / 80);
+      const ordered = keysOf(orderEntries(entries));
+      expect(plan.parts.map((p) => p.inputKeys)).toEqual(
+        Array.from({ length: chunks }, (_, chunk) =>
+          ordered.filter((_, i) => i % chunks === chunk),
+        ),
+      );
+    });
+  }
+
+  test("the split reads each UTXO once, however many chunks", () => {
+    let reads = 0;
+    const ordered = new Proxy(
+      Array.from({ length: 1_000 }, (_, i) => i),
+      {
+        get: (target, key, receiver) => {
+          if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+          return Reflect.get(target, key, receiver);
+        },
+      },
+    );
+    const chunks = dealIntoChunks(ordered, 13);
+    expect(reads).toBe(1_000);
+    expect(chunks.map((chunk) => chunk.length)).toEqual([
+      ...Array(12).fill(77),
+      76,
+    ]);
+    expect(chunks[12].slice(0, 2)).toEqual([12, 25]);
   });
 
   // A measured mainnet wallet: 11,446 × 2.0604 KAS, 2 × 4.12 and 1 × 3.00.
