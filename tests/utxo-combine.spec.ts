@@ -27,6 +27,9 @@ const KAS = 100_000_000;
 // what the network asks for one transaction with 2 inputs and 1 output
 const FEE_OF_TWO = "0.002742 KAS";
 
+// the list shows local dates
+test.use({ timezoneId: "UTC" });
+
 test.beforeAll(() => startHarness("kastle-utxo-combine"));
 test.afterAll(stopHarness);
 
