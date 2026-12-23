@@ -94,6 +94,40 @@ test("the last of the 50 keys is found, and need not own the output", async () =
   expect(signatures(signed).filter(Boolean)).toHaveLength(2);
 });
 
+// what the background signs has crossed a message boundary as this JSON
+type SweepJson = {
+  inputs: { sequence: string; utxo: { covenantId: string | null } }[];
+  outputs: { value: string; covenant: object | null }[];
+  payload: string;
+  lockTime: string;
+};
+/** A real sweep of two UTXOs, 412,080,000 sompi, with `change` made to it. */
+async function changedSweep(change: (json: SweepJson) => void) {
+  const own = addressesOf(legacy());
+  const tx = await sweep([own[0], own[7]], own[0]);
+  const json: SweepJson = JSON.parse(tx.serializeToSafeJSON());
+  change(json);
+  return (tx.constructor as typeof Transaction).deserializeFromSafeJSON(
+    JSON.stringify(json),
+  );
+}
+const TOTAL = 412_080_000n;
+
+test("a sweep as planned is signed, and so is one that pays 1 KAS", async () => {
+  const asPlanned = await legacy().signSelfSweep(
+    await changedSweep(() => {}),
+    NETWORK,
+  );
+  expect(signatures(asPlanned).filter(Boolean)).toHaveLength(2);
+  const atTheCap = await legacy().signSelfSweep(
+    await changedSweep(({ outputs }) => {
+      outputs[0].value = String(TOTAL - 100_000_000n);
+    }),
+    NETWORK,
+  );
+  expect(signatures(atTheCap).filter(Boolean)).toHaveLength(2);
+});
+
 test.describe("refused before anything is signed", () => {
   const REFUSED = /^selfSweep: .*nothing was signed$/;
   const refuses = async (
@@ -153,6 +187,56 @@ test.describe("refused before anything is signed", () => {
     );
     expect(signatures(tx).filter(Boolean)).toEqual([]);
   });
+
+  for (const [what, reason, change] of [
+    [
+      "a fee above 1 KAS",
+      "the fee is above 1 KAS",
+      ({ outputs }) => (outputs[0].value = String(TOTAL - 100_000_001n)),
+    ],
+    [
+      "outputs worth more than the inputs",
+      "the outputs are worth more than the inputs",
+      ({ outputs }) => (outputs[0].value = String(TOTAL + 1n)),
+    ],
+    [
+      "a payload",
+      "the transaction is not a plain transfer",
+      (json) => (json.payload = "beef"),
+    ],
+    [
+      "a lock time",
+      "the transaction is not a plain transfer",
+      (json) => (json.lockTime = "5"),
+    ],
+    [
+      "an input sequence",
+      "the transaction is not a plain transfer",
+      ({ inputs }) => (inputs[1].sequence = "1"),
+    ],
+    [
+      "an input that carries a covenant",
+      "an input carries a covenant",
+      ({ inputs }) => (inputs[1].utxo.covenantId = "ab".repeat(32)),
+    ],
+    [
+      "an output that carries a covenant",
+      "an output carries a covenant",
+      ({ outputs }) =>
+        (outputs[0].covenant = {
+          authorizingInput: 0,
+          covenantId: "ab".repeat(32),
+        }),
+    ],
+  ] as [string, string, (json: SweepJson) => void][]) {
+    test(what, async () => {
+      await refuses(
+        legacy(),
+        await changedSweep(change),
+        new RegExp(`^selfSweep: ${reason}; nothing was signed$`),
+      );
+    });
+  }
 
   test("a standard account has one key: a legacy address is not its own", async () => {
     const standard = new HotWalletAccount(seedOf(PHRASE), 1);

@@ -10,6 +10,7 @@ import {
 
 import { IWallet, ScriptOption } from "@/lib/wallet/wallet-interface.ts";
 import {
+  hasUnsignableFields,
   signInputDigest,
   signTxWithScriptOptions,
 } from "@/lib/wallet/sign-script.ts";
@@ -19,6 +20,9 @@ import { withOwned } from "@/lib/wallet/wasm-lifecycle.ts";
 // script version it does not know, whatever the script says.
 const lockKey = ({ version, script }: ScriptPublicKey) =>
   `${version}:${script.toLowerCase()}`;
+
+// 1 KAS. The most inputs one sweep takes, 88, cost 0.09889 KAS.
+const SELF_SWEEP_FEE_CAP_SOMPI = 100_000_000n;
 
 export class LegacyHotWalletAccount implements IWallet {
   private readonly MAX_DERIVATION_INDEXES = 50;
@@ -75,7 +79,8 @@ export class LegacyHotWalletAccount implements IWallet {
    * Signs a transaction that only moves this account's KAS to itself: each
    * input with the key that owns it, which need not be key 0. Refuses, before
    * signing anything, unless every input and every output is locked to one of
-   * the account's own keys.
+   * the account's own keys, none of them carries token state, the transaction
+   * is a plain transfer and its fee is one a sweep can cost.
    */
   async signSelfSweep(
     tx: Transaction,
@@ -83,9 +88,13 @@ export class LegacyHotWalletAccount implements IWallet {
   ): Promise<Transaction> {
     const refuse = (reason: string) =>
       new Error(`selfSweep: ${reason}; nothing was signed`);
+    let fee = 0n;
     const inputLocks = new Set(
       tx.inputs.map(({ utxo }) => {
         if (!utxo) throw refuse("an input does not name the UTXO it spends");
+        // a UtxoEntryReference has it on its inner entry only
+        if (utxo.entry.covenantId) throw refuse("an input carries a covenant");
+        fee += utxo.amount;
         return lockKey(utxo.scriptPublicKey);
       }),
     );
@@ -93,6 +102,15 @@ export class LegacyHotWalletAccount implements IWallet {
     if (inputLocks.size === 0 || outputs.length === 0) {
       throw refuse("a transaction needs an input and an output");
     }
+    for (const { covenant, value } of outputs) {
+      if (covenant) throw refuse("an output carries a covenant");
+      fee -= value;
+    }
+    if (hasUnsignableFields(tx)) {
+      throw refuse("the transaction is not a plain transfer");
+    }
+    if (fee < 0n) throw refuse("the outputs are worth more than the inputs");
+    if (fee > SELF_SWEEP_FEE_CAP_SOMPI) throw refuse("the fee is above 1 KAS");
     const unmatched = new Set([
       ...inputLocks,
       ...outputs.map((output) => lockKey(output.scriptPublicKey)),
