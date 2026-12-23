@@ -16,9 +16,9 @@ import {
   runConsolidation,
   isUnknownSubmitOutcome,
   SUBMIT_TIMEOUT_TEXT,
-  type SweepClock,
   UNKNOWN_SUBMIT_OUTCOMES,
 } from "@/lib/consolidate";
+import { virtualClock } from "./virtual-clock";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const nodeRequire = createRequire(import.meta.url);
@@ -334,40 +334,6 @@ test.describe("optimize run loop", () => {
 // A node that stops answering: the production rate limiter drops a frame over
 // its quota without a reply, and each such submit used to hold the round.
 test.describe("optimize sweep against a silent node", () => {
-  /** Timers that fire only when advance() reaches them. */
-  const virtualClock = () => {
-    let time = 0;
-    let lastId = 0;
-    const timers = new Map<unknown, { at: number; fn: () => void }>();
-    const flush = () => new Promise<void>((r) => setImmediate(r));
-    return {
-      now: () => time,
-      setTimeout: (fn: () => void, ms: number) => {
-        timers.set(++lastId, { at: time + ms, fn });
-        return lastId;
-      },
-      clearTimeout: (id: unknown) => void timers.delete(id),
-      pending: () => timers.size,
-      flush,
-      advance: async (ms: number) => {
-        const end = time + ms;
-        await flush();
-        for (;;) {
-          const [next] = [...timers]
-            .filter(([, timer]) => timer.at <= end)
-            .sort(([, a], [, b]) => a.at - b.at);
-          if (!next) break;
-          const [id, { at, fn }] = next;
-          timers.delete(id);
-          time = at;
-          fn();
-          await flush();
-        }
-        time = end;
-      },
-    } satisfies SweepClock & Record<string, unknown>;
-  };
-
   type Answer = "ok" | "hang" | "reject" | number | Error;
   /** A round of `count`; `answer(n)`: the node's to submit n, a number in ms. */
   const sweep = (
