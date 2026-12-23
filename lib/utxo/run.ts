@@ -36,7 +36,7 @@ export type CombineOutcome =
  * Signs and sends a planned combine through runConsolidation and says how it
  * ended. What goes out is recorded transaction by transaction: its inputs stay
  * out of the next combine until the node stops listing them, and the KAS
- * history can name it. Never throws.
+ * history can name it. A run whose inputs cannot be stored stops. Never throws.
  */
 export async function runCombine({
   plan,
@@ -67,7 +67,8 @@ export async function runCombine({
   onProgress({ current: 1, total });
   log.stage = "combine:sign-submit";
 
-  // one write after the other; a failed one never stops the combine
+  // the history and the cache, one write after the other; a failed one never
+  // stops the combine
   let writes: Promise<unknown> = Promise.resolve();
   const record = (write: () => Promise<void>) => {
     writes = writes.then(write).catch((error: unknown) => {
@@ -95,17 +96,14 @@ export async function runCombine({
       ownerAddress,
       isCanceled,
       clock,
+      quarantine: (inputKeys, state) =>
+        addInFlight(networkId, ownerAddress, inputKeys, state),
       onTransaction: (next) => {
         const done = next.submitted + next.rejected + next.unconfirmed;
         // reported once per transaction, in the plan's order
         const part = parts[done - 1];
         if (next.rejected === result.rejected) {
           const at = Date.now();
-          const state =
-            next.unconfirmed > result.unconfirmed ? "unconfirmed" : "submitted";
-          record(() =>
-            addInFlight(networkId, ownerAddress, part.inputKeys, state, at),
-          );
           record(() =>
             addCombineRecord({
               txid: part.id,
@@ -165,7 +163,7 @@ export async function runCombine({
     ),
   } satisfies OptimizeRunLog);
 
-  // recorded before the outcome shows: a retry reads the in-flight inputs
+  // recorded before the outcome shows: the history and Home read them
   record(() => clearUtxoOverviewCache(networkId, ownerAddress));
   await writes;
 

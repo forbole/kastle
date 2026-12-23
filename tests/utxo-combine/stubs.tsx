@@ -95,6 +95,8 @@ export type HarnessState = {
   holdSignAt?: number;
   /** The user refuses on the Ledger. */
   refusesSign: boolean;
+  /** Session storage takes nothing more. */
+  isSessionFull: boolean;
   calls: {
     utxos: number;
     daa: number;
@@ -242,6 +244,7 @@ export function initStore(config: HarnessConfig) {
       ),
     ),
     refusesSign: false,
+    isSessionFull: false,
     calls: { utxos: 0, daa: 0, dates: 0, submit: 0, connect: 0 },
     signed: [],
     submitted: [],
@@ -521,6 +524,9 @@ export const storage = {
   },
   setItem: async (key: string, value: unknown) => {
     await turn();
+    if (state.isSessionFull && key.startsWith("session:")) {
+      throw new Error("Session storage quota bytes exceeded.");
+    }
     localStorage.setItem(key, JSON.stringify(value));
   },
   removeItem: async (key: string) => {

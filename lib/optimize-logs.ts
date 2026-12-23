@@ -100,19 +100,22 @@ export type OptimizeRunLog = {
   submitTimeouts?: number;
   feePaid?: string;
   cancelled?: boolean;
-  // why the run ended. "first-failure" and "failure-streak" are
-  // runConsolidation's stop rules; "error": a sign or reconnect failure threw
+  // why the run ended. "first-failure", "failure-streak" and
+  // "quarantine-failed" (the inputs of a sent transaction could not be stored)
+  // are runConsolidation's stop rules; "error": a sign or reconnect failure
+  // threw
   stopReason?:
     | "completed"
     | "cancelled"
     | "first-failure"
     | "failure-streak"
+    | "quarantine-failed"
     | "error";
   // describeRound's line, "· nothing paid" when nothing was
   summary?: string;
-  // the last rejection or lost connection, or SUBMIT_TIMEOUT_TEXT when the
-  // node did not answer; not the error that stopped the round when a later
-  // sign or reconnect failure ended it
+  // the last rejection, lost connection or failed quarantine, or
+  // SUBMIT_TIMEOUT_TEXT when the node did not answer; not the error that stopped
+  // the round when a later sign or reconnect failure ended it
   lastError?: string;
   // the run's whole duration, its slowest accepted submit, and the time it
   // spent holding submits back for the node's rate limiter

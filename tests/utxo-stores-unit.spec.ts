@@ -181,6 +181,81 @@ test.describe("in-flight inputs", () => {
     );
     expect(m.store.get("session:utxo-in-flight")).toEqual([]);
   });
+
+  test("an accepted input is dropped after 2 minutes, an unanswered one after 10", () => {
+    const sent = (state: "submitted" | "unconfirmed") => ({
+      key: state,
+      networkId: NET,
+      address: ME,
+      at: 1_000,
+      state,
+    });
+    const both = [sent("submitted"), sent("unconfirmed")];
+    const left = (age: number) =>
+      m.pruneInFlight(both, { now: 1_000 + age }).map(({ key }) => key);
+    expect(left(119_999)).toEqual(["submitted", "unconfirmed"]);
+    expect(left(120_000)).toEqual(["unconfirmed"]);
+    expect(left(599_999)).toEqual(["unconfirmed"]);
+    expect(left(600_000)).toEqual([]);
+  });
+
+  test("the 8,000 newest accepted inputs are kept, and every unanswered one", async () => {
+    const batch = (name: string, count: number) =>
+      Array.from({ length: count }, (_, i) => `${name}${i}`);
+    const old = batch("old", 5_000);
+    await m.addInFlight(NET, ME, batch("lost", 80), "unconfirmed", 1_000);
+    await m.addInFlight(NET, ME, [...old, "gone"], "submitted", 2_000);
+    await m.addInFlight(
+      NET,
+      "kaspa:other",
+      batch("b", 4_000),
+      "submitted",
+      3_000,
+    );
+    // stores this account's entries behind the other's newer ones
+    await m.settleInFlight(
+      NET,
+      ME,
+      new Set([...batch("lost", 80), ...old]),
+      3_000,
+    );
+    await m.addInFlight(NET, ME, batch("new", 80), "submitted", 4_000);
+
+    const mine = await m.readInFlight(NET, ME, 4_000);
+    const count = (name: string) =>
+      mine.filter((key) => key.startsWith(name)).length;
+    expect([count("lost"), count("old"), count("new")]).toEqual([
+      80, 3_920, 80,
+    ]);
+    // of the old ones, the last sent
+    expect(mine).not.toContain("old1079");
+    expect(mine).toContain("old1080");
+    expect(await m.readInFlight(NET, "kaspa:other", 4_000)).toHaveLength(4_000);
+  });
+
+  test("a full storage rejects with QuarantineError, and says why", async () => {
+    await m.addInFlight(NET, ME, ["a:0"], "submitted", 1_000);
+    const { set } = m.store;
+    m.store.set = () => {
+      throw new Error("Session storage quota bytes exceeded.");
+    };
+    const failed = await m
+      .addInFlight(NET, ME, ["b:0"], "submitted", 1_000)
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      )
+      .finally(() => {
+        m.store.set = set;
+      });
+    expect(failed).toBeInstanceOf(m.QuarantineError);
+    expect(String(failed)).toBe(
+      "QuarantineError: Could not store the UTXOs in use: Error: Session storage quota bytes exceeded.",
+    );
+    // what was there before stays, and the next write goes through
+    await m.addInFlight(NET, ME, ["c:0"], "submitted", 1_000);
+    expect(await m.readInFlight(NET, ME, 1_000)).toEqual(["a:0", "c:0"]);
+  });
 });
 
 test.describe("combine history", () => {

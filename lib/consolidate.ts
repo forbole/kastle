@@ -18,6 +18,7 @@ import {
   signAndSubmitBatch,
   UnsignedInputsError,
 } from "@/lib/wallet/transaction-batch";
+import type { InFlightState } from "@/lib/utxo/in-flight";
 import type { IWalletWithGetAddress } from "@/lib/wallet/wallet-interface";
 
 // Moved to lib/diagnostics.ts; re-exported so existing importers keep working.
@@ -475,8 +476,9 @@ export type ConsolidationProgress = {
   transactionIds: string[];
   // ids of the ones sent without an answer
   unconfirmedTransactionIds: string[];
-  // the text of the last rejection or lost connection, scrubbed and trimmed,
-  // or SUBMIT_TIMEOUT_TEXT when the last failure was a timeout
+  // the text of the last rejection, lost connection or failed quarantine,
+  // scrubbed and trimmed, or SUBMIT_TIMEOUT_TEXT when the last failure was a
+  // timeout
   lastError?: string;
   // the slowest accepted submit, and the time spent on the send interval
   slowestSubmitMs: number;
@@ -488,7 +490,10 @@ export type ConsolidationStop =
   // the first failure came before anything had landed
   | "first-failure"
   // MAX_CONSECUTIVE_FAILURES in a row
-  | "failure-streak";
+  | "failure-streak"
+  // the inputs of the last transaction sent could not be kept out of a later
+  // combine
+  | "quarantine-failed";
 
 export type ConsolidationResult = ConsolidationProgress & {
   // the round stopped on Cancel: transactions were left to send, or the one in
@@ -501,9 +506,9 @@ export type ConsolidationOutcome = "success" | "incomplete" | "cancelled-early";
 
 /**
  * What the user is told once the round ends. "success" only when at
- * least one transaction landed, none was rejected or left unconfirmed and the
- * round ran to the end; a cancel before anything was sent paid nothing and is
- * not a failure. An unconfirmed transaction may still pay its fee.
+ * least one transaction landed, none was rejected or left unconfirmed and no
+ * stop rule ended the round; a cancel before anything was sent paid nothing and
+ * is not a failure. An unconfirmed transaction may still pay its fee.
  */
 export function classifyConsolidation({
   submitted,
@@ -511,6 +516,7 @@ export function classifyConsolidation({
   unconfirmed = 0,
   cancelled,
   failed,
+  stopReason,
 }: {
   submitted: number;
   rejected: number;
@@ -518,13 +524,15 @@ export function classifyConsolidation({
   cancelled: boolean;
   // a signing failure stopped the round
   failed: boolean;
+  stopReason?: ConsolidationStop;
 }): ConsolidationOutcome {
   if (
     submitted > 0 &&
     rejected === 0 &&
     unconfirmed === 0 &&
     !cancelled &&
-    !failed
+    !failed &&
+    !stopReason
   ) {
     return "success";
   }
@@ -576,6 +584,9 @@ export function describeRound({
     ...(unconfirmed > 0 ? [`${unconfirmed} unconfirmed`] : []),
     ...(stopReason === "failure-streak"
       ? [`stopped after ${MAX_CONSECUTIVE_FAILURES} failures in a row`]
+      : []),
+    ...(stopReason === "quarantine-failed"
+      ? ["stopped: the UTXOs in use could not be stored"]
       : []),
     `fee paid ${feePaid} KAS`,
   ].join(" · ");
@@ -746,6 +757,11 @@ export function isUnknownSubmitOutcome(error: unknown): boolean {
  * since a transaction-wide refusal would only repeat on every remaining chunk,
  * and MAX_CONSECUTIVE_FAILURES in a row, since the node is not coming back.
  *
+ * `quarantine` stores the inputs of each transaction that went out, accepted or
+ * unanswered, before the next one is signed. When it rejects, a later combine
+ * could take them again, so nothing more is sent ("quarantine-failed"). The
+ * transaction itself went out and keeps its count.
+ *
  * Submits are spaced for the node's rate limiter (SUBMIT_MIN_INTERVAL_MS).
  * Every wait on the node (reconnect, spacing, answer) is bounded and ends
  * within CANCEL_POLL_MS of a cancel; only the signer is waited for as long as
@@ -764,11 +780,16 @@ export async function runConsolidation(
   {
     ownerAddress,
     isCanceled = () => false,
+    quarantine,
     onTransaction,
     clock = realClock,
   }: {
     ownerAddress: string;
     isCanceled?: () => boolean;
+    quarantine?: (
+      inputKeys: readonly string[],
+      state: InFlightState,
+    ) => Promise<void>;
     onTransaction?: (progress: ConsolidationProgress) => void;
     clock?: SweepClock;
   },
@@ -874,13 +895,14 @@ export async function runConsolidation(
         return signedTransaction;
       },
     };
-    const markSpent = () => {
-      progress.spentOutpoints = [
-        ...progress.spentOutpoints,
-        ...pending.transaction.inputs.map((input) =>
-          outpointKey(input.previousOutpoint),
-        ),
-      ];
+    // set once the transaction may have reached the node
+    let sent: { inputKeys: string[]; state: InFlightState } | undefined;
+    const markSpent = (state: InFlightState) => {
+      const inputKeys = pending.transaction.inputs.map((input) =>
+        outpointKey(input.previousOutpoint),
+      );
+      progress.spentOutpoints = [...progress.spentOutpoints, ...inputKeys];
+      sent = { inputKeys, state };
     };
     const markUnconfirmed = () => {
       progress.unconfirmed++;
@@ -888,14 +910,14 @@ export async function runConsolidation(
         ...progress.unconfirmedTransactionIds,
         pending.id,
       ];
-      markSpent();
+      markSpent("unconfirmed");
     };
     try {
       const ids = await signAndSubmitBatch([pending], markSigned, boundedRpc);
       progress.submitted++;
       progress.transactionIds = [...progress.transactionIds, ...ids];
       progress.feePaid += pending.feeAmount;
-      markSpent();
+      markSpent("submitted");
       failureStreak = 0;
     } catch (error) {
       if (error instanceof NotSentError) {
@@ -925,6 +947,14 @@ export async function runConsolidation(
         stopReason = "first-failure";
       } else if (!cancelled && failureStreak >= MAX_CONSECUTIVE_FAILURES) {
         stopReason = "failure-streak";
+      }
+    }
+    if (sent && quarantine) {
+      try {
+        await quarantine(sent.inputKeys, sent.state);
+      } catch (error) {
+        stopReason = "quarantine-failed";
+        progress.lastError = reportError(error);
       }
     }
     onTransaction?.({ ...progress });

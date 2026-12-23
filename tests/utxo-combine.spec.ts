@@ -347,6 +347,33 @@ test.describe("full tab", () => {
     expect((await state(page)).utxoCount).toBe(3);
   });
 
+  test("inputs that cannot be stored as in use stop the combine after the one that was sent", async ({
+    page,
+  }) => {
+    await open(page, { utxos: [{ count: 200, sompi: 1 * KAS }] });
+    await reviewAll(page);
+    await update(page, { isSessionFull: true });
+    await button(page, "Combine").click();
+    await expect(page.getByText("UTXOs not combined")).toBeVisible();
+    const { calls, signed, submitted } = await state(page);
+    expect([signed.length, calls.submit]).toEqual([1, 1]);
+    // it was sent: counted, and named in the history
+    expect((await combineRecords(page)).map(({ txid }) => txid)).toEqual([
+      submitted[0].id,
+    ]);
+    await button(page, "Copy logs").click();
+    expect(JSON.parse(await clipboard(page))).toMatchObject({
+      flow: "utxo-combine-combine",
+      stopReason: "quarantine-failed",
+      total: 3,
+      submitted: 1,
+      rejected: 0,
+      unconfirmed: 0,
+      lastError:
+        "QuarantineError: Could not store the UTXOs in use: Error: Session storage quota bytes exceeded.",
+    });
+  });
+
   test("a rejected first transaction ends the combine", async ({ page }) => {
     await open(page, {
       utxos: [{ count: 200, sompi: 1 * KAS }],

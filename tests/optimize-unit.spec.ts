@@ -152,6 +152,106 @@ test.describe("optimize run loop", () => {
     expect(result.cancelled).toBe(true);
   });
 
+  test("each transaction's inputs are stored before the next one is signed", async () => {
+    const log: string[] = [];
+    let n = 0;
+    const result = await runConsolidation(
+      planned(3),
+      {
+        ...owned,
+        signTx: async (tx: any) => (log.push(`sign ${tx.id}`), tx),
+      },
+      {
+        submitTransaction: async () => {
+          if (n++ === 1) throw new Error("WebSocket disconnected");
+          return { transactionId: `id${n}` };
+        },
+      } as any,
+      {
+        ...ownerOpts(),
+        quarantine: async (keys, state) => {
+          await new Promise((r) => setTimeout(r, 5));
+          log.push(`stored ${keys} ${state}`);
+        },
+      },
+    );
+    expect(log).toEqual([
+      "sign 0",
+      "stored tx0:0 submitted",
+      "sign 1",
+      "stored tx1:0 unconfirmed",
+      "sign 2",
+      "stored tx2:0 submitted",
+    ]);
+    expect(result).not.toHaveProperty("stopReason");
+  });
+
+  test("a rejected transaction has nothing to store", async () => {
+    const stored: string[] = [];
+    let n = 0;
+    await runConsolidation(
+      planned(3),
+      signer,
+      {
+        submitTransaction: async () => {
+          if (n++ === 1) throw new Error("orphan");
+          return { transactionId: `id${n}` };
+        },
+      } as any,
+      {
+        ...ownerOpts(),
+        quarantine: async (keys) => void stored.push(...keys),
+      },
+    );
+    expect(stored).toEqual(["tx0:0", "tx2:0"]);
+  });
+
+  test("inputs that cannot be stored stop the round; what was sent keeps its count", async () => {
+    for (const isAnswered of [true, false]) {
+      let submits = 0;
+      let signs = 0;
+      const reported: number[] = [];
+      const result = await runConsolidation(
+        planned(5),
+        { ...owned, signTx: async (tx: any) => (signs++, tx) },
+        {
+          submitTransaction: async () => {
+            if (++submits === 2 && !isAnswered) {
+              throw new Error("WebSocket disconnected");
+            }
+            return { transactionId: `id${submits}` };
+          },
+        } as any,
+        {
+          ...ownerOpts(),
+          quarantine: async () => {
+            if (submits === 2) {
+              throw new Error(`quota exceeded storing ${"ab".repeat(32)}:0`);
+            }
+          },
+          onTransaction: (p) => reported.push(p.submitted + p.unconfirmed),
+        },
+      );
+      expect([submits, signs]).toEqual([2, 2]);
+      expect(result).toMatchObject({
+        submitted: isAnswered ? 2 : 1,
+        unconfirmed: isAnswered ? 0 : 1,
+        rejected: 0,
+        cancelled: false,
+        stopReason: "quarantine-failed",
+        spentOutpoints: ["tx0:0", "tx1:0"],
+      });
+      expect(result.lastError).toMatch(/^Error: quota exceeded storing /);
+      expect(result.lastError).not.toContain("abab");
+      expect(String(result.feePaid)).toBe(isAnswered ? "2000" : "1000");
+      // the one that stopped it is reported too: the history names it
+      expect(reported).toEqual([1, 2]);
+      expect(classifyConsolidation({ ...result, failed: false })).toBe(
+        "incomplete",
+      );
+    }
+  });
+
   test("a cancel pressed during the last transaction is not a cancel", async () => {
     let calls = 0;
     const result = await runConsolidation(
@@ -752,6 +852,20 @@ test.describe("optimize diagnostics", () => {
         feePaid: "8.73",
       }),
     ).toBe("97 of 144 transactions sent · 47 rejected · fee paid 8.73 KAS");
+  });
+
+  test("summary says when the UTXOs in use could not be stored", () => {
+    expect(
+      describeRound({
+        submitted: 2,
+        rejected: 0,
+        total: 5,
+        feePaid: "0.2",
+        stopReason: "quarantine-failed",
+      }),
+    ).toBe(
+      "2 of 5 transactions sent · 0 rejected · stopped: the UTXOs in use could not be stored · fee paid 0.2 KAS",
+    );
   });
 
   test("summary names unconfirmed transactions and a failure streak", () => {
