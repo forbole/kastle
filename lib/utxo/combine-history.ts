@@ -41,6 +41,10 @@ export async function readCombineRecords(
   );
 }
 
+/** Calls back when any document changes the records. Returns how to stop. */
+export const watchCombineRecords = (onChange: () => void): (() => void) =>
+  storage.watch<CombineRecord[]>(KEY, () => onChange());
+
 /** What the history row of a combine reads. */
 export function combineRowExtras(
   combine: CombineRecord,

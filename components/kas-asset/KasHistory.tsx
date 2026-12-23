@@ -10,6 +10,7 @@ import {
   type CombineRecord,
   combineRowExtras,
   readCombineRecords,
+  watchCombineRecords,
 } from "@/lib/utxo/combine-history";
 import { HistoryList } from "@/ui/popup/history/HistoryList";
 import { historyDetailExtras } from "@/ui/popup/history/detailExtras";
@@ -49,15 +50,20 @@ export default function KasHistory() {
   useEffect(() => {
     if (!address) return;
     let isStale = false;
-    readCombineRecords(network, address).then(
-      (records) => {
-        if (isStale) return;
-        setCombines(new Map(records.map((record) => [record.txid, record])));
-      },
-      (error: unknown) => console.warn("Could not read the combines", error),
-    );
+    const read = () =>
+      void readCombineRecords(network, address).then(
+        (records) => {
+          if (isStale) return;
+          setCombines(new Map(records.map((record) => [record.txid, record])));
+        },
+        (error: unknown) => console.warn("Could not read the combines", error),
+      );
+    read();
+    // the full tab can record a combine after the history already shows it
+    const unwatch = watchCombineRecords(read);
     return () => {
       isStale = true;
+      unwatch();
     };
   }, [network, address, newest]);
 

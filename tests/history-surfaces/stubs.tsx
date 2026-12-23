@@ -10,7 +10,8 @@
 //   state=stall    EVM only: loadMore serves a cached page — no flag, no row
 //                  changes; window.__pagesRequested counts
 //   state=combine  KAS only: this wallet sent rows 1 and 2 as combines;
-//                  window.__combineReads counts the reads of its records
+//                  window.__combineReads counts the reads of its records;
+//                  combine-late: they are stored at window.__recordCombines()
 //   state=refresh  KAS only: row 0 starts pending; window.__finalize() lands
 //                  the refresh that finalizes it
 import { useState } from "react";
@@ -59,18 +60,34 @@ const combine = (n: number, combinedCount: number, amountSompi: string) => ({
   feeSompi: "274200",
   at: T,
 });
-const combineWindow = window as unknown as { __combineReads: number };
+const COMBINES = "local:utxo_combine_history";
+const combineWindow = window as unknown as {
+  __combineReads: number;
+  __combineWatchers: () => number;
+  __recordCombines: () => void;
+};
+const combineWatchers = new Set<() => void>();
+let areCombinesStored = state === "combine";
 combineWindow.__combineReads = 0;
+combineWindow.__combineWatchers = () => combineWatchers.size;
+combineWindow.__recordCombines = () => {
+  areCombinesStored = true;
+  combineWatchers.forEach((watcher) => watcher());
+};
 export const storage = {
   getItem: async (key: string) => {
-    if (key !== "local:utxo_combine_history") return null;
+    if (key !== COMBINES) return null;
     combineWindow.__combineReads++;
-    return state === "combine"
+    return areCombinesStored
       ? [combine(2, 7, "50000000000"), combine(3, 2, "10000274200")]
       : null;
   },
   setItem: async () => {},
-  watch: () => noop,
+  watch: (key: string, watcher: () => void) => {
+    if (key !== COMBINES) return noop;
+    combineWatchers.add(watcher);
+    return () => void combineWatchers.delete(watcher);
+  },
   defineItem: () => ({ getValue: async () => null, watch: () => noop }),
 };
 export const SighashType = {};

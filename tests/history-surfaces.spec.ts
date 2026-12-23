@@ -596,3 +596,34 @@ test("kas: what this wallet combined reads Combined UTXOs, with its fee", async 
   ).toBeLessThanOrEqual(2);
   expect(errors).toEqual([]);
 });
+
+test("kas: a combine recorded after its row is on screen renames it", async ({
+  page,
+}) => {
+  const errors = await open(page, "/kas", "state=combine-late");
+  const call = (name: string) =>
+    page.evaluate(
+      (n) => (window as unknown as Record<string, () => unknown>)[n](),
+      name,
+    );
+  const title = (row: number) =>
+    rowsOf(page).nth(row).locator(".col-start-1.row-start-1");
+  // what the chain data calls the two
+  await expect(title(1)).toHaveText(/^Received/);
+  await expect(page.getByText("Combined UTXOs")).toHaveCount(0);
+  expect(await call("__combineWatchers")).toBe(1);
+
+  // the full tab stores its records; the newest transaction stays the same one
+  await call("__recordCombines");
+  await expect(title(1)).toHaveText("Combined UTXOs");
+  await expect(title(2)).toHaveText("Combined UTXOs");
+  await expect(title(0)).toHaveText(/^Sent to /);
+
+  await page.evaluate(() =>
+    (
+      window as unknown as { __harnessNavigate: (to: string) => void }
+    ).__harnessNavigate("/krc20/KASPY"),
+  );
+  await expect.poll(() => call("__combineWatchers")).toBe(0);
+  expect(errors).toEqual([]);
+});
