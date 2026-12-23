@@ -1,5 +1,6 @@
 import { storage } from "wxt/storage";
 import type { HistoryRecord } from "@/lib/history/types";
+import { exclusiveBy } from "@/lib/utxo/exclusive";
 import { kasLabel, sompiToKas } from "@/lib/utxo/format";
 import type { HistoryRowExtras } from "@/ui/popup/history/HistoryRow";
 
@@ -22,18 +23,14 @@ export type CombineRecord = {
 
 const readAll = async () => (await storage.getItem<CombineRecord[]>(KEY)) ?? [];
 
-// read, change, write: one at a time, or two callers lose each other's record
-let queue: Promise<unknown> = Promise.resolve();
+const update = exclusiveBy("utxo-combine-history");
 
-export function addCombineRecord(record: CombineRecord): Promise<void> {
-  const run = queue.then(async () => {
+export const addCombineRecord = (record: CombineRecord): Promise<void> =>
+  update(async () => {
     const records = await readAll();
     if (records.some(({ txid }) => txid === record.txid)) return;
     await storage.setItem(KEY, [...records, record].slice(-MAX_RECORDS));
   });
-  queue = run.catch(() => undefined);
-  return run;
-}
 
 export async function readCombineRecords(
   networkId: string,

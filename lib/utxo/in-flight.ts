@@ -1,4 +1,5 @@
 import { storage } from "wxt/storage";
+import { exclusiveBy } from "@/lib/utxo/exclusive";
 
 const KEY = "session:utxo-in-flight";
 
@@ -32,13 +33,7 @@ export function pruneInFlight(
 
 const readAll = async () => (await storage.getItem<InFlightEntry[]>(KEY)) ?? [];
 
-// read, change, write: one at a time, or two callers lose each other's entries
-let queue: Promise<unknown> = Promise.resolve();
-function update<T>(change: () => Promise<T>): Promise<T> {
-  const run = queue.then(change);
-  queue = run.catch(() => undefined);
-  return run;
-}
+const update = exclusiveBy("utxo-in-flight");
 
 const isOf = (networkId: string, address: string) => (entry: InFlightEntry) =>
   entry.networkId === networkId && entry.address === address;

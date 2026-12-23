@@ -213,6 +213,118 @@ test.describe("combine history", () => {
   });
 });
 
+// The popup and a full tab: two instances of the modules on one storage.
+test.describe("two documents at once", () => {
+  let tab: UtxoModules;
+  test.beforeAll(async () => {
+    tab = await loadUtxoModules("utxo-stores-tab");
+    tab.store.get = (key) => m.store.get(key);
+    tab.store.set = (key, value) => {
+      m.store.set(key, value);
+      return tab.store;
+    };
+  });
+
+  const page = globalThis as { navigator?: unknown };
+  const real = Object.getOwnPropertyDescriptor(page, "navigator")!;
+  const setNavigator = (value: object) =>
+    Object.defineProperty(page, "navigator", { value, configurable: true });
+  test.afterEach(() => {
+    Object.defineProperty(page, "navigator", real);
+  });
+
+  /** Web Locks as the browser has them: one holder per name, whoever asks. */
+  const stubLocks = () => {
+    const log: string[] = [];
+    const last = new Map<string, Promise<unknown>>();
+    const request = (name: string, work: () => Promise<unknown>) => {
+      const run = (last.get(name) ?? Promise.resolve()).then(async () => {
+        log.push(`${name} taken`);
+        return work().finally(() => log.push(`${name} released`));
+      });
+      last.set(
+        name,
+        run.catch(() => undefined),
+      );
+      return run;
+    };
+    setNavigator({ locks: { request } });
+    return log;
+  };
+  const turns = (name: string, count: number) =>
+    Array.from({ length: count }, () => [
+      `${name} taken`,
+      `${name} released`,
+    ]).flat();
+
+  test("in-flight inputs: additions and a settlement take turns, none is lost", async () => {
+    await m.addInFlight(NET, "kaspa:other", ["x:0"], "submitted", 1_000);
+    const log = stubLocks();
+    await Promise.all([
+      m.addInFlight(NET, ME, ["a:0"], "submitted", 1_000),
+      tab.addInFlight(NET, ME, ["b:0"], "unconfirmed", 1_000),
+      tab.settleInFlight(NET, "kaspa:other", new Set(), 1_000),
+    ]);
+    expect(log).toEqual(turns("utxo-in-flight", 3));
+    expect((await m.readInFlight(NET, ME, 1_000)).sort()).toEqual([
+      "a:0",
+      "b:0",
+    ]);
+    expect(await m.readInFlight(NET, "kaspa:other", 1_000)).toEqual([]);
+  });
+
+  test("combine history: both records are kept", async () => {
+    const record = (txid: string) => ({
+      txid,
+      networkId: NET,
+      address: ME,
+      combinedCount: 2,
+      amountSompi: "1",
+      feeSompi: "1",
+      at: 1,
+    });
+    const log = stubLocks();
+    await Promise.all([
+      m.addCombineRecord(record("popup")),
+      tab.addCombineRecord(record("tab")),
+    ]);
+    expect(log).toEqual(turns("utxo-combine-history", 2));
+    expect(
+      (await m.readCombineRecords(NET, ME)).map(({ txid }) => txid).sort(),
+    ).toEqual(["popup", "tab"]);
+  });
+
+  test("a failed write lets the next one in, with the lock and without", async () => {
+    for (const setUp of [stubLocks, () => setNavigator({})]) {
+      m.store.clear();
+      setUp();
+      const cyclic: unknown[] = [];
+      cyclic.push(cyclic);
+      const [failed, kept] = await Promise.allSettled([
+        // cannot be stored: the stub storage refuses it like the browser's
+        m.addInFlight(NET, ME, [cyclic as never], "submitted", 1_000),
+        m.addInFlight(NET, ME, ["b:0"], "submitted", 1_000),
+      ]);
+      expect([failed.status, kept.status]).toEqual(["rejected", "fulfilled"]);
+      expect(await m.readInFlight(NET, ME, 1_000)).toEqual(["b:0"]);
+    }
+  });
+
+  test("without Web Locks one document still writes one at a time", async () => {
+    setNavigator({});
+    await Promise.all(
+      ["a:0", "b:0", "c:0"].map((key) =>
+        m.addInFlight(NET, ME, [key], "submitted", 1_000),
+      ),
+    );
+    expect((await m.readInFlight(NET, ME, 1_000)).sort()).toEqual([
+      "a:0",
+      "b:0",
+      "c:0",
+    ]);
+  });
+});
+
 test("done banner: set, read and cleared per key", () => {
   const key = m.doneBannerKey(NET, ME)!;
   expect(m.doneBannerKey(undefined, ME)).toBeUndefined();
