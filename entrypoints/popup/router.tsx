@@ -51,6 +51,7 @@ import SignTxConfirm from "@/components/screens/browser-api/kaspa/SignTxConfirm"
 import ConfirmMint from "@/components/screens/full-pages/ConfirmMint.tsx";
 import MintingToken from "@/components/screens/full-pages/MintingToken.tsx";
 import OptimizeFunds from "@/components/screens/full-pages/OptimizeFunds.tsx";
+import UtxoPage from "@/components/screens/full-pages/UtxoPage.tsx";
 import { TokenOperationFailed } from "@/components/screens/full-pages/TokenOperationFailed.tsx";
 import { TokenOperationSuccess } from "@/components/screens/full-pages/TokenOperationSuccess.tsx";
 import ConfirmDeploy from "@/components/screens/full-pages/ConfirmDeploy.tsx";
@@ -600,6 +601,7 @@ export const router = createHashRouter([
                 path: "optimize-funds",
                 element: <OptimizeFunds />,
               },
+              { path: "utxo", element: <UtxoPage /> },
               {
                 path: "token-operation-failed",
                 element: <TokenOperationFailed />,

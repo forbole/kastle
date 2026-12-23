@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Button from "@/ui/general/Button";
 import PageHeader from "@/ui/general/PageHeader";
 import SelectByAmountPopover, {
@@ -107,7 +107,7 @@ export default function UtxoListPage({
   );
   // The ref keeps an inline callback from firing the report on every render.
   const onSelectionChangeRef = useRef(onSelectionChange);
-  useEffect(() => {
+  useLayoutEffect(() => {
     onSelectionChangeRef.current = onSelectionChange;
   });
   const [lastClickedId, setLastClickedId] = useState<string | null>(null);
@@ -156,8 +156,10 @@ export default function UtxoListPage({
   // Reported by content: a parent that builds `groups` inline and stores the
   // reported ids would otherwise loop, as `selected` is then new every render.
   // `selectedIds` is a dependency too, so pruning a stale id always reports.
+  // Before paint: Review must not show enabled for ticks the parent has not
+  // seen yet.
   const selectedKey = JSON.stringify(selected.map((u) => u.id));
-  useEffect(() => {
+  useLayoutEffect(() => {
     onSelectionChangeRef.current?.(JSON.parse(selectedKey));
   }, [selectedKey, selectedIds]);
   const selectedSet = useMemo(
