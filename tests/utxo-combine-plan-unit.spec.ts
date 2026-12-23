@@ -2,7 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
-import init, { PrivateKey, payToAddressScript } from "@/wasm/core/kaspa";
+import init, {
+  PrivateKey,
+  payToAddressScript,
+  Transaction,
+  UtxoEntryReference,
+} from "@/wasm/core/kaspa";
 import type { IUtxoEntry } from "@/wasm/core/kaspa";
 import {
   classifyUtxoEntry,
@@ -54,6 +59,34 @@ const entry = (
     isCoinbase: false,
     ...extra,
   }) as unknown as IUtxoEntry;
+/** `flat` as getUtxosByAddresses answers it: the SDK's own UtxoEntryReference. */
+const rpcEntry = (flat: IUtxoEntry, covenantId?: string) => {
+  const input = {
+    previousOutpoint: flat.outpoint,
+    signatureScript: "",
+    sequence: 0n,
+    sigOpCount: 1,
+    utxo: flat as unknown as UtxoEntryReference,
+  };
+  const tx = JSON.parse(
+    new Transaction({
+      version: 0,
+      lockTime: 0n,
+      inputs: [input],
+      outputs: [],
+      subnetworkId: "00".repeat(20),
+      gas: 0n,
+      payload: "",
+    }).serializeToSafeJSON(),
+  );
+  // the SDK drops the id of a plain object, and keeps the one in its own JSON
+  tx.inputs[0].utxo.covenantId = covenantId ?? null;
+  const [{ utxo }] = Transaction.deserializeFromSafeJSON(
+    JSON.stringify(tx),
+  ).inputs;
+  expect(utxo).toBeInstanceOf(UtxoEntryReference);
+  return utxo as unknown as IUtxoEntry;
+};
 const equal = (count: number, amount = 206_040_000n) =>
   Array.from({ length: count }, () => entry(amount));
 const keysOf = (entries: readonly IUtxoEntry[]) =>
@@ -244,6 +277,14 @@ test.describe("planCombine", () => {
     expect(plan.parts[0].inputKeys.sort()).toEqual(keysOf(own).sort());
   });
 
+  test("token state in the node's own answer is never planned", async () => {
+    const own = equal(2).map((e) => rpcEntry(e));
+    const token = rpcEntry(entry(206_040_000n), "11".repeat(32));
+    const plan = await planCombine(argsFor([...own, token]));
+    expect(plan).toMatchObject({ inputCount: 2, dropped: 1 });
+    expect(plan.parts[0].inputKeys.sort()).toEqual(keysOf(own).sort());
+  });
+
   test("a coinbase is planned from 1,000 DAA scores deep", async () => {
     const own = equal(2);
     const at = (depth: bigint) =>
@@ -368,6 +409,15 @@ test.describe("classifyUtxoEntry", () => {
     expect(classify(token, { inUse: new Set(keysOf([token])) })).toBe(
       "unsupported",
     );
+  });
+
+  test("an RPC entry's covenant id is read from its inner entry", () => {
+    const token = rpcEntry(deep(100n), "11".repeat(32));
+    // the shape this is about: nothing on the reference itself
+    expect(token).not.toHaveProperty("covenantId");
+    expect(classify(token)).toBe("unsupported");
+    expect(classify(rpcEntry(deep(100n)))).toBe("available");
+    expect(classify(rpcEntry(deep(99n)))).toBe("pending");
   });
 
   test("without a DAA score neither maturing nor pending is told", () => {

@@ -182,6 +182,19 @@ export type UtxoStatus =
 const scriptHex = (address: string) =>
   payToAddressScript(address).script.toLowerCase();
 
+/**
+ * The covenant an entry is bound to, or null. A UtxoEntryReference, what
+ * getUtxosByAddresses answers with, has it on its inner entry only; a flat
+ * entry on itself.
+ */
+function covenantIdOf(entry: IUtxoEntry): string | null {
+  const { entry: inner, covenantId } = entry as {
+    entry?: { covenantId?: unknown };
+    covenantId?: unknown;
+  };
+  return covenantSelect.normalizedCovenantId(inner?.covenantId ?? covenantId);
+}
+
 /** Lowercased script hex of every address: the scripts this account's keys sign. */
 export function ownScriptSet(addresses: readonly string[]): Set<string> {
   return new Set(addresses.map(scriptHex));
@@ -203,13 +216,7 @@ export function classifyUtxoEntry(
     inUse?: ReadonlySet<string>;
   },
 ): UtxoStatus {
-  if (
-    covenantSelect.normalizedCovenantId(
-      (entry as { covenantId?: string }).covenantId,
-    )
-  ) {
-    return "unsupported";
-  }
+  if (covenantIdOf(entry)) return "unsupported";
   // hex case differs between sources (node JSON vs WASM): compare lowercased
   const script = entry.scriptPublicKey?.script?.toLowerCase();
   if (!script || !ownScripts.has(script)) return "unsupported";

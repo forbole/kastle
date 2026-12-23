@@ -205,7 +205,8 @@ const utxo = (
     scriptPublicKey: { version, script },
     blockDaaScore: BigInt(daa),
     isCoinbase,
-    ...(covenantId && { covenantId }),
+    // where a UtxoEntryReference has it
+    ...(covenantId && { entry: { covenantId } }),
   } as unknown as IUtxoEntry;
 };
 
