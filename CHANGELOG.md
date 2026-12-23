@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.65.0](https://github.com/forbole/kastle/compare/v2.64.2...v2.65.0) (2026-12-23)
+
+
+### Features
+
+* UTXO combining screens in ui/ (pure UI) ([#523](https://github.com/forbole/kastle/issues/523)) ([c1d6a1c](https://github.com/forbole/kastle/commit/c1d6a1c1d1e6892419b42662fc3de11c8646fa31))
+
 ## [2.64.2](https://github.com/forbole/kastle/compare/v2.64.1...v2.64.2) (2026-12-23)
 
 
