@@ -9,7 +9,7 @@ import { type AccountUtxo, toAccountUtxos } from "@/lib/utxo/rows";
 import type { IUtxoEntry, RpcClient } from "@/wasm/core/kaspa";
 
 // The balance moves a moment before the node's UTXO index does.
-const REFRESH_DELAY_MS = 1_500;
+export const BALANCE_SETTLE_MS = 1_500;
 // While a UTXO is pending or maturing: one message, to see it become available.
 const DAA_TICK_MS = 10_000;
 // One getDaaScoreTimestampEstimate answers this many scores in under a second.
@@ -34,12 +34,7 @@ export type FreshUtxos = NodeRead & {
  */
 export function useAccountUtxos({
   paused = false,
-  retryOnError = false,
-}: {
-  paused?: boolean;
-  /** Keep trying after a failed first read. */
-  retryOnError?: boolean;
-} = {}): {
+}: { paused?: boolean } = {}): {
   /** undefined until the first read answers. */
   rows?: AccountUtxo[];
   unsupportedCount: number;
@@ -103,7 +98,7 @@ export function useAccountUtxos({
     dedupingInterval: 5_000,
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
-    shouldRetryOnError: retryOnError,
+    shouldRetryOnError: false,
     isPaused: () => isPaused.current,
     // each read is a new list: comparing thousands of UTXOs says nothing more
     compare: Object.is,
@@ -159,7 +154,7 @@ export function useAccountUtxos({
     const timer = setTimeout(() => {
       seen.current = { address, balance };
       void mutate();
-    }, REFRESH_DELAY_MS);
+    }, BALANCE_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [address, balance, paused]);
 

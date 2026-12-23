@@ -10,19 +10,15 @@ import init from "@/wasm/core/kaspa";
 import wasmUrl from "@/assets/kaspa_bg.wasm?url";
 import UtxoPage from "@/components/screens/full-pages/UtxoPage";
 import UtxoCombine from "@/components/screens/UtxoCombine";
-import {
-  clearDoneBanner,
-  doneBannerKey,
-  useDoneBanner,
-} from "@/lib/utxo/done-banner";
-import UtxoBanner from "@/ui/popup/utxo/UtxoBanner";
+import UtxoHomeBanner from "@/components/dashboard/UtxoHomeBanner";
+import UtxoTab from "@/components/dashboard/UtxoTab";
+import { useUtxoOverview } from "@/hooks/utxo/useUtxoOverview";
 import {
   accountAddresses,
   getState,
   type HarnessConfig,
   type HarnessState,
   initStore,
-  NETWORK,
   update,
 } from "./stubs";
 
@@ -38,21 +34,16 @@ declare global {
   }
 }
 
+// Home around its UTXO pieces, which are the real ones.
 function Home() {
   const navigate = useNavigate();
-  const key = doneBannerKey(NETWORK, accountAddresses()[0])!;
-  const done = useDoneBanner(key);
+  const overview = useUtxoOverview();
   return (
     <>
       <h1>Home</h1>
       <button onClick={() => navigate("/utxo-combine")}>Combine small</button>
-      {done && (
-        <UtxoBanner
-          state="done"
-          {...done}
-          onClose={() => clearDoneBanner(key)}
-        />
-      )}
+      <UtxoHomeBanner overview={overview} onInfo={() => {}} />
+      <UtxoTab overview={overview} />
     </>
   );
 }

@@ -160,16 +160,39 @@ export function useRpcClientStateful() {
 export function useFeatureFlags() {
   return { isKcc20Enabled: true, isDotkEnabled: !dotkOff };
 }
+let settings: Record<string, unknown> = {
+  currency: "USD",
+  hideBalances: query.has("hidden"),
+  networkId: "mainnet",
+  utxoMode: query.has("utxoMode"),
+};
+const settingsListeners = new Set<() => void>();
+const subscribeSettings = (listener: () => void) => {
+  settingsListeners.add(listener);
+  return () => {
+    settingsListeners.delete(listener);
+  };
+};
 export function useSettings() {
   return [
-    {
-      currency: "USD",
-      hideBalances: query.has("hidden"),
-      networkId: "mainnet",
+    useSyncExternalStore(subscribeSettings, () => settings),
+    async (change: (prev: typeof settings) => typeof settings) => {
+      settings = change(settings);
+      settingsListeners.forEach((listener) => listener());
     },
-    async () => {},
-  ];
+  ] as const;
 }
+
+// UTXO entry points on Home (tests/utxo-home.spec.ts). utxo=<JSON>: what the
+// wallet knows of its UTXOs, unknown without it.
+const utxoOverview = query.has("utxo")
+  ? JSON.parse(query.get("utxo")!)
+  : undefined;
+export const useUtxoOverview = () => utxoOverview;
+export const openUtxoPage = async (options?: unknown) => {
+  const w = window as unknown as { __openedUtxo?: unknown[] };
+  (w.__openedUtxo ??= []).push(options ?? {});
+};
 export const explorerAddressLinks = {
   mainnet: "https://explorer.kaspa.org/addresses/",
 };

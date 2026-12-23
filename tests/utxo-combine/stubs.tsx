@@ -394,6 +394,10 @@ export function useExtensionUtils() {
   };
 }
 
+export function useSettings() {
+  return [{ hideBalances: false }, async () => {}] as const;
+}
+
 export function useKaspaPrice() {
   useStore();
   return { kaspaPrice: state.price };

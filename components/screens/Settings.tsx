@@ -15,7 +15,9 @@ import packageJson from "../../package.json";
 import CurrencySelection from "@/components/settings/CurrencySelection.tsx";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
 import { useCachedUtxoEntryCount } from "@/hooks/useKasFeeEstimate";
+import { useUtxoMode } from "@/hooks/utxo/useUtxoMode";
 import { openOptimizeFundsPage } from "@/lib/consolidate";
+import UtxoModeSettingRow from "@/ui/popup/utxo/UtxoModeSettingRow";
 
 export const explorerTxLinks = {
   [NetworkType.Mainnet]: "https://explorer.kaspa.org/txs/",
@@ -49,6 +51,7 @@ export default function Settings() {
   const [analyticsEnabled, setAnalyticsEnabled] = useState(true);
   const { account } = useWalletManager();
   const utxoEntryCount = useCachedUtxoEntryCount(account?.address);
+  const { isOn: isUtxoModeOn, setUtxoMode } = useUtxoMode();
 
   useEffect(() => {
     if (postHog) {
@@ -271,6 +274,11 @@ export default function Settings() {
           title="Experimental features"
           showChevron
           onClick={() => navigate("/dev-mode")}
+        />
+
+        <UtxoModeSettingRow
+          isOn={isUtxoModeOn}
+          onChange={(isOn) => void setUtxoMode(isOn)}
         />
       </div>
       <div className="mt-auto flex flex-col items-center gap-3 pt-2">

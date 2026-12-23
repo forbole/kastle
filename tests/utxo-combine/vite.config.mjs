@@ -18,6 +18,7 @@ const modules = {
   "hooks/useLedgerTransport": "useLedgerTransport",
   "lib/wallet/account-factory": "AccountFactory",
   "hooks/useExtensionUtils": "useExtensionUtils",
+  "hooks/useSettings": "useSettings",
   "hooks/useKaspaPrice": "useKaspaPrice",
   "hooks/useCurrencyValue": "useCurrencyValue",
   "lib/utxo/open-page": "openUtxoPage",

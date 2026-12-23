@@ -41,6 +41,11 @@ export type Settings = {
 
   evmL2ChainId?: Record<NetworkType, number | undefined>;
   isLegacyEvmAddressEnabled?: boolean;
+
+  // Home has a UTXO tab. Absent means off.
+  utxoMode?: boolean;
+  // The intro shows once, the first time UTXO mode is turned on.
+  utxoModeIntroSeen?: boolean;
 };
 
 export const RPC_URLS: Record<NetworkType, string[]> = {

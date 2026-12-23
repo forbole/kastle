@@ -29,13 +29,20 @@ import { Tooltip } from "react-tooltip";
 import Assets from "@/components/dashboard/Assets";
 import Names from "@/components/dashboard/Names";
 import NftList from "@/components/dashboard/NftList";
+import UtxoHomeBanner from "@/components/dashboard/UtxoHomeBanner";
+import UtxoSheet from "@/components/dashboard/UtxoSheet";
+import UtxoTab from "@/components/dashboard/UtxoTab";
 import useTotalBalance from "@/hooks/kasplex/useTotalBalance";
+import { useUtxoMode } from "@/hooks/utxo/useUtxoMode";
+import { useUtxoOverview } from "@/hooks/utxo/useUtxoOverview";
 import useCurrencyValue from "@/hooks/useCurrencyValue.ts";
 import usePortfolioPerformance from "@/hooks/usePortfolioPerformance";
 import HoverTooltip from "../HoverTooltip";
 import KNSText from "@/components/dashboard/KNSText.tsx";
 import AddressesMenu from "../dashboard/AddressesMenu";
 import ManageAssetsMenu from "@/ui/popup/dashboard/ManageAssetsMenu";
+
+const TABS = ["Assets", "NFT", "Names", "Text", "UTXO"] as const;
 
 export default function Dashboard() {
   const { keyringLock } = useKeyring();
@@ -51,8 +58,14 @@ export default function Dashboard() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isAddressesMenuOpen, setIsAddressesMenuOpen] = useState(false);
 
-  const tabs = ["Assets", "NFT", "Names", "Text"] as const;
-  const [activeTab, setActiveTab] = useState<(typeof tabs)[number]>("Assets");
+  const { isOn: isUtxoModeOn } = useUtxoMode();
+  const utxoOverview = useUtxoOverview();
+  const [isUtxoSheetOpen, setIsUtxoSheetOpen] = useState(false);
+
+  const tabs = TABS.filter((tab) => tab !== "UTXO" || isUtxoModeOn);
+  const [selectedTab, setActiveTab] = useState<(typeof TABS)[number]>("Assets");
+  // the UTXO tab goes away with UTXO mode
+  const activeTab = tabs.includes(selectedTab) ? selectedTab : "Assets";
   const segmenter = new Intl.Segmenter("en", { granularity: "grapheme" });
   const segments = Array.from(segmenter.segment(account?.name ?? ""));
   const shortAccountName =
@@ -82,7 +95,7 @@ export default function Dashboard() {
   const [mintHovered, setMintHovered] = useState(false);
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
       <div className="no-scrollbar relative flex w-full flex-1 flex-col overflow-y-scroll px-3">
         {/* Warning popup */}
         {showWarning && !dismissWarning && (
@@ -381,22 +394,31 @@ export default function Dashboard() {
           {/* Tabs */}
           <div className="flex w-full flex-col gap-2 text-lg">
             <div className="flex items-center font-semibold">
-              {tabs.map((tab, index) => (
-                <span
-                  key={index}
-                  className={twMerge(
-                    "cursor-pointer border-b-2 px-3 py-2",
-                    activeTab === tab
-                      ? "border-cyan-500 text-cyan-500"
-                      : "border-[#203C49]",
-                  )}
-                  onClick={() => setActiveTab(tab)}
-                >
-                  {tab}
-                </span>
-              ))}
+              {/* five tabs are wider than the popup: the row scrolls */}
+              <div className="no-scrollbar flex min-w-0 flex-1 overflow-x-auto">
+                {tabs.map((tab) => (
+                  <span
+                    key={tab}
+                    className={twMerge(
+                      "shrink-0 cursor-pointer whitespace-nowrap border-b-2 px-3 py-2",
+                      activeTab === tab
+                        ? "border-cyan-500 text-cyan-500"
+                        : "border-[#203C49]",
+                    )}
+                    onClick={(e) => {
+                      setActiveTab(tab);
+                      e.currentTarget.scrollIntoView({
+                        block: "nearest",
+                        inline: "nearest",
+                      });
+                    }}
+                  >
+                    {tab}
+                  </span>
+                ))}
+              </div>
               {/* Right end of the tab row: the dropdown anchors to this edge */}
-              <div className="ml-auto">
+              <div className="ml-auto shrink-0">
                 <ManageAssetsMenu
                   isVisible={activeTab === "Assets"}
                   onManageAssets={() => navigate("/manage-assets")}
@@ -404,15 +426,29 @@ export default function Dashboard() {
               </div>
             </div>
 
+            {(activeTab === "Assets" || activeTab === "UTXO") && (
+              <UtxoHomeBanner
+                overview={utxoOverview}
+                onInfo={() => setIsUtxoSheetOpen(true)}
+              />
+            )}
+
             {/* Tab Content */}
             {activeTab === "Assets" && <Assets />}
             {activeTab === "NFT" && <NftList />}
             {activeTab === "Names" && <Names />}
             {activeTab === "Text" && <KNSText />}
+            {activeTab === "UTXO" && <UtxoTab overview={utxoOverview} />}
           </div>
         </div>
       </div>
       <BottomNav />
+      {/* last, so it covers the bottom navigation too */}
+      <UtxoSheet
+        isOpen={isUtxoSheetOpen}
+        onClose={() => setIsUtxoSheetOpen(false)}
+        overview={utxoOverview}
+      />
     </div>
   );
 }

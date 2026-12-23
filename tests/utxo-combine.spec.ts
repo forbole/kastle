@@ -638,10 +638,60 @@ test.describe("popup", () => {
   /** From Home to the review, as the banner does it. */
   async function openReview(page: Page, config: HarnessConfig) {
     const errors = await open(page, config, "/dashboard");
+    // Home has read the UTXOs
+    await expect(page.getByText(/^\d+ UTXOs · /)).toBeVisible();
     await button(page, "Combine small").click();
     await expect(button(page, "Combine")).toBeEnabled();
     return errors;
   }
+
+  test("Home offers the combine, and stops once it is done", async ({
+    page,
+  }) => {
+    const errors = await open(
+      page,
+      { utxos: [{ count: 100, sompi: 0.5 * KAS }] },
+      "/dashboard",
+    );
+    await expect(page.getByText("Combine 100 small UTXOs")).toBeVisible();
+    await expect(page.getByText("100 UTXOs · 50.00 KAS")).toBeVisible();
+    await button(page, "Combine").click();
+    await expect(page.getByText("100 small UTXOs into 2")).toBeVisible();
+    await button(page, "Combine").click();
+    await expect(page.getByText("100 UTXOs combined into 2")).toBeVisible();
+    await expect(page.getByText(/^2 UTXOs · 49\.\d+ KAS$/)).toBeVisible();
+    await button(page, "Done").click();
+    await expect(page.getByText("Send fees lowered")).toHaveCount(0);
+    await expect(page.getByText("Lower your send fees")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("Home reads the node again only when the balance changes", async ({
+    page,
+  }) => {
+    await open(
+      page,
+      { utxos: [{ count: 100, sompi: 0.5 * KAS }] },
+      "/dashboard",
+    );
+    const offer = page.getByText("Combine 100 small UTXOs");
+    await expect(offer).toBeVisible();
+    expect((await state(page)).calls.utxos).toBe(1);
+
+    // the next open of the popup: from storage
+    await page.reload();
+    await expect(offer).toBeVisible();
+    await page.waitForTimeout(2_000);
+    expect((await state(page)).calls.utxos).toBe(0);
+
+    // half of it is spent elsewhere: a send no longer costs that much
+    await page.evaluate(() =>
+      window.__utxo.update({ utxos: window.__utxo.state().utxos.slice(50) }),
+    );
+    await expect(page.getByText("50 UTXOs · 25.00 KAS")).toBeVisible();
+    await expect(offer).toHaveCount(0);
+    expect((await state(page)).calls.utxos).toBe(1);
+  });
 
   test("the review shows the small UTXOs of the account's own address", async ({
     page,
@@ -666,8 +716,8 @@ test.describe("popup", () => {
     expect((await state(page)).openedUtxoPages).toEqual([
       { select: "small", raw: true },
     ]);
-    // one read, to plan
-    expect((await state(page)).calls.utxos).toBe(1);
+    // one read by Home, one to plan
+    expect((await state(page)).calls.utxos).toBe(2);
     await button(page, "Back").click();
     await expect(home(page)).toBeVisible();
   });
