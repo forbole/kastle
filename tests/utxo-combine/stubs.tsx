@@ -33,8 +33,6 @@ export type UtxoGroup = {
 
 /** What a test sets before the page loads. */
 export type HarnessConfig = {
-  view?: "tab" | "popup";
-  route?: string;
   utxos?: UtxoGroup[];
   isLegacy?: boolean;
   isLedger?: boolean;
@@ -45,6 +43,7 @@ export type HarnessConfig = {
 };
 
 export type NodeBehaviour = {
+  /** The client's own socket. The app's context does not follow it. */
   isConnected: boolean;
   /** Every getUtxosByAddresses rejects. */
   failsReads: boolean;
@@ -208,7 +207,7 @@ const rpcClient = {
   },
   getUtxosByAddresses: async (addresses: string[]) => {
     state.calls.utxos++;
-    if (state.node.failsReads) {
+    if (state.node.failsReads || !state.node.isConnected) {
       throw new Error(`stub node: request timed out for ${addresses[0]}`);
     }
     const asked = new Set(addresses);
@@ -267,11 +266,7 @@ const rpcClient = {
 
 export function useRpcClientStateful() {
   useStore();
-  return {
-    rpcClient,
-    networkId: NETWORK,
-    isConnected: state.node.isConnected,
-  };
+  return { rpcClient, networkId: NETWORK, isConnected: true };
 }
 
 // fresh objects every render, like the real provider

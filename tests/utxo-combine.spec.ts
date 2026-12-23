@@ -57,7 +57,7 @@ test.beforeAll(async () => {
 test.afterAll(() => server?.close());
 
 /** Opens the harness; the returned list fills with uncaught page errors. */
-async function open(page: Page, config: HarnessConfig) {
+async function open(page: Page, config: HarnessConfig, route = "/utxo") {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript((value) => {
@@ -70,7 +70,7 @@ async function open(page: Page, config: HarnessConfig) {
       },
     });
   }, config);
-  await page.goto(base);
+  await page.goto(`${base}/?route=${encodeURIComponent(route)}`);
   return errors;
 }
 
@@ -593,5 +593,218 @@ test.describe("full tab", () => {
       "true",
     );
     await expect(selectAll(single)).toHaveCount(0);
+  });
+
+  test("?select=small&raw=1 opens the review of the small UTXOs with the raw transaction", async ({
+    page,
+  }) => {
+    const errors = await open(
+      page,
+      {
+        isLegacy: true,
+        utxos: [
+          { count: 3, sompi: 0.4 * KAS },
+          // not small, and not on the account's own address
+          { count: 2, sompi: 1 * KAS },
+          { count: 2, sompi: 0.2 * KAS, key: 1 },
+        ],
+      },
+      "/utxo?select=small&raw=1",
+    );
+    await expect(page.getByText("3 UTXOs into 1")).toBeVisible();
+    await expect(page.getByText("Inputs (3)")).toBeVisible();
+    await button(page, "Copy raw transaction").click();
+    const raw = JSON.parse(await clipboard(page));
+    expect(raw.inputs).toHaveLength(3);
+    expect(raw.outputs).toHaveLength(1);
+
+    await button(page, "Back").click();
+    await expect(page.getByText("3 UTXOs selected")).toBeVisible();
+    await expect(page.getByText("1.20 KAS · ≈ $0.60")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("popup", () => {
+  const SMALL = { count: 12, sompi: 0.25 * KAS };
+  const NOT_COMBINED = "UTXOs not combined";
+  // a failure is announced as an alert
+  const pill = (page: Page, text: string) =>
+    page
+      .getByRole(text === NOT_COMBINED ? "alert" : "status")
+      .filter({ hasText: text });
+  const home = (page: Page) => page.getByRole("heading", { name: "Home" });
+
+  /** From Home to the review, as the banner does it. */
+  async function openReview(page: Page, config: HarnessConfig) {
+    const errors = await open(page, config, "/dashboard");
+    await button(page, "Combine small").click();
+    await expect(button(page, "Combine")).toBeEnabled();
+    return errors;
+  }
+
+  test("the review shows the small UTXOs of the account's own address", async ({
+    page,
+  }) => {
+    await openReview(page, {
+      isLegacy: true,
+      utxos: [
+        SMALL,
+        { count: 3, sompi: 1 * KAS },
+        { count: 5, sompi: 0.1 * KAS, key: 2 },
+      ],
+    });
+    await expect(
+      page.getByText("12 small UTXOs into 1", { exact: true }),
+    ).toBeVisible();
+    await expect(summary(page, "Amount")).toContainText("3.00 KAS");
+    // the wallet's count has every address in it
+    await expect(summary(page, "UTXOs in wallet")).toContainText("20 → 9");
+    await expect(page.getByText("links these addresses")).toHaveCount(0);
+
+    await button(page, "Raw Details").click();
+    expect((await state(page)).openedUtxoPages).toEqual([
+      { select: "small", raw: true },
+    ]);
+    // one read, to plan
+    expect((await state(page)).calls.utxos).toBe(1);
+    await button(page, "Back").click();
+    await expect(home(page)).toBeVisible();
+  });
+
+  test("a combine ends on Home, with the pill and the done banner", async ({
+    page,
+  }) => {
+    const errors = await openReview(page, { utxos: [SMALL] });
+    await button(page, "Combine").click();
+    await expect(pill(page, "Combined 12 UTXOs into 1")).toBeVisible();
+    await expect(home(page)).toBeVisible();
+    await expect(page.getByText("12 UTXOs combined into 1")).toBeVisible();
+    await button(page, "View TX").click();
+    const { openedTabs, submitted } = await state(page);
+    expect(openedTabs).toEqual([
+      `https://explorer.kaspa.org/txs/${submitted[0].id}`,
+    ]);
+    expect((await combineRecords(page)).map(({ txid }) => txid)).toEqual([
+      submitted[0].id,
+    ]);
+
+    // it is about the combine that just ran: not there at the next open
+    await page.reload();
+    await expect(home(page)).toBeVisible();
+    await expect(page.getByText("Send fees lowered")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("Done clears the done banner", async ({ page }) => {
+    await openReview(page, { utxos: [SMALL] });
+    await button(page, "Combine").click();
+    await expect(page.getByText("Send fees lowered")).toBeVisible();
+    await button(page, "Done").click();
+    await expect(page.getByText("Send fees lowered")).toHaveCount(0);
+  });
+
+  test("a failed combine ends on Home with a pill that stays until closed", async ({
+    page,
+  }) => {
+    await openReview(page, { utxos: [SMALL], node: { rejectAt: 1 } });
+    await button(page, "Combine").click();
+    await expect(home(page)).toBeVisible();
+    await expect(pill(page, NOT_COMBINED)).toBeVisible();
+    await expect(page.getByText("Send fees lowered")).toHaveCount(0);
+
+    await page.waitForTimeout(6_500);
+    await button(page, "Close").click();
+    await expect(pill(page, NOT_COMBINED)).toHaveCount(0, { timeout: 500 });
+
+    // the next try starts without the pill of the last one
+    await update(page, { node: { failsReads: true } });
+    await button(page, "Combine small").click();
+    await expect(pill(page, NOT_COMBINED)).toBeVisible();
+    await update(page, { node: { failsReads: false } });
+    await button(page, "Combine small").click();
+    await expect(button(page, "Combine")).toBeEnabled();
+    await expect(pill(page, NOT_COMBINED)).toHaveCount(0);
+  });
+
+  test("fewer than two small UTXOs: straight back Home, nothing to say", async ({
+    page,
+  }) => {
+    await open(
+      page,
+      {
+        utxos: [
+          { count: 1, sompi: 0.2 * KAS },
+          { count: 3, sompi: 1 * KAS },
+        ],
+      },
+      "/utxo-combine",
+    );
+    await expect(home(page)).toBeVisible();
+    await expect(pill(page, NOT_COMBINED)).toHaveCount(0);
+  });
+
+  test("small UTXOs worth less than their fee: Home, not combined", async ({
+    page,
+  }) => {
+    await open(page, { utxos: [{ count: 3, sompi: 50_000 }] }, "/utxo-combine");
+    await expect(home(page)).toBeVisible();
+    await expect(pill(page, NOT_COMBINED)).toBeVisible();
+  });
+
+  test("Back during a combine returns to the review, Close to Home; neither opens a tab", async ({
+    page,
+  }) => {
+    await openReview(page, { utxos: [SMALL] });
+    await update(page, { holdSignAt: 1 });
+    await button(page, "Combine").click();
+    await expect(button(page, "Combining…")).toBeDisabled();
+    // a new tab would close the popup, and the combine with it
+    await button(page, "Raw Details").click();
+    await button(page, "Back").click();
+    await update(page, { holdSignAt: undefined });
+    await expect(button(page, "Combine")).toBeEnabled();
+    expect((await state(page)).openedUtxoPages).toEqual([]);
+
+    await update(page, { holdSignAt: 2 });
+    await button(page, "Combine").click();
+    await expect.poll(async () => (await state(page)).signed.length).toBe(2);
+    await button(page, "Close").click();
+    await update(page, { holdSignAt: undefined });
+    await expect(home(page)).toBeVisible();
+    await expect(pill(page, NOT_COMBINED)).toHaveCount(0);
+    expect((await state(page)).calls.submit).toBe(0);
+  });
+
+  test("Ledger: connect first, then the approvals it will ask for", async ({
+    page,
+  }) => {
+    await open(
+      page,
+      {
+        isLedger: true,
+        isLedgerConnected: false,
+        utxos: [{ count: 100, sompi: 0.5 * KAS }],
+      },
+      "/dashboard",
+    );
+    await button(page, "Combine small").click();
+    await expect(page.getByTestId("ledger-connect")).toBeVisible();
+    await button(page, "Back").click();
+    await expect(home(page)).toBeVisible();
+
+    await button(page, "Combine small").click();
+    await expect(page.getByTestId("ledger-connect")).toBeVisible();
+    await update(page, { isLedgerConnected: true });
+    await expect(
+      page.getByText("2 transactions · 2 approvals on your Ledger"),
+    ).toBeVisible();
+    await button(page, "Combine").click();
+    await expect(pill(page, "Combined 100 UTXOs into 2")).toBeVisible();
+    await button(page, "View TX").click();
+    const [own] = await addresses(page);
+    expect((await state(page)).openedTabs).toEqual([
+      `https://explorer.kaspa.org/addresses/${own}`,
+    ]);
   });
 });

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import LedgerConnectForSign from "@/components/screens/ledger-connect/LedgerConnectForSign";
 import Splash from "@/components/screens/Splash";
 import useExtensionUtils from "@/hooks/useExtensionUtils";
@@ -14,7 +15,7 @@ import {
   toCombineSummary,
   toRawDetails,
 } from "@/lib/utxo/review";
-import { toUtxoGroups } from "@/lib/utxo/rows";
+import { smallAvailable, toUtxoGroups } from "@/lib/utxo/rows";
 import type { UtxoSort } from "@/ui/full-page/utxo/SortPopover";
 import UtxoListPage from "@/ui/full-page/utxo/UtxoListPage";
 import UtxoResultPage from "@/ui/full-page/utxo/UtxoResultPage";
@@ -24,8 +25,10 @@ const ESTIMATE_DELAY_MS = 300;
 
 type View =
   | { kind: "list" }
-  // the list, while the ticked UTXOs are read again and planned
-  | { kind: "planning" }
+  // opened for the review of the small UTXOs: waits for the first read
+  | { kind: "opening" }
+  // the chosen UTXOs are read again and planned
+  | { kind: "planning"; isOpening: boolean }
   // the combine runs here too: the button shows it
   | { kind: "review" }
   | {
@@ -47,13 +50,19 @@ export default function UtxoPage() {
   const { networkId } = useRpcClientStateful();
   const { reopenPopup } = useExtensionUtils();
   const format = useUtxoFormat();
-  const [view, setView] = useState<View>({ kind: "list" });
+  // ?select=small&raw=1: "Raw Details" of the popup's review
+  const [query] = useSearchParams();
+  const [view, setView] = useState<View>({
+    kind: query.get("select") === "small" ? "opening" : "list",
+  });
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [sort, setSort] = useState<UtxoSort>();
 
   // no reads of its own away from the list: a combine shares the node's rate
   // limit, and the review must not change under the user
-  const utxos = useAccountUtxos({ paused: view.kind !== "list" });
+  const utxos = useAccountUtxos({
+    paused: view.kind !== "list" && view.kind !== "opening",
+  });
   const flow = useCombineFlow("tab", utxos);
   const { rows, entries, inUse, virtualDaaScore } = utxos;
 
@@ -104,7 +113,7 @@ export default function UtxoPage() {
   );
 
   const review = async (ids: readonly string[] | "small") => {
-    setView({ kind: "planning" });
+    setView({ kind: "planning", isOpening: view.kind === "opening" });
     const result = await flow.prepare(ids);
     if (result.kind === "stale") return;
     if (result.kind === "failed") {
@@ -113,6 +122,13 @@ export default function UtxoPage() {
     // too few left, or the fee is above the amount: the list says so itself
     setView({ kind: result.kind === "ready" ? "review" : "list" });
   };
+
+  useEffect(() => {
+    if (view.kind !== "opening" || !rows || !address || !flow.isReady) return;
+    // what Back shows ticked, and what a retry plans
+    setSelectedIds(smallAvailable(rows, address).map(({ id }) => id));
+    void review("small");
+  }, [view, rows, address, flow.isReady]);
 
   const isClosing = useRef(false);
   const combine = async () => {
@@ -218,6 +234,7 @@ export default function UtxoPage() {
           selectedCount={plan.inputCount}
           resultCount={plan.resultCount}
           rawDetails={rawDetails}
+          isRawDetailsInitiallyOpen={query.get("raw") === "1"}
           ledger={
             flow.isLedger
               ? { transactionCount, approvalCount: transactionCount }
@@ -249,6 +266,10 @@ export default function UtxoPage() {
   }
 
   const isPlanning = view.kind === "planning";
+  if (view.kind === "opening" || (isPlanning && view.isOpening)) {
+    return <Splash />;
+  }
+
   const isEstimating = isPlanning || estimate === "running";
   const isTooHigh = !isEstimating && estimate === "too-high";
   return (

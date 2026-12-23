@@ -1,16 +1,28 @@
 import { createRoot } from "react-dom/client";
-import { Toaster } from "react-hot-toast";
-import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import {
+  createMemoryRouter,
+  RouterProvider,
+  useNavigate,
+} from "react-router-dom";
 import "@/entrypoints/main.css";
+import PopupLayout from "@/components/layouts/PopupLayout";
 import init from "@/wasm/core/kaspa";
 import wasmUrl from "@/assets/kaspa_bg.wasm?url";
 import UtxoPage from "@/components/screens/full-pages/UtxoPage";
+import UtxoCombine from "@/components/screens/UtxoCombine";
+import {
+  clearDoneBanner,
+  doneBannerKey,
+  useDoneBanner,
+} from "@/lib/utxo/done-banner";
+import UtxoBanner from "@/ui/popup/utxo/UtxoBanner";
 import {
   accountAddresses,
   getState,
   type HarnessConfig,
   type HarnessState,
   initStore,
+  NETWORK,
   update,
 } from "./stubs";
 
@@ -24,6 +36,25 @@ declare global {
       update: typeof update;
     };
   }
+}
+
+function Home() {
+  const navigate = useNavigate();
+  const key = doneBannerKey(NETWORK, accountAddresses()[0])!;
+  const done = useDoneBanner(key);
+  return (
+    <>
+      <h1>Home</h1>
+      <button onClick={() => navigate("/utxo-combine")}>Combine small</button>
+      {done && (
+        <UtxoBanner
+          state="done"
+          {...done}
+          onClose={() => clearDoneBanner(key)}
+        />
+      )}
+    </>
+  );
 }
 
 (async () => {
@@ -43,14 +74,22 @@ declare global {
   };
   window.__utxo = { addresses: accountAddresses(), state: getState, update };
 
+  // ?route=: where the page opens
+  const route = new URLSearchParams(location.search).get("route") ?? "/utxo";
   const router = createMemoryRouter(
-    [{ path: "/utxo", element: <UtxoPage /> }],
-    { initialEntries: [config.route ?? "/utxo"] },
+    [
+      { path: "/utxo", element: <UtxoPage /> },
+      {
+        element: <PopupLayout />,
+        children: [
+          { path: "/dashboard", element: <Home /> },
+          { path: "/utxo-combine", element: <UtxoCombine /> },
+        ],
+      },
+    ],
+    { initialEntries: [route] },
   );
   createRoot(document.getElementById("root")!).render(
-    <>
-      <RouterProvider router={router} />
-      <Toaster position="top-center" />
-    </>,
+    <RouterProvider router={router} />,
   );
 })();
