@@ -55,6 +55,7 @@ const FRAGMENTED: Partial<UtxoOverview> = {
   utxoCount: 52,
   totalSompi: "32115420000000",
   smallCount: 48,
+  isSmallCombinable: true,
   showBanner: true,
 };
 
@@ -174,11 +175,29 @@ test("the sheet's Combine now: the popup's review, or the full tab with fewer th
 
   await open(page, {
     route: "/utxo-mode-intro",
-    utxo: { ...FRAGMENTED, smallCount: 1, showBanner: false },
+    utxo: {
+      ...FRAGMENTED,
+      smallCount: 1,
+      isSmallCombinable: false,
+      showBanner: false,
+    },
   });
   await button(page, "What is a UTXO?").click();
   await button(page, "Combine now").click();
   expect(await openedFullTabs(page)).toEqual([{}]);
+});
+
+test("the sheet's Combine now with small UTXOs worth less than their fee: the full tab, not the popup's review", async ({
+  page,
+}) => {
+  await open(page, {
+    route: "/utxo-mode-intro",
+    utxo: { ...FRAGMENTED, isSmallCombinable: false, showBanner: false },
+  });
+  await button(page, "What is a UTXO?").click();
+  await button(page, "Combine now").click();
+  await expect.poll(() => openedFullTabs(page)).toEqual([{}]);
+  await expect(landed(page)).toHaveCount(0);
 });
 
 test("UTXO mode turned on in the sheet: the intro shows the first time only", async ({

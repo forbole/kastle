@@ -22,9 +22,10 @@ export default function UtxoSheet({
       isUtxoModeOn={isOn}
       onUtxoModeChange={(next) => void setUtxoMode(next)}
       onClose={onClose}
-      // the full tab says it itself when there is nothing to combine
+      // the full tab says it itself when there is nothing to combine, or when
+      // the small ones do not cover their fee
       onCombine={() =>
-        (overview?.smallCount ?? 0) >= 2
+        overview?.isSmallCombinable
           ? navigate("/utxo-combine")
           : void openUtxoPage()
       }
