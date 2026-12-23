@@ -51,6 +51,8 @@ export type HarnessConfig = {
   isPreFix?: boolean;
   isLedger?: boolean;
   isLedgerConnected?: boolean;
+  /** The app has not read its wallets yet: no account. */
+  isWalletLoading?: boolean;
   /** USD per KAS; 0: not known. */
   price?: number;
   node?: Partial<NodeBehaviour>;
@@ -63,6 +65,8 @@ export type NodeBehaviour = {
   failsReads: boolean;
   /** The next N do. */
   failNextReads?: number;
+  /** The first read finds only this many UTXOs: the others arrive after it. */
+  firstReadLists?: number;
   /** Rejects submit N. */
   rejectAt?: number;
   /** Never answers submit N or a later one, and lists its inputs for ever. */
@@ -88,6 +92,7 @@ export type HarnessState = {
   isLocked: boolean;
   isLedger: boolean;
   isLedgerConnected: boolean;
+  isWalletLoading: boolean;
   price: number;
   node: NodeBehaviour;
   utxos: IUtxoEntry[];
@@ -225,6 +230,7 @@ export function initStore(config: HarnessConfig) {
     isLocked: false,
     isLedger: config.isLedger ?? false,
     isLedgerConnected: config.isLedgerConnected ?? true,
+    isWalletLoading: config.isWalletLoading ?? false,
     price: config.price ?? 0.5,
     node: { isConnected: true, failsReads: false, ...config.node },
     utxos: (config.utxos ?? []).flatMap((group) =>
@@ -278,13 +284,22 @@ const rpcClient = {
   },
   getUtxosByAddresses: async (addresses: string[]) => {
     state.calls.utxos++;
-    const { failsReads, failNextReads = 0, isConnected } = state.node;
+    const {
+      failsReads,
+      failNextReads = 0,
+      isConnected,
+      firstReadLists = Infinity,
+    } = state.node;
     if (failNextReads > 0) state.node.failNextReads = failNextReads - 1;
     if (failsReads || failNextReads > 0 || !isConnected) {
       throw new Error(`stub node: request timed out for ${addresses[0]}`);
     }
     const asked = new Set(addresses);
-    return { entries: state.utxos.filter((e) => asked.has(String(e.address))) };
+    return {
+      entries: state.utxos
+        .slice(0, state.calls.utxos === 1 ? firstReadLists : undefined)
+        .filter((e) => asked.has(String(e.address))),
+    };
   },
   getDaaScoreTimestampEstimate: async ({
     daaScores,
@@ -344,6 +359,7 @@ export function useRpcClientStateful() {
 // fresh objects every render, like the real provider
 export function useWalletManager() {
   useStore();
+  if (state.isWalletLoading) return { addresses: [], kaspaBalances: {} };
   // the watched addresses follow the flag, like the real provider's
   const all = accountAddresses();
   const addresses = state.isLegacyFlag ? all : all.slice(0, 1);

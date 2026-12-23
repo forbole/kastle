@@ -67,7 +67,9 @@ export default function UtxoPage() {
   const { rows, entries, inUse, virtualDaaScore } = utxos;
 
   const address = account?.address;
-  const accountKey = `${networkId}:${address}`;
+  // undefined while the account or the network is still loading
+  const accountKey =
+    networkId && address ? `${networkId}:${address}` : undefined;
   // as of the latest render: a combine outlives the render that started it
   const currentKey = useRef(accountKey);
   currentKey.current = accountKey;
@@ -81,7 +83,13 @@ export default function UtxoPage() {
   // Another account or network: start over on its list. A running combine
   // finishes for the account it started with.
   useEffect(() => {
-    if (viewedKey.current !== accountKey && !flow.isRunning) showList();
+    if (viewedKey.current === undefined) {
+      // the first account to load is the one this page was opened for: its
+      // opening stands
+      viewedKey.current = accountKey;
+    } else if (viewedKey.current !== accountKey && !flow.isRunning) {
+      showList();
+    }
   }, [accountKey]);
 
   const { groups, totalUtxoCount, totalLabel } = useMemo(
@@ -120,12 +128,15 @@ export default function UtxoPage() {
       return setView({ kind: "error", logs: result.logs });
     }
     // too few left, or the fee is above the amount: the list says so itself
-    setView({ kind: result.kind === "ready" ? "review" : "list" });
+    if (result.kind !== "ready") return setView({ kind: "list" });
+    // what the review shows is what Back shows ticked, and what a retry plans
+    setSelectedIds(result.inputIds);
+    setView({ kind: "review" });
   };
 
   useEffect(() => {
     if (view.kind !== "opening" || !rows || !address || !flow.isReady) return;
-    // what Back shows ticked, and what a retry plans
+    // until there is a plan: what a retry plans when the planning fails
     setSelectedIds(smallAvailable(rows, address).map(({ id }) => id));
     void review("small");
   }, [view, rows, address, flow.isReady]);

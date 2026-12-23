@@ -569,6 +569,45 @@ test.describe("full tab", () => {
     await expect(page.getByText("1.20 KAS · ≈ $0.60")).toBeVisible();
     expect(errors).toEqual([]);
   });
+
+  test("?select=small&raw=1 opens the review also when the account loads after the page", async ({
+    page,
+  }) => {
+    const errors = await open(
+      page,
+      { isWalletLoading: true, utxos: [{ count: 3, sompi: 0.4 * KAS }] },
+      "/utxo?select=small&raw=1",
+    );
+    await expect(page.getByText("Opening the gates...")).toBeVisible();
+    await update(page, { isWalletLoading: false });
+    await expect(page.getByText("3 UTXOs into 1")).toBeVisible();
+    await expect(page.getByText("Inputs (3)")).toBeVisible();
+
+    // from here on another account is a switch: its list, nothing ticked
+    await update(page, { accountIndex: 1 });
+    await expect(page.getByText("No UTXOs yet")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("Back and Try again keep what the review showed, UTXOs that arrived before it included", async ({
+    page,
+  }) => {
+    await open(
+      page,
+      {
+        utxos: [{ count: 4, sompi: 0.4 * KAS }],
+        node: { firstReadLists: 2, rejectAt: 1 },
+      },
+      "/utxo?select=small",
+    );
+    await expect(page.getByText("4 UTXOs into 1")).toBeVisible();
+    await button(page, "Combine").click();
+    await expect(page.getByText("UTXOs not combined")).toBeVisible();
+    await button(page, "Try again").click();
+    await expect(page.getByText("4 UTXOs into 1")).toBeVisible();
+    await button(page, "Back").click();
+    await expect(page.getByText("4 UTXOs selected")).toBeVisible();
+  });
 });
 
 test.describe("popup", () => {

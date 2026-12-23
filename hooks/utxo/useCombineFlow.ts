@@ -22,7 +22,8 @@ import { type CombineOutcome, runCombine } from "@/lib/utxo/run";
 import { sompiToKaspaString, version } from "@/wasm/core/kaspa";
 
 export type PrepareResult =
-  | { kind: "ready" }
+  // inputIds: the UTXOs the plan spends
+  | { kind: "ready"; inputIds: string[] }
   // fewer than 2 of the selected UTXOs are left to combine
   | { kind: "too-few" }
   | { kind: "fee-exceeds" }
@@ -175,7 +176,10 @@ export function useCombineFlow(
         maturityUnknown: plan.maturityUnknown,
       } satisfies OptimizeRunLog);
       setPlanned({ plan, networkId, totalCount: fresh.rows.length, log });
-      return { kind: "ready" };
+      return {
+        kind: "ready",
+        inputIds: plan.parts.flatMap(({ inputKeys }) => inputKeys),
+      };
     } catch (error) {
       if (isStale()) return { kind: "stale" };
       const code = error instanceof ConsolidationError ? error.code : undefined;
