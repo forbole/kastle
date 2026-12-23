@@ -1,0 +1,255 @@
+import { expect, test } from "@playwright/test";
+import type { IUtxoEntry } from "@/wasm/core/kaspa";
+import { loadUtxoModules, type UtxoModules } from "./utxo-modules";
+
+let m: UtxoModules;
+test.beforeAll(async () => {
+  m = await loadUtxoModules("utxo-stores");
+});
+
+test.beforeEach(() => m.store.clear());
+
+const NET = "mainnet";
+const ME = "kaspa:me";
+
+test.describe("banner trigger", () => {
+  const show = (patch: object) =>
+    m.shouldShowCombineBanner({
+      smallCount: 2,
+      sendFeeSompi: 10_000_000n,
+      isSmallCombinable: true,
+      ...patch,
+    });
+
+  test("2 small UTXOs, a send fee of 0.1 KAS, and a combine that can be built", () => {
+    expect(show({})).toBe(true);
+    expect(show({ sendFeeSompi: 9_999_999n })).toBe(false);
+    expect(show({ smallCount: 1 })).toBe(false);
+    expect(show({ isSmallCombinable: false })).toBe(false);
+  });
+});
+
+test.describe("computeUtxoOverview", () => {
+  const KEY =
+    "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef";
+  const addressOf = (key: string) =>
+    new m.PrivateKey(key).toPublicKey().toAddress(NET).toString();
+  const wallet = (amounts: readonly bigint[], extra: object = {}) => {
+    const address = addressOf(KEY);
+    const entries = amounts.map((amount, i) => ({
+      address,
+      outpoint: {
+        transactionId: (i + 1).toString(16).padStart(64, "0"),
+        index: 0,
+      },
+      amount,
+      scriptPublicKey: m.payToAddressScript(address),
+      blockDaaScore: 1_000n,
+      isCoinbase: false,
+    })) as unknown as IUtxoEntry[];
+    const context = {
+      accountAddresses: [address],
+      networkId: NET,
+      virtualDaaScore: 1_000_000n,
+      inUse: [] as string[],
+      ...extra,
+    };
+    const { rows } = m.toAccountUtxos(entries, context);
+    return m.computeUtxoOverview({
+      ...context,
+      rows,
+      entries,
+      address,
+      balance: 12,
+      now: 5_000,
+    });
+  };
+
+  test("88 equal UTXOs send below 0.1 KAS, 89 do not", async () => {
+    const below = await wallet(Array(88).fill(50_000_000n));
+    expect(below).toMatchObject({
+      utxoCount: 88,
+      totalSompi: "4400000000",
+      smallCount: 88,
+      sendFeeSompi: "9889000",
+      isSmallCombinable: true,
+      showBanner: false,
+      balance: 12,
+      at: 5_000,
+    });
+    const above = await wallet(Array(89).fill(50_000_000n));
+    expect(above).toMatchObject({
+      sendFeeSompi: "10376800",
+      showBanner: true,
+    });
+  });
+
+  test("costly sends without 2 small UTXOs: no banner", async () => {
+    const overview = await wallet(Array(100).fill(500_000_000n));
+    expect(overview).toMatchObject({ smallCount: 0, showBanner: false });
+    expect(BigInt(overview.sendFeeSompi) > 10_000_000n).toBe(true);
+  });
+
+  test("small UTXOs that cost more than they hold: not offered", async () => {
+    const overview = await wallet([
+      ...Array(100).fill(500_000_000n),
+      100_000n,
+      100_000n,
+    ]);
+    expect(overview).toMatchObject({
+      smallCount: 2,
+      isSmallCombinable: false,
+      showBanner: false,
+    });
+  });
+
+  test("a balance below the fee, or none: fee 0", async () => {
+    for (const amounts of [[100_000n, 100_000n], []]) {
+      expect(await wallet(amounts)).toMatchObject({
+        utxoCount: amounts.length,
+        sendFeeSompi: "0",
+        showBanner: false,
+      });
+    }
+  });
+
+  test("UTXOs of a combine already sent count in the total only", async () => {
+    const key = `${"1".padStart(64, "0")}:0`;
+    const overview = await wallet(Array(89).fill(50_000_000n), {
+      inUse: [key],
+    });
+    expect(overview).toMatchObject({
+      utxoCount: 89,
+      smallCount: 88,
+      showBanner: false,
+    });
+  });
+
+  test("the cache is per network and address; fresh for 10 minutes at the same balance", async () => {
+    const overview = await wallet([50_000_000n]);
+    await m.writeUtxoOverviewCache(NET, ME, overview);
+    expect(await m.readUtxoOverviewCache(NET, ME)).toEqual(overview);
+    expect(await m.readUtxoOverviewCache(NET, "kaspa:other")).toBeUndefined();
+    expect(await m.readUtxoOverviewCache("testnet-10", ME)).toBeUndefined();
+    await m.clearUtxoOverviewCache(NET, ME);
+    expect(await m.readUtxoOverviewCache(NET, ME)).toBeUndefined();
+
+    expect(m.isOverviewFresh(overview, 12, 5_000 + 599_999)).toBe(true);
+    expect(m.isOverviewFresh(overview, 12, 5_000 + 600_000)).toBe(false);
+    expect(m.isOverviewFresh(overview, 11, 5_000)).toBe(false);
+  });
+});
+
+test.describe("in-flight inputs", () => {
+  test("added, read back, and scoped by network and address", async () => {
+    await m.addInFlight(NET, ME, ["a:0", "b:0"], "submitted", 1_000);
+    await m.addInFlight(NET, "kaspa:other", ["c:0"], "unconfirmed", 1_000);
+    expect(await m.readInFlight(NET, ME, 1_000)).toEqual(["a:0", "b:0"]);
+    expect(await m.readInFlight(NET, "kaspa:other", 1_000)).toEqual(["c:0"]);
+    expect(await m.readInFlight("testnet-10", ME, 1_000)).toEqual([]);
+  });
+
+  test("two transactions recorded at once are both kept; a repeat is one entry", async () => {
+    await Promise.all([
+      m.addInFlight(NET, ME, ["a:0"], "submitted", 1_000),
+      m.addInFlight(NET, ME, ["b:0"], "submitted", 1_000),
+      m.addInFlight(NET, ME, ["a:0"], "unconfirmed", 2_000),
+    ]);
+    expect((await m.readInFlight(NET, ME, 2_000)).sort()).toEqual([
+      "a:0",
+      "b:0",
+    ]);
+  });
+
+  test("dropped once the node no longer lists it", async () => {
+    await m.addInFlight(NET, ME, ["a:0", "b:0"], "submitted", 1_000);
+    await m.addInFlight(NET, "kaspa:other", ["c:0"], "submitted", 1_000);
+    expect(
+      await m.settleInFlight(NET, ME, new Set(["b:0", "x:0"]), 2_000),
+    ).toEqual(["b:0"]);
+    expect(await m.readInFlight(NET, ME, 2_000)).toEqual(["b:0"]);
+    // the list was this account's: it says nothing about another's inputs
+    expect(await m.readInFlight(NET, "kaspa:other", 2_000)).toEqual(["c:0"]);
+  });
+
+  test("dropped after 10 minutes", async () => {
+    await m.addInFlight(NET, ME, ["a:0"], "unconfirmed", 1_000);
+    expect(await m.readInFlight(NET, ME, 600_999)).toEqual(["a:0"]);
+    expect(await m.readInFlight(NET, ME, 601_000)).toEqual([]);
+    expect(await m.settleInFlight(NET, ME, new Set(["a:0"]), 601_000)).toEqual(
+      [],
+    );
+    expect(m.store.get("session:utxo-in-flight")).toEqual([]);
+  });
+});
+
+test.describe("combine history", () => {
+  const record = (txid: string, extra: object = {}) => ({
+    txid,
+    networkId: NET,
+    address: ME,
+    combinedCount: 3,
+    amountSompi: "3120000000",
+    feeSompi: "62000",
+    at: 1,
+    ...extra,
+  });
+
+  test("filtered by network and address, one record per txid", async () => {
+    await Promise.all([
+      m.addCombineRecord(record("t1")),
+      m.addCombineRecord(record("t1", { feeSompi: "1" })),
+      m.addCombineRecord(record("t2", { address: "kaspa:other" })),
+      m.addCombineRecord(record("t3", { networkId: "testnet-10" })),
+    ]);
+    expect(await m.readCombineRecords(NET, ME)).toEqual([record("t1")]);
+  });
+
+  test("the 100 newest are kept", async () => {
+    for (let i = 0; i < 103; i++) await m.addCombineRecord(record(`t${i}`));
+    const ids = (await m.readCombineRecords(NET, ME)).map((r) => r.txid);
+    expect(ids).toHaveLength(100);
+    expect([ids[0], ids[99]]).toEqual(["t3", "t102"]);
+  });
+});
+
+test("done banner: set, read and cleared per key", () => {
+  const key = m.doneBannerKey(NET, ME)!;
+  expect(m.doneBannerKey(undefined, ME)).toBeUndefined();
+  m.setDoneBanner(key, { combinedCount: 48, resultCount: 1 });
+  expect(m.readDoneBanner(key)).toEqual({ combinedCount: 48, resultCount: 1 });
+  expect(m.readDoneBanner("mainnet:kaspa:other")).toBeUndefined();
+  m.clearDoneBanner(key);
+  expect(m.readDoneBanner(key)).toBeUndefined();
+});
+
+test("openUtxoPage focuses an open list, and never reuses a tab for a review", async () => {
+  const calls: unknown[] = [];
+  const popup = "chrome-extension://id/popup.html";
+  let tabs = [{ id: 7, windowId: 2, url: `${popup}#/utxo` }];
+  const page = globalThis as any;
+  const before = page.browser;
+  page.browser = {
+    runtime: { getURL: (p: string) => `chrome-extension://id${p}` },
+    tabs: {
+      query: async () => tabs,
+      update: async (id: number) => void calls.push(["focus tab", id]),
+      create: async ({ url }: { url: string }) => void calls.push(url),
+    },
+    windows: { update: async (id: number) => void calls.push(["window", id]) },
+  };
+  try {
+    await m.openUtxoPage();
+    await m.openUtxoPage({ select: "small", raw: true });
+    tabs = [{ id: 8, windowId: 2, url: `${popup}#/utxo?select=small&raw=1` }];
+    await m.openUtxoPage();
+  } finally {
+    page.browser = before;
+  }
+  expect(calls).toEqual([
+    ["focus tab", 7],
+    ["window", 2],
+    `${popup}#/utxo?select=small&raw=1`,
+    `${popup}#/utxo`,
+  ]);
+});
