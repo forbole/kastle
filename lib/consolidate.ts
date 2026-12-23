@@ -641,20 +641,6 @@ export async function readUtxoEntries(
   );
 }
 
-/**
- * The entries a round may spend: read from the node (`readUtxoEntries`),
- * never the cached set, minus the inputs a previous round already submitted.
- */
-export async function loadLiveEntries(
-  read: () => Promise<readonly IUtxoEntry[]>,
-  spentOutpoints: readonly string[] = [],
-): Promise<IUtxoEntry[]> {
-  const spent = new Set(spentOutpoints);
-  return (await read()).filter(
-    (entry) => !spent.has(outpointKey(entry.outpoint)),
-  );
-}
-
 /** The timers a round waits on; tests pass a virtual one. */
 export type SweepClock = {
   now(): number;

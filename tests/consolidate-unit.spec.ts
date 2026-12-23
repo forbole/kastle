@@ -10,7 +10,6 @@ import init, {
 import type { IUtxoEntry, Transaction } from "@/wasm/core/kaspa";
 import {
   ConsolidationError,
-  loadLiveEntries,
   outpointKey,
   planCombine,
   readUtxoEntries,
@@ -313,16 +312,5 @@ test.describe("readUtxoEntries", () => {
     );
     expect((error as Error).message).toBe("node went away");
     expect(direct.calls).toBe(0);
-  });
-
-  test("loadLiveEntries drops the outpoints a previous round spent", async () => {
-    const live = await loadLiveEntries(
-      async () => listed([1, 2, 3]),
-      [`${(2).toString(16).padStart(64, "0")}:0`],
-    );
-    expect(live.map((e) => e.outpoint.transactionId.slice(-1))).toEqual([
-      "1",
-      "3",
-    ]);
   });
 });

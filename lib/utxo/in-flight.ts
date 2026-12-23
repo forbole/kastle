@@ -74,17 +74,6 @@ const update = exclusiveBy("utxo-in-flight");
 const isOf = (networkId: string, address: string) => (entry: InFlightEntry) =>
   entry.networkId === networkId && entry.address === address;
 
-/** Outpoint keys of `address`'s inputs still in flight. */
-export async function readInFlight(
-  networkId: string,
-  address: string,
-  now = Date.now(),
-): Promise<string[]> {
-  return pruneInFlight(await readAll(), { now })
-    .filter(isOf(networkId, address))
-    .map(({ key }) => key);
-}
-
 /** When the first of `address`'s inputs in flight stops being kept out. */
 export async function nextInFlightExpiry(
   networkId: string,

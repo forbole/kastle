@@ -5,13 +5,11 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, test } from "@playwright/test";
 import type { PendingTransaction } from "@/wasm/core/kaspa";
-import type { IUtxoEntry } from "@/wasm/core/kaspa";
 import init, { ConnectStrategy, PrivateKey } from "@/wasm/core/kaspa";
 import {
   buildRoundReport,
   classifyConsolidation,
   describeRound,
-  loadLiveEntries,
   reportError,
   runConsolidation,
   isUnknownSubmitOutcome,
@@ -748,27 +746,6 @@ test.describe("optimize outcome", () => {
       });
     expect(unconfirmed(0, true)).toBe("incomplete");
     expect(unconfirmed(5, false)).toBe("incomplete");
-  });
-});
-
-test.describe("optimize retry entries", () => {
-  const entry = (transactionId: string, index = 0) =>
-    ({ outpoint: { transactionId, index } }) as unknown as IUtxoEntry;
-
-  test("plans from the revalidated set, minus inputs already submitted", async () => {
-    const cached = [entry("spent-a"), entry("spent-b"), entry("kept")];
-    let revalidations = 0;
-    const live = await loadLiveEntries(async () => {
-      revalidations++;
-      // the node no longer lists spent-a; spent-b is still unaccepted
-      return [entry("spent-b"), entry("kept"), entry("fresh")];
-    }, ["spent-a:0", "spent-b:0"]);
-    expect(revalidations).toBe(1);
-    expect(live.map((e) => e.outpoint.transactionId)).toEqual([
-      "kept",
-      "fresh",
-    ]);
-    expect(live).not.toContain(cached[0]);
   });
 });
 

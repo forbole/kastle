@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { InFlightEntry } from "@/lib/utxo/in-flight";
 import type { IUtxoEntry } from "@/wasm/core/kaspa";
 import { loadUtxoModules, type UtxoModules } from "./utxo-modules";
 
@@ -140,13 +141,23 @@ test.describe("computeUtxoOverview", () => {
   });
 });
 
+/** Outpoint keys of `address`'s stored inputs that are still in flight. */
+const keptOut = (networkId: string, address: string, now: number) =>
+  m
+    .pruneInFlight(
+      (m.store.get("session:utxo-in-flight") ?? []) as InFlightEntry[],
+      { now },
+    )
+    .filter((e) => e.networkId === networkId && e.address === address)
+    .map(({ key }) => key);
+
 test.describe("in-flight inputs", () => {
   test("added, read back, and scoped by network and address", async () => {
     await m.addInFlight(NET, ME, ["a:0", "b:0"], "submitted", 1_000);
     await m.addInFlight(NET, "kaspa:other", ["c:0"], "unconfirmed", 1_000);
-    expect(await m.readInFlight(NET, ME, 1_000)).toEqual(["a:0", "b:0"]);
-    expect(await m.readInFlight(NET, "kaspa:other", 1_000)).toEqual(["c:0"]);
-    expect(await m.readInFlight("testnet-10", ME, 1_000)).toEqual([]);
+    expect(keptOut(NET, ME, 1_000)).toEqual(["a:0", "b:0"]);
+    expect(keptOut(NET, "kaspa:other", 1_000)).toEqual(["c:0"]);
+    expect(keptOut("testnet-10", ME, 1_000)).toEqual([]);
   });
 
   test("two transactions recorded at once are both kept; a repeat is one entry", async () => {
@@ -155,10 +166,7 @@ test.describe("in-flight inputs", () => {
       m.addInFlight(NET, ME, ["b:0"], "submitted", 1_000),
       m.addInFlight(NET, ME, ["a:0"], "unconfirmed", 2_000),
     ]);
-    expect((await m.readInFlight(NET, ME, 2_000)).sort()).toEqual([
-      "a:0",
-      "b:0",
-    ]);
+    expect(keptOut(NET, ME, 2_000).sort()).toEqual(["a:0", "b:0"]);
   });
 
   test("dropped once the node no longer lists it", async () => {
@@ -167,15 +175,15 @@ test.describe("in-flight inputs", () => {
     expect(
       await m.settleInFlight(NET, ME, new Set(["b:0", "x:0"]), 2_000),
     ).toEqual(["b:0"]);
-    expect(await m.readInFlight(NET, ME, 2_000)).toEqual(["b:0"]);
+    expect(keptOut(NET, ME, 2_000)).toEqual(["b:0"]);
     // the list was this account's: it says nothing about another's inputs
-    expect(await m.readInFlight(NET, "kaspa:other", 2_000)).toEqual(["c:0"]);
+    expect(keptOut(NET, "kaspa:other", 2_000)).toEqual(["c:0"]);
   });
 
   test("dropped after 10 minutes", async () => {
     await m.addInFlight(NET, ME, ["a:0"], "unconfirmed", 1_000);
-    expect(await m.readInFlight(NET, ME, 600_999)).toEqual(["a:0"]);
-    expect(await m.readInFlight(NET, ME, 601_000)).toEqual([]);
+    expect(keptOut(NET, ME, 600_999)).toEqual(["a:0"]);
+    expect(keptOut(NET, ME, 601_000)).toEqual([]);
     expect(await m.settleInFlight(NET, ME, new Set(["a:0"]), 601_000)).toEqual(
       [],
     );
@@ -233,7 +241,7 @@ test.describe("in-flight inputs", () => {
     );
     await m.addInFlight(NET, ME, batch("new", 80), "submitted", 4_000);
 
-    const mine = await m.readInFlight(NET, ME, 4_000);
+    const mine = keptOut(NET, ME, 4_000);
     const count = (name: string) =>
       mine.filter((key) => key.startsWith(name)).length;
     expect([count("lost"), count("old"), count("new")]).toEqual([
@@ -242,7 +250,7 @@ test.describe("in-flight inputs", () => {
     // of the old ones, the last sent
     expect(mine).not.toContain("old1079");
     expect(mine).toContain("old1080");
-    expect(await m.readInFlight(NET, "kaspa:other", 4_000)).toHaveLength(4_000);
+    expect(keptOut(NET, "kaspa:other", 4_000)).toHaveLength(4_000);
   });
 
   test("a full storage rejects with QuarantineError, and says why", async () => {
@@ -266,7 +274,7 @@ test.describe("in-flight inputs", () => {
     );
     // what was there before stays, and the next write goes through
     await m.addInFlight(NET, ME, ["c:0"], "submitted", 1_000);
-    expect(await m.readInFlight(NET, ME, 1_000)).toEqual(["a:0", "c:0"]);
+    expect(keptOut(NET, ME, 1_000)).toEqual(["a:0", "c:0"]);
   });
 });
 
@@ -353,11 +361,8 @@ test.describe("two documents at once", () => {
       tab.settleInFlight(NET, "kaspa:other", new Set(), 1_000),
     ]);
     expect(log).toEqual(turns("utxo-in-flight", 3));
-    expect((await m.readInFlight(NET, ME, 1_000)).sort()).toEqual([
-      "a:0",
-      "b:0",
-    ]);
-    expect(await m.readInFlight(NET, "kaspa:other", 1_000)).toEqual([]);
+    expect(keptOut(NET, ME, 1_000).sort()).toEqual(["a:0", "b:0"]);
+    expect(keptOut(NET, "kaspa:other", 1_000)).toEqual([]);
   });
 
   test("combine history: both records are kept", async () => {
@@ -393,7 +398,7 @@ test.describe("two documents at once", () => {
         m.addInFlight(NET, ME, ["b:0"], "submitted", 1_000),
       ]);
       expect([failed.status, kept.status]).toEqual(["rejected", "fulfilled"]);
-      expect(await m.readInFlight(NET, ME, 1_000)).toEqual(["b:0"]);
+      expect(keptOut(NET, ME, 1_000)).toEqual(["b:0"]);
     }
   });
 
@@ -404,11 +409,7 @@ test.describe("two documents at once", () => {
         m.addInFlight(NET, ME, [key], "submitted", 1_000),
       ),
     );
-    expect((await m.readInFlight(NET, ME, 1_000)).sort()).toEqual([
-      "a:0",
-      "b:0",
-      "c:0",
-    ]);
+    expect(keptOut(NET, ME, 1_000).sort()).toEqual(["a:0", "b:0", "c:0"]);
   });
 });
 
