@@ -245,13 +245,14 @@ test.describe("planConsolidation spends only entries the wallet can sign", () =>
   test("an own entry bound to a covenant is not spendable", () => {
     const [own] = syntheticEntries([206_040_000n]);
     const address = senderAddress().toString();
-    expect(isConsolidatableEntry(own, address)).toBe(true);
+    expect(isConsolidatableEntry(own, address, "mainnet")).toBe(true);
     expect(
       isConsolidatableEntry(
         withOutpoint(own, own.outpoint.transactionId, {
           covenantId: COVENANT_ID,
         }),
         address,
+        "mainnet",
       ),
     ).toBe(false);
   });
@@ -260,11 +261,11 @@ test.describe("planConsolidation spends only entries the wallet can sign", () =>
     const base = syntheticEntries(Array(81).fill(206_040_000n));
     const immature = withOutpoint(base[0], "c1".repeat(32), {
       isCoinbase: true,
-      blockDaaScore: 10_000n - 99n,
+      blockDaaScore: 10_000n - 999n,
     });
     const mature = withOutpoint(base[0], "c2".repeat(32), {
       isCoinbase: true,
-      blockDaaScore: 10_000n - 100n,
+      blockDaaScore: 10_000n - 1_000n,
     });
     const result = (await planConsolidation({
       entries: [...base, immature, mature],
@@ -342,7 +343,7 @@ test.describe("planConsolidation spends only entries the wallet can sign", () =>
         ...own,
         scriptPublicKey: { version: 0, script: variant },
       } as unknown as IUtxoEntry;
-      expect(isConsolidatableEntry(entry, address)).toBe(true);
+      expect(isConsolidatableEntry(entry, address, "mainnet")).toBe(true);
     }
   });
 

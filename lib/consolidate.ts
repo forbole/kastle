@@ -1,6 +1,7 @@
 import {
   ConnectStrategy,
   createTransactions,
+  getNetworkParams,
   IGeneratorSettingsObject,
   IUtxoEntry,
   payToAddressScript,
@@ -32,8 +33,12 @@ export const DEFAULT_INPUTS_PER_TRANSACTION = 80;
 // Ledger signs at most two outputs per transaction.
 const MAX_OUTPUTS = 2;
 
-// Kaspa coinbase outputs are spendable 100 DAA scores after their block.
-export const COINBASE_MATURITY = 100n;
+/**
+ * How many DAA scores deep a coinbase output must be before the node lets it
+ * be spent (1000 on mainnet and testnet-10).
+ */
+export const coinbaseMaturity = (networkId: string) =>
+  BigInt(getNetworkParams(networkId).coinbaseTransactionMaturityPeriodDaa);
 
 // The production node sits behind ws-rate-limiter: 10 messages per second per
 // socket, burst 10, and a frame over the quota is dropped without a reply. The
@@ -72,7 +77,7 @@ export type ConsolidationPlan = {
   skipped: number;
   // covenant-bound (token state) or locked to another key's script
   skippedCovenant: number;
-  // coinbase payouts not yet COINBASE_MATURITY DAA scores old
+  // coinbase payouts not yet coinbaseMaturity DAA scores old
   skippedImmature: number;
   // the virtual DAA score was unavailable: coinbase maturity went unchecked
   maturityUnknown: boolean;
@@ -90,9 +95,12 @@ export type ConsolidationPlan = {
 export function isConsolidatableEntry(
   entry: IUtxoEntry,
   address: string,
+  networkId: string,
   virtualDaaScore?: bigint,
 ): boolean {
-  return classifyEntry(entry, address, virtualDaaScore) === "spendable";
+  return (
+    classifyEntry(entry, address, networkId, virtualDaaScore) === "spendable"
+  );
 }
 
 type EntryClass = "spendable" | "covenant" | "immature";
@@ -100,6 +108,7 @@ type EntryClass = "spendable" | "covenant" | "immature";
 function classifyEntry(
   entry: IUtxoEntry,
   address: string,
+  networkId: string,
   virtualDaaScore?: bigint,
 ): EntryClass {
   if (
@@ -119,7 +128,7 @@ function classifyEntry(
   if (
     entry.isCoinbase &&
     virtualDaaScore !== undefined &&
-    virtualDaaScore - BigInt(entry.blockDaaScore) < COINBASE_MATURITY
+    virtualDaaScore - BigInt(entry.blockDaaScore) < coinbaseMaturity(networkId)
   ) {
     return "immature";
   }
@@ -261,7 +270,12 @@ export async function planConsolidationRound({
   let skippedCovenant = 0;
   let skippedImmature = 0;
   for (const entry of entries) {
-    const kind = classifyEntry(entry, changeAddress, virtualDaaScore);
+    const kind = classifyEntry(
+      entry,
+      changeAddress,
+      networkId,
+      virtualDaaScore,
+    );
     if (kind === "spendable") spendable.push(entry);
     else if (kind === "covenant") skippedCovenant++;
     else skippedImmature++;

@@ -71,6 +71,7 @@ export const planConsolidationRound: typeof real.planConsolidationRound =
               real.isConsolidatableEntry(
                 e,
                 args.changeAddress,
+                args.networkId,
                 virtualDaaScore,
               ) && !planned.has(key(e.outpoint)),
           )
