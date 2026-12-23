@@ -26,7 +26,7 @@ import { buildDiagnosticReport, scrubReportText } from "@/lib/diagnostics";
  * A field that cannot be read or scrubbed is left out and named in `omitted`.
  */
 
-export type OptimizeFlow = "plan" | "cancelled" | "sweep";
+export type OptimizeFlow = "plan" | "cancelled" | "sweep" | "combine";
 
 /** Where the run was when it stopped. */
 export type OptimizeStage =
@@ -36,10 +36,16 @@ export type OptimizeStage =
   | "plan:done"
   | "sweep:signer-check"
   | "sweep:sign-submit"
-  | "sweep:ended";
+  | "sweep:ended"
+  | "combine:signer-check"
+  | "combine:sign-submit"
+  | "combine:ended";
 
 export type OptimizeRunLog = {
   stage?: OptimizeStage;
+  // where the combine runs. Set by the combine screens only: it is also what
+  // names their reports utxo-combine-*
+  surface?: "popup" | "tab";
   extensionVersion?: string;
   wasmVersion?: string;
   networkId?: string;
@@ -65,6 +71,14 @@ export type OptimizeRunLog = {
   spentOutpointsCount?: number;
   // fetchedCount minus the entries a previous round already spent
   liveCount?: number;
+  // token state and other keys' UTXOs: counted, never listed or planned
+  unsupportedCount?: number;
+  // ticked, and of those the ones gone or no longer available at the fresh read
+  selectedCount?: number;
+  droppedCount?: number;
+  // addresses the planned inputs sit on, and whether that needs more than key 0
+  addressCount?: number;
+  selfSweep?: boolean;
   // spendable entries at or below this already fit in one transaction
   planThreshold?: number;
   // ConsolidationError code: "no-entries" (the node listed none),
@@ -120,6 +134,7 @@ export type OptimizeRunLog = {
 // not here fails to compile.
 const FIELD_ORDER: Record<keyof OptimizeRunLog, true> = {
   stage: true,
+  surface: true,
   extensionVersion: true,
   wasmVersion: true,
   networkId: true,
@@ -135,6 +150,11 @@ const FIELD_ORDER: Record<keyof OptimizeRunLog, true> = {
   fetchedCount: true,
   spentOutpointsCount: true,
   liveCount: true,
+  unsupportedCount: true,
+  selectedCount: true,
+  droppedCount: true,
+  addressCount: true,
+  selfSweep: true,
   planThreshold: true,
   code: true,
   total: true,
@@ -209,7 +229,10 @@ export function errorText(error: unknown): string {
   return "The error could not be read.";
 }
 
-const flowName = (flow: OptimizeFlow) => `optimize-funds-${flow}`;
+const flowName = (flow: OptimizeFlow, log?: OptimizeRunLog) =>
+  flow === "combine" || readSafely(() => log?.surface) !== undefined
+    ? `utxo-combine-${flow}`
+    : `optimize-funds-${flow}`;
 
 /**
  * The text "Copy logs" hands over: the full report as JSON, or, when that
@@ -223,7 +246,7 @@ export function optimizeLogs(
 ): string {
   try {
     const report = buildDiagnosticReport(
-      flowName(flow),
+      flowName(flow, log),
       // no thrown value: a cancel, or a round the node refused (lastError)
       error === undefined ? "none" : error,
       () => reportFields(log),
@@ -266,7 +289,7 @@ export function fallbackLogs(
 ): string {
   try {
     const out: Record<string, string | number | boolean> = {
-      flow: flowName(flow),
+      flow: flowName(flow, log),
       reportBuildFailed: true,
       note: "The full report could not be built: below is what could be read of the raw error and the run, scrubbed.",
     };
@@ -320,7 +343,7 @@ export function fallbackLogs(
     return JSON.stringify(out);
   } catch {
     return JSON.stringify({
-      flow: flowName(flow),
+      flow: flowName(flow, log),
       reportBuildFailed: true,
       error: "the error and the run could not be read",
     });

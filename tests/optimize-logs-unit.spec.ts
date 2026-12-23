@@ -165,6 +165,54 @@ test.describe("optimize Copy logs", () => {
     expect(report.summary).toContain("nothing paid");
   });
 
+  test("a combine reports its surface and what it selected, under its own name", () => {
+    const log: OptimizeRunLog = {
+      ...planLog,
+      surface: "tab",
+      stage: "combine:ended",
+      unsupportedCount: 2,
+      selectedCount: 5,
+      droppedCount: 0,
+      addressCount: 2,
+      selfSweep: true,
+      submitted: 0,
+      stopReason: "first-failure",
+      lastError: `node refused ${ADDRESS}`,
+    };
+    const text = optimizeLogs("combine", undefined, log);
+    expect(leaks(text)).toEqual([]);
+    expect(JSON.parse(text)).toMatchObject({
+      flow: "utxo-combine-combine",
+      surface: "tab",
+      stage: "combine:ended",
+      unsupportedCount: 2,
+      selectedCount: 5,
+      droppedCount: 0,
+      addressCount: 2,
+      selfSweep: true,
+      lastError: "node refused [ADDRESS]",
+    });
+    // its planning and cancel reports carry the name too, the fallback as well
+    for (const flow of ["plan", "cancelled"] as const) {
+      const name = `utxo-combine-${flow}`;
+      expect(JSON.parse(optimizeLogs(flow, undefined, log)).flow).toBe(name);
+      expect(JSON.parse(fallbackLogs(flow, "x", log)).flow).toBe(name);
+    }
+    // never reached: named, not zero or false
+    const { absent } = JSON.parse(
+      optimizeLogs("plan", undefined, { ...planLog, surface: "popup" }),
+    );
+    expect(absent.split(",")).toEqual(
+      expect.arrayContaining([
+        "unsupportedCount",
+        "selectedCount",
+        "droppedCount",
+        "addressCount",
+        "selfSweep",
+      ]),
+    );
+  });
+
   test("a hostile toString: the fallback keeps the stage and the run, and says what it left out", () => {
     const hostile = {
       toString() {
