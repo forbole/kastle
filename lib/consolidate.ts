@@ -1,6 +1,7 @@
 import {
   ConnectStrategy,
   createTransactions,
+  estimateTransactions,
   getNetworkParams,
   IGeneratorSettingsObject,
   IUtxoEntry,
@@ -38,7 +39,25 @@ const MAX_OUTPUTS = 2;
  * be spent (1000 on mainnet and testnet-10).
  */
 export const coinbaseMaturity = (networkId: string) =>
-  BigInt(getNetworkParams(networkId).coinbaseTransactionMaturityPeriodDaa);
+  maturityOf(networkId).coinbase;
+
+/** How deep the SDK wants any other output before it is settled (100). */
+export const userMaturity = (networkId: string) => maturityOf(networkId).user;
+
+// read once per network: the classifier asks for every UTXO of the wallet
+const maturities = new Map<string, { coinbase: bigint; user: bigint }>();
+function maturityOf(networkId: string) {
+  let maturity = maturities.get(networkId);
+  if (!maturity) {
+    const params = getNetworkParams(networkId);
+    maturity = {
+      coinbase: BigInt(params.coinbaseTransactionMaturityPeriodDaa),
+      user: BigInt(params.userTransactionMaturityPeriodDaa),
+    };
+    maturities.set(networkId, maturity);
+  }
+  return maturity;
+}
 
 // The production node sits behind ws-rate-limiter: 10 messages per second per
 // socket, burst 10, and a frame over the quota is dropped without a reply. The
@@ -159,6 +178,8 @@ export class ConsolidationError extends Error {
   constructor(
     readonly code:
       | "no-entries"
+      | "too-few-selected"
+      | "fee-exceeds-amount"
       | "utxo-query-failed"
       | "chunk-batched"
       | "too-many-outputs",
@@ -341,6 +362,283 @@ export async function planConsolidationRound({
   };
 }
 
+/**
+ * What a UTXO can be used for, by the first rule that holds:
+ * - `unsupported`: carries token state (a covenant id), or is locked to a
+ *   script none of the account's keys sign. Never listed, never planned.
+ * - `inUse`: an input of a combine this wallet already sent.
+ * - `maturing`: a coinbase the node does not let anyone spend yet.
+ * - `pending`: received so recently that a DAG reorder can still undo it.
+ */
+export type UtxoStatus =
+  | "available"
+  | "pending"
+  | "maturing"
+  | "inUse"
+  | "unsupported";
+
+const scriptHex = (address: string) =>
+  payToAddressScript(address).script.toLowerCase();
+
+/** Lowercased script hex of every address: the scripts this account's keys sign. */
+export function ownScriptSet(addresses: readonly string[]): Set<string> {
+  return new Set(addresses.map(scriptHex));
+}
+
+export function classifyUtxoEntry(
+  entry: IUtxoEntry,
+  {
+    ownScripts,
+    networkId,
+    virtualDaaScore,
+    inUse,
+  }: {
+    ownScripts: ReadonlySet<string>;
+    networkId: string;
+    // undefined: maturing and pending cannot be told, such an entry is available
+    virtualDaaScore?: bigint;
+    // outpoint keys
+    inUse?: ReadonlySet<string>;
+  },
+): UtxoStatus {
+  if (
+    covenantSelect.normalizedCovenantId(
+      (entry as { covenantId?: string }).covenantId,
+    )
+  ) {
+    return "unsupported";
+  }
+  // hex case differs between sources (node JSON vs WASM): compare lowercased
+  const script = entry.scriptPublicKey?.script?.toLowerCase();
+  if (!script || !ownScripts.has(script)) return "unsupported";
+  if (inUse?.has(outpointKey(entry.outpoint))) return "inUse";
+  if (virtualDaaScore !== undefined) {
+    const depth = virtualDaaScore - BigInt(entry.blockDaaScore);
+    if (entry.isCoinbase) {
+      if (depth < coinbaseMaturity(networkId)) return "maturing";
+    } else if (depth < userMaturity(networkId)) {
+      return "pending";
+    }
+  }
+  return "available";
+}
+
+export type CombineArgs = {
+  // of every watched address
+  entries: readonly IUtxoEntry[];
+  // outpoint keys (outpointKey)
+  selected: readonly string[];
+  // every address whose UTXOs the account can sign
+  accountAddresses: readonly string[];
+  // where the combined UTXOs go: the only address a send spends from
+  changeAddress: string;
+  networkId: string;
+  // outpoint keys of combines already sent
+  inUse?: readonly string[];
+  // given: no RPC. Absent: read once from rpcClient
+  virtualDaaScore?: bigint;
+  rpcClient?: Pick<RpcClient, "getBlockDagInfo">;
+  inputsPerTransaction?: number;
+};
+
+export type CombineEstimate = {
+  fee: bigint;
+  // sum of the planned inputs
+  amount: bigint;
+  inputCount: number;
+  // UTXOs left from them: one per transaction
+  resultCount: number;
+  // distinct input scripts
+  addressCount: number;
+  // an input is not locked to changeAddress
+  spansOtherAddresses: boolean;
+  // selected but not planned: gone, or no longer available
+  dropped: number;
+  // the virtual DAA score was unavailable: maturity went unchecked
+  maturityUnknown: boolean;
+};
+
+export type CombinePlan = CombineEstimate & {
+  transactions: PendingTransaction[];
+  // the changeAddress the combine was planned for
+  ownerAddress: string;
+  // one per transaction, in the same order
+  parts: {
+    // the transaction's id
+    id: string;
+    inputKeys: string[];
+    // sum of its inputs
+    amount: bigint;
+    fee: bigint;
+    mass: bigint;
+  }[];
+};
+
+const sumAmounts = (entries: readonly IUtxoEntry[]) =>
+  entries.reduce((sum, entry) => sum + BigInt(entry.amount), 0n);
+
+/**
+ * The selected entries that are still available, split into chunks of at most
+ * `inputsPerTransaction`. The chunks are striped over the entries ordered
+ * largest first: their sizes differ by at most one, so none is a lone UTXO, and
+ * each gets large and small ones, so a chunk of dust alone is unlikely.
+ */
+async function prepareCombine({
+  entries,
+  selected,
+  accountAddresses,
+  changeAddress,
+  networkId,
+  inUse,
+  virtualDaaScore,
+  rpcClient,
+  inputsPerTransaction = DEFAULT_INPUTS_PER_TRANSACTION,
+}: CombineArgs): Promise<{
+  chunks: IUtxoEntry[][];
+  shape: Omit<CombineEstimate, "fee">;
+}> {
+  const daa = virtualDaaScore ?? (await readVirtualDaaScore(rpcClient));
+  const context = {
+    ownScripts: ownScriptSet(accountAddresses),
+    networkId,
+    virtualDaaScore: daa,
+    inUse: new Set(inUse),
+  };
+  const byKey = new Map(entries.map((e) => [outpointKey(e.outpoint), e]));
+  const wanted = [...new Set(selected)];
+  const picked = wanted.flatMap((key) => {
+    const entry = byKey.get(key);
+    return entry && classifyUtxoEntry(entry, context) === "available"
+      ? [entry]
+      : [];
+  });
+  if (picked.length < 2) {
+    throw new ConsolidationError(
+      "too-few-selected",
+      "Fewer than 2 of the selected UTXOs can be combined",
+    );
+  }
+  const ordered = orderEntries(picked);
+  const count = Math.ceil(ordered.length / inputsPerTransaction);
+  const chunks = Array.from({ length: count }, (_, chunk) =>
+    ordered.filter((_, i) => i % count === chunk),
+  );
+  const scripts = new Set(
+    picked.map((entry) => entry.scriptPublicKey.script.toLowerCase()),
+  );
+  const changeScript = scriptHex(changeAddress);
+  return {
+    chunks,
+    shape: {
+      amount: sumAmounts(picked),
+      inputCount: picked.length,
+      resultCount: count,
+      addressCount: scripts.size,
+      spansOtherAddresses: [...scripts].some((s) => s !== changeScript),
+      dropped: wanted.length - picked.length,
+      maturityUnknown: daa === undefined,
+    },
+  };
+}
+
+/**
+ * The settings of one sweep. The Generator sweeps only when `outputs` and
+ * `priorityFee` are both absent: `outputs: []` is a zero-amount payment that
+ * spends a single input, and any priorityFee, 0n included, throws
+ * "Fees::SenderPays or Fees::ReceiverPays are not allowed in sweep
+ * transactions". The typings require `outputs`, hence the cast.
+ */
+export const sweepSettings = (
+  entries: readonly IUtxoEntry[],
+  changeAddress: string,
+  networkId: string,
+) =>
+  ({
+    entries,
+    changeAddress,
+    networkId,
+  }) as unknown as IGeneratorSettingsObject;
+
+/** A sweep the Generator refuses because its fee is not below its total. */
+const asCombineError = (error: unknown) =>
+  isFragmentationError(error)
+    ? new ConsolidationError(
+        "fee-exceeds-amount",
+        "The network fee is higher than the amount of the selected UTXOs",
+        { cause: error },
+      )
+    : error;
+
+const assertOneTransaction = (inputs: number, transactions: number) => {
+  if (transactions === 1) return;
+  throw new ConsolidationError(
+    "chunk-batched",
+    `Chunk of ${inputs} inputs built ${transactions} transactions`,
+  );
+};
+
+/** Counts and fee of a combine. Builds no transaction. */
+export async function estimateCombine(
+  args: CombineArgs,
+): Promise<CombineEstimate> {
+  const { chunks, shape } = await prepareCombine(args);
+  let fee = 0n;
+  for (const chunk of chunks) {
+    const summary = await estimateTransactions(
+      sweepSettings(chunk, args.changeAddress, args.networkId),
+    ).catch((error: unknown) => {
+      throw asCombineError(error);
+    });
+    assertOneTransaction(chunk.length, summary.transactions);
+    fee += summary.fees;
+  }
+  return { ...shape, fee };
+}
+
+/**
+ * The transactions that combine the selected UTXOs, each a sweep of up to
+ * `inputsPerTransaction` inputs into one output at `changeAddress`. The chunks
+ * are disjoint, so no transaction depends on another.
+ */
+export async function planCombine(args: CombineArgs): Promise<CombinePlan> {
+  const { chunks, shape } = await prepareCombine(args);
+  const transactions: PendingTransaction[] = [];
+  const parts: CombinePlan["parts"] = [];
+  let fee = 0n;
+  for (const chunk of chunks) {
+    const built = await createTransactions(
+      sweepSettings(chunk, args.changeAddress, args.networkId),
+    ).catch((error: unknown) => {
+      throw asCombineError(error);
+    });
+    assertOneTransaction(chunk.length, built.transactions.length);
+    const [transaction] = built.transactions;
+    const outputs = transaction.transaction.outputs.length;
+    if (outputs > MAX_OUTPUTS) {
+      throw new ConsolidationError(
+        "too-many-outputs",
+        `Chunk transaction has ${outputs} outputs`,
+      );
+    }
+    transactions.push(transaction);
+    parts.push({
+      id: transaction.id,
+      inputKeys: chunk.map((entry) => outpointKey(entry.outpoint)),
+      amount: sumAmounts(chunk),
+      fee: built.summary.fees,
+      mass: built.summary.mass,
+    });
+    fee += built.summary.fees;
+  }
+  return {
+    ...shape,
+    fee,
+    transactions,
+    parts,
+    ownerAddress: args.changeAddress,
+  };
+}
+
 // 0.1 KAS. A send's fee scales with its input count: the Generator charged
 // 0.199 KAS for 174 inputs (MAX_SEND_RESERVE_KAS), so 0.1 KAS is a send that
 // already spends ~80 inputs, one full consolidation chunk. Above it the user
@@ -382,6 +680,10 @@ export type ConsolidationProgress = {
   // outpoints of the submitted and unconfirmed transactions' inputs: a retry
   // drops them, the UTXO index lists them until the node accepts the spend
   spentOutpoints: string[];
+  // ids of the accepted transactions, in order
+  transactionIds: string[];
+  // ids of the ones sent without an answer
+  unconfirmedTransactionIds: string[];
   // the text of the last rejection or lost connection, scrubbed and trimmed,
   // or SUBMIT_TIMEOUT_TEXT when the last failure was a timeout
   lastError?: string;
@@ -688,6 +990,8 @@ export async function runConsolidation(
     submitTimeouts: 0,
     feePaid: 0n,
     spentOutpoints: [],
+    transactionIds: [],
+    unconfirmedTransactionIds: [],
     slowestSubmitMs: 0,
     pacedWaitMs: 0,
   };
@@ -787,9 +1091,18 @@ export async function runConsolidation(
         ),
       ];
     };
+    const markUnconfirmed = () => {
+      progress.unconfirmed++;
+      progress.unconfirmedTransactionIds = [
+        ...progress.unconfirmedTransactionIds,
+        pending.id,
+      ];
+      markSpent();
+    };
     try {
-      await signAndSubmitBatch([pending], markSigned, boundedRpc);
+      const ids = await signAndSubmitBatch([pending], markSigned, boundedRpc);
       progress.submitted++;
+      progress.transactionIds = [...progress.transactionIds, ...ids];
       progress.feePaid += pending.feeAmount;
       markSpent();
       failureStreak = 0;
@@ -799,8 +1112,7 @@ export async function runConsolidation(
         break;
       }
       if (error instanceof UnansweredSubmitError) {
-        progress.unconfirmed++;
-        markSpent();
+        markUnconfirmed();
         if (error.reason === "cancelled") {
           cancelled = true;
         } else {
@@ -811,8 +1123,7 @@ export async function runConsolidation(
         // unsigned inputs are a local signing failure, never a node rejection
         if (!signed || error instanceof UnsignedInputsError) throw error;
         if (isUnknownSubmitOutcome(error)) {
-          progress.unconfirmed++;
-          markSpent();
+          markUnconfirmed();
         } else {
           progress.rejected++;
         }

@@ -195,6 +195,7 @@ test.describe("optimize run loop", () => {
       { ...ownerOpts(), onTransaction: (p) => calls.push(p.submitted) },
     );
     expect(calls).toEqual([1, 2, 3, 4, 5]);
+    expect(result.transactionIds).toHaveLength(5);
     expect(signed).toBe(5);
     expect(result.submitted).toBe(5);
     expect(String(result.feePaid)).toBe("5000");
@@ -209,12 +210,15 @@ test.describe("optimize run loop", () => {
         submitTransaction: async () => {
           if (n++ === 1)
             throw new Error("already spent by transaction in the mempool");
-          return { transactionId: "id" };
+          return { transactionId: `id${n}` };
         },
       } as any,
       ownerOpts(),
     );
     expect(result.submitted).toBe(2);
+    // the accepted ones only, in order
+    expect(result.transactionIds).toEqual(["id1", "id3"]);
+    expect(result.unconfirmedTransactionIds).toEqual([]);
     expect(result.rejected).toBe(1);
     expect(String(result.feePaid)).toBe("2000");
     // only submitted inputs are spent; the rejected chunk's stay plannable

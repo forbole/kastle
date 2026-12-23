@@ -216,6 +216,8 @@ export default function OptimizeFunds() {
     submitTimeouts: 0,
     feePaid: 0n,
     spentOutpoints: [],
+    transactionIds: [],
+    unconfirmedTransactionIds: [],
     slowestSubmitMs: 0,
     pacedWaitMs: 0,
   });
