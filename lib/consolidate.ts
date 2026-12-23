@@ -35,6 +35,33 @@ const MAX_OUTPUTS = 2;
 // Kaspa coinbase outputs are spendable 100 DAA scores after their block.
 export const COINBASE_MATURITY = 100n;
 
+// The production node sits behind ws-rate-limiter: 10 messages per second per
+// socket, burst 10, and a frame over the quota is dropped without a reply. The
+// budget is 4 submits per second plus up to one getBalancesByAddresses per
+// accepted transaction on this socket (WalletManagerContext, utxos-changed):
+// about 8 messages per second on average, not at most. The balance reads follow
+// the node's notifications, not the submits, so notifications arriving in a
+// clump can exceed the quota; a submit dropped then ends as unconfirmed after
+// SUBMIT_TIMEOUT_MS.
+export const SUBMIT_MIN_INTERVAL_MS = 250;
+// Submits that may go out back to back once the sweep has fallen behind its
+// interval: 4, or 8 messages if their balance reads come at once, which a full
+// burst allowance covers.
+// A hidden tab's timers fire about once a second; the credit keeps the rate.
+export const SUBMIT_BURST = 4;
+// The WASM client fails an unanswered request by itself only after 60 to 65 s.
+export const SUBMIT_TIMEOUT_MS = 20_000;
+// The WASM client's connect() has no timeout of its own in a browser.
+export const CONNECT_TIMEOUT_MS = 15_000;
+// Rejections and timeouts in a row, with no success between them.
+export const MAX_CONSECUTIVE_FAILURES = 3;
+// How soon Cancel ends a wait on the node.
+export const CANCEL_POLL_MS = 100;
+
+export const SUBMIT_TIMEOUT_TEXT = `no answer from the node within ${SUBMIT_TIMEOUT_MS / 1000} s`;
+export const UNCONFIRMED_NOTE =
+  "Unconfirmed transactions were sent but the node did not answer. They may still be accepted, so their UTXOs are left out when you try again.";
+
 export type ConsolidationPlan = {
   transactions: PendingTransaction[];
   // summary.fees summed across every chunk
@@ -330,42 +357,73 @@ export type ConsolidationProgress = {
   // node rejected the signed transaction (for example a double spend of an
   // input still in the mempool): skipped, the round continues
   rejected: number;
+  // sent, but the node had not answered when the wait timed out, Cancel ended
+  // it or the client lost the connection (isUnknownSubmitOutcome): the node may
+  // still accept the transaction
+  unconfirmed: number;
+  // the unconfirmed ones that hit SUBMIT_TIMEOUT_MS
+  submitTimeouts: number;
+  // fees of the submitted transactions only, never of an unconfirmed one
   feePaid: bigint;
-  // outpoints of the submitted transactions' inputs: a retry drops them, the
-  // UTXO index lists them until the node accepts the spend
+  // outpoints of the submitted and unconfirmed transactions' inputs: a retry
+  // drops them, the UTXO index lists them until the node accepts the spend
   spentOutpoints: string[];
-  // the node's text for the last rejection, scrubbed and trimmed
+  // the text of the last rejection or lost connection, scrubbed and trimmed,
+  // or SUBMIT_TIMEOUT_TEXT when the last failure was a timeout
   lastError?: string;
+  // the slowest accepted submit, and the time spent on the send interval
+  slowestSubmitMs: number;
+  pacedWaitMs: number;
 };
 
+/** Why a round ended before its last transaction, other than Cancel. */
+export type ConsolidationStop =
+  // the first failure came before anything had landed
+  | "first-failure"
+  // MAX_CONSECUTIVE_FAILURES in a row
+  | "failure-streak";
+
 export type ConsolidationResult = ConsolidationProgress & {
-  // the round stopped on Cancel with transactions left to sign
+  // the round stopped on Cancel: transactions were left to send, or the one in
+  // flight had no answer yet
   cancelled: boolean;
+  stopReason?: ConsolidationStop;
 };
 
 export type ConsolidationOutcome = "success" | "incomplete" | "cancelled-early";
 
 /**
  * What the user is told once the round ends. "Funds Optimized" only when at
- * least one transaction landed, none was rejected and the round ran to the end;
- * a cancel before anything was submitted paid nothing and is not a failure.
+ * least one transaction landed, none was rejected or left unconfirmed and the
+ * round ran to the end; a cancel before anything was sent paid nothing and is
+ * not a failure. An unconfirmed transaction may still pay its fee.
  */
 export function classifyConsolidation({
   submitted,
   rejected,
+  unconfirmed = 0,
   cancelled,
   failed,
 }: {
   submitted: number;
   rejected: number;
+  unconfirmed?: number;
   cancelled: boolean;
   // a signing failure stopped the round
   failed: boolean;
 }): ConsolidationOutcome {
-  if (submitted > 0 && rejected === 0 && !cancelled && !failed) {
+  if (
+    submitted > 0 &&
+    rejected === 0 &&
+    unconfirmed === 0 &&
+    !cancelled &&
+    !failed
+  ) {
     return "success";
   }
-  if (submitted === 0 && cancelled && !failed) return "cancelled-early";
+  if (submitted === 0 && unconfirmed === 0 && cancelled && !failed) {
+    return "cancelled-early";
+  }
   return "incomplete";
 }
 
@@ -373,15 +431,26 @@ export function classifyConsolidation({
 export function describeRound({
   submitted,
   rejected,
+  unconfirmed = 0,
   total,
   feePaid,
+  stopReason,
 }: {
   submitted: number;
   rejected: number;
+  unconfirmed?: number;
   total: number;
   feePaid: string;
+  stopReason?: ConsolidationStop;
 }): string {
-  const sent = `${submitted} of ${total} transactions sent`;
+  // an unconfirmed transaction was sent too, so "sent" would leave it out
+  const sent = `${submitted} of ${total} transactions ${
+    unconfirmed > 0 ? "accepted by the node" : "sent"
+  }`;
+  // never "nothing paid": the node may still accept an unconfirmed one
+  if (submitted === 0 && unconfirmed > 0) {
+    return `${sent} · stopped before any was confirmed · ${unconfirmed} unconfirmed`;
+  }
   if (submitted === 0) {
     // all-rejected is reachable only by a one-transaction plan (N+1 inputs);
     // anything bigger stops at the first rejection (runConsolidation)
@@ -394,7 +463,15 @@ export function describeRound({
           : "stopped after the first rejection";
     return `${sent} · ${what} · nothing paid`;
   }
-  return `${sent} · ${rejected} rejected · fee paid ${feePaid} KAS`;
+  return [
+    sent,
+    `${rejected} rejected`,
+    ...(unconfirmed > 0 ? [`${unconfirmed} unconfirmed`] : []),
+    ...(stopReason === "failure-streak"
+      ? [`stopped after ${MAX_CONSECUTIVE_FAILURES} failures in a row`]
+      : []),
+    `fee paid ${feePaid} KAS`,
+  ].join(" · ");
 }
 
 export const outpointKey = (outpoint: {
@@ -446,13 +523,126 @@ export async function loadLiveEntries(
   );
 }
 
+/** The timers a round waits on; tests pass a virtual one. */
+export type SweepClock = {
+  now(): number;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(id: unknown): void;
+};
+
+// looked up at call time, so a page clock installed by a test is used
+const realClock: SweepClock = {
+  now: () => performance.now(),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+};
+
+type Waited<T> =
+  | { kind: "settled"; value: T }
+  | { kind: "threw"; error: unknown }
+  | { kind: "timeout" }
+  | { kind: "cancelled" };
+
+/**
+ * Waits for `work` (or only for the time, without it) at most `ms`, and no
+ * longer than CANCEL_POLL_MS after `isCanceled` turns true. The first outcome
+ * wins: work settling later is ignored, its rejection included.
+ */
+function waitFor<T>(
+  work: Promise<T> | undefined,
+  ms: number,
+  isCanceled: () => boolean,
+  clock: SweepClock,
+): Promise<Waited<T>> {
+  return new Promise((resolve) => {
+    let done = false;
+    let poll: unknown;
+    const deadline = clock.setTimeout(() => finish({ kind: "timeout" }), ms);
+    const finish = (outcome: Waited<T>) => {
+      if (done) return;
+      done = true;
+      clock.clearTimeout(deadline);
+      clock.clearTimeout(poll);
+      resolve(outcome);
+    };
+    const pollCancel = () => {
+      poll = clock.setTimeout(() => {
+        if (isCanceled()) finish({ kind: "cancelled" });
+        else pollCancel();
+      }, CANCEL_POLL_MS);
+    };
+    pollCancel();
+    work?.then(
+      (value) => finish({ kind: "settled", value }),
+      (error: unknown) => finish({ kind: "threw", error }),
+    );
+  });
+}
+
+/** Cancel came after signing and before the submit: nothing left the wallet. */
+class NotSentError extends Error {}
+
+/** The submit went out and the wait ended without the node's answer. */
+class UnansweredSubmitError extends Error {
+  constructor(readonly reason: "timeout" | "cancelled") {
+    super(SUBMIT_TIMEOUT_TEXT);
+  }
+}
+
+/**
+ * What a submit rejects with when the WASM client gave up on the answer. Its
+ * RPC methods put `RPC Server (remote error) -> ` before every error, the
+ * node's refusals ("Rejected transaction ...") and these alike. Source:
+ * workflow-rpc 0.18.0, each text present in assets/kaspa_bg.wasm.
+ *
+ * "WebSocket -> WebSocket is not connected" is left out on purpose: the client
+ * raises it before it posts anything, so that transaction never went out.
+ */
+export const UNKNOWN_SUBMIT_OUTCOMES: readonly string[] = [
+  // client/error.rs, what the client fails a pending request with
+  "RPC request timeout",
+  "WebSocket disconnected",
+  "RPC: channel receive error",
+  // client/error.rs, not raised by a submit today
+  "RPC: channel send error",
+  "Receiver ctl failure",
+  // error.rs (ServerError), the server's end giving up on the call
+  "RPC call timed out",
+  "connection is closed",
+];
+
+/**
+ * Whether a failed submit says nothing about the transaction: the node may have
+ * accepted it. The whole text must match, so a node's reason that quotes one of
+ * these is still a refusal.
+ */
+export function isUnknownSubmitOutcome(error: unknown): boolean {
+  const text = String(error).replace(
+    /^(?:Error: )?(?:RPC Server \(remote error\) -> )?/,
+    "",
+  );
+  return UNKNOWN_SUBMIT_OUTCOMES.includes(text);
+}
+
 /**
  * Signs and submits each planned transaction on its own, stopping early when
  * `isCanceled` turns true. A signing failure (locked keyring, Ledger
- * rejection, inputs the signer left unsigned) throws; a submit rejection increments `rejected` and continues,
- * since the chunks are disjoint and the next one does not depend on it —
- * unless nothing has landed yet: a first rejection stops the round, since a
- * transaction-wide refusal would only repeat on every remaining chunk.
+ * rejection, inputs the signer left unsigned) throws; a submit rejection
+ * increments `rejected` and continues, since the chunks are disjoint and the
+ * next one does not depend on it. So does a submit whose outcome is unknown,
+ * counted `unconfirmed`: the node left it unanswered for SUBMIT_TIMEOUT_MS, or
+ * the client lost the connection first (isUnknownSubmitOutcome). It may still
+ * be accepted, so its inputs join `spentOutpoints` and no retry spends them
+ * again.
+ *
+ * Two failure rules stop the round: a first failure before anything landed,
+ * since a transaction-wide refusal would only repeat on every remaining chunk,
+ * and MAX_CONSECUTIVE_FAILURES in a row, since the node is not coming back.
+ *
+ * Submits are spaced for the node's rate limiter (SUBMIT_MIN_INTERVAL_MS).
+ * Every wait on the node (reconnect, spacing, answer) is bounded and ends
+ * within CANCEL_POLL_MS of a cancel; only the signer is waited for as long as
+ * it takes.
  *
  * Before anything is signed, `signer` must own `ownerAddress` (the plan's
  * `ownerAddress`): otherwise SignerMismatchError, or SignerUnavailableError
@@ -468,20 +658,66 @@ export async function runConsolidation(
     ownerAddress,
     isCanceled = () => false,
     onTransaction,
+    clock = realClock,
   }: {
     ownerAddress: string;
     isCanceled?: () => boolean;
     onTransaction?: (progress: ConsolidationProgress) => void;
+    clock?: SweepClock;
   },
 ): Promise<ConsolidationResult> {
   await assertSignerOwnsAddress(signer, ownerAddress);
   const progress: ConsolidationProgress = {
     submitted: 0,
     rejected: 0,
+    unconfirmed: 0,
+    submitTimeouts: 0,
     feePaid: 0n,
     spentOutpoints: [],
+    slowestSubmitMs: 0,
+    pacedWaitMs: 0,
   };
   let cancelled = false;
+  let stopReason: ConsolidationStop | undefined;
+  let failureStreak = 0;
+
+  // when the next submit is due at one per SUBMIT_MIN_INTERVAL_MS; it may go
+  // out up to SUBMIT_BURST - 1 intervals early
+  let nextSlot = -Infinity;
+  const waitForSlot = async () => {
+    const early = (SUBMIT_BURST - 1) * SUBMIT_MIN_INTERVAL_MS;
+    const wait = nextSlot - early - clock.now();
+    if (wait > 0) {
+      const from = clock.now();
+      await waitFor(undefined, wait, isCanceled, clock);
+      progress.pacedWaitMs += clock.now() - from;
+    }
+    // also a cancel that came while the signer was signing
+    if (isCanceled()) throw new NotSentError();
+    nextSlot = Math.max(nextSlot, clock.now()) + SUBMIT_MIN_INTERVAL_MS;
+  };
+  const boundedRpc: Pick<RpcClient, "submitTransaction"> = {
+    submitTransaction: async (request) => {
+      await waitForSlot();
+      const from = clock.now();
+      const answer = await waitFor(
+        rpcClient.submitTransaction(request),
+        SUBMIT_TIMEOUT_MS,
+        isCanceled,
+        clock,
+      );
+      if (answer.kind === "threw") throw answer.error;
+      if (answer.kind !== "settled") {
+        throw new UnansweredSubmitError(answer.kind);
+      }
+      progress.slowestSubmitMs = Math.max(
+        progress.slowestSubmitMs,
+        clock.now() - from,
+      );
+      return answer.value;
+    },
+  };
+
   for (const pending of transactions) {
     if (isCanceled()) {
       cancelled = true;
@@ -489,16 +725,37 @@ export async function runConsolidation(
     }
     // the context never hears a socket drop: ask the WASM client itself
     if (rpcClient.isConnected === false) {
-      try {
-        // Fallback: one attempt, returns at once; Retry would block forever
-        await rpcClient.connect?.({ strategy: ConnectStrategy.Fallback });
-      } catch (cause) {
+      // Fallback: one attempt, where Retry would try forever. That attempt
+      // still waits on the socket for as long as the browser does.
+      const reconnect = await waitFor(
+        (async () =>
+          rpcClient.connect?.({ strategy: ConnectStrategy.Fallback }))(),
+        CONNECT_TIMEOUT_MS,
+        isCanceled,
+        clock,
+      );
+      if (reconnect.kind === "cancelled") {
+        cancelled = true;
+        break;
+      }
+      if (reconnect.kind !== "settled") {
         // the short sentence for the user; the node's reason rides as cause
         throw new Error(
           "the node connection dropped; nothing further was sent",
-          { cause: scrubReportText(String(cause)) },
+          {
+            cause:
+              reconnect.kind === "threw"
+                ? scrubReportText(String(reconnect.error))
+                : `no answer to the reconnect within ${CONNECT_TIMEOUT_MS / 1000} s`,
+          },
         );
       }
+    }
+    // the reconnect can settle before the next poll sees a cancel: a Ledger
+    // must not ask for an approval after it
+    if (isCanceled()) {
+      cancelled = true;
+      break;
     }
     let signed = false;
     const markSigned: Pick<IWalletWithGetAddress, "signTx"> = {
@@ -508,29 +765,56 @@ export async function runConsolidation(
         return signedTransaction;
       },
     };
-    try {
-      await signAndSubmitBatch([pending], markSigned, rpcClient);
-      progress.submitted++;
-      progress.feePaid += pending.feeAmount;
+    const markSpent = () => {
       progress.spentOutpoints = [
         ...progress.spentOutpoints,
         ...pending.transaction.inputs.map((input) =>
           outpointKey(input.previousOutpoint),
         ),
       ];
+    };
+    try {
+      await signAndSubmitBatch([pending], markSigned, boundedRpc);
+      progress.submitted++;
+      progress.feePaid += pending.feeAmount;
+      markSpent();
+      failureStreak = 0;
     } catch (error) {
-      // unsigned inputs are a local signing failure, never a node rejection
-      if (!signed || error instanceof UnsignedInputsError) throw error;
-      progress.rejected++;
-      progress.lastError = reportError(error);
-      if (progress.submitted === 0) {
-        onTransaction?.({ ...progress });
+      if (error instanceof NotSentError) {
+        cancelled = true;
         break;
+      }
+      if (error instanceof UnansweredSubmitError) {
+        progress.unconfirmed++;
+        markSpent();
+        if (error.reason === "cancelled") {
+          cancelled = true;
+        } else {
+          progress.submitTimeouts++;
+          progress.lastError = SUBMIT_TIMEOUT_TEXT;
+        }
+      } else {
+        // unsigned inputs are a local signing failure, never a node rejection
+        if (!signed || error instanceof UnsignedInputsError) throw error;
+        if (isUnknownSubmitOutcome(error)) {
+          progress.unconfirmed++;
+          markSpent();
+        } else {
+          progress.rejected++;
+        }
+        progress.lastError = reportError(error);
+      }
+      failureStreak++;
+      if (!cancelled && progress.submitted === 0) {
+        stopReason = "first-failure";
+      } else if (!cancelled && failureStreak >= MAX_CONSECUTIVE_FAILURES) {
+        stopReason = "failure-streak";
       }
     }
     onTransaction?.({ ...progress });
+    if (cancelled || stopReason) break;
   }
-  return { ...progress, cancelled };
+  return { ...progress, cancelled, ...(stopReason && { stopReason }) };
 }
 
 /** Focuses the Optimize funds tab when one is open, otherwise opens it. */
