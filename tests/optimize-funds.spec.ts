@@ -11,6 +11,8 @@ import path from "node:path";
 // holds 200 entries (3 transactions), B 250 (4 transactions). utxo=no-data:
 // SWR's revalidation gives no answer; node=ok|empty|none|fail: what the
 // node's direct getUtxosByAddresses (the fallback) answers; spent=all|N.
+// hang=N: the node never answers a submit after the first N; reject=N: it
+// rejects submit N.
 
 const ALREADY_FIT = "already fit in a single transaction";
 const MISMATCH = "signing key does not match";
@@ -618,6 +620,142 @@ test("node rejects the round: the failure page's Copy logs is the screen's repor
     () => (window as unknown as { __clip: string }).__clip,
   );
   expect(text).toBe((await failed(page))?.logs);
+  expect(errors).toEqual([]);
+});
+
+// A submit the node never answers: the production rate limiter drops a frame
+// over its quota without a reply, and the screen stayed at that percentage.
+test("the node stops answering: the round ends by itself, and Try again leaves the unconfirmed UTXOs out", async ({
+  page,
+}) => {
+  await stubClipboard(page);
+  await page.clock.install();
+  // 400 entries plan 5 transactions
+  const errors = await open(page, "account=A&signer=A&entries=400&hang=1");
+  await optimizeBtn(page).click();
+  // each unanswered submit is given up after 20 s
+  for (const unconfirmed of [1, 2]) {
+    await expect
+      .poll(async () => (await calls(page)).submit)
+      .toBe(1 + unconfirmed);
+    await page.clock.fastForward(21_000);
+    await expect(
+      page.getByText(
+        `1 of 5 transactions accepted by the node · 0 rejected · ${unconfirmed} unconfirmed`,
+      ),
+    ).toBeVisible();
+  }
+  await expect(page.getByText("/5 transactions")).toBeVisible();
+  await expect(page.getByText("60%")).toBeVisible();
+  await page.clock.fastForward(21_000);
+  await expect(page.getByText("Optimization Incomplete")).toBeVisible();
+  await expect(
+    page.getByText(
+      /^1 of 5 transactions accepted by the node · 0 rejected · 3 unconfirmed · stopped after 3 failures in a row · fee paid [\d.]+ KAS$/,
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText("no answer from the node within 20 s"),
+  ).toBeVisible();
+  await expect(page.getByText("They may still be accepted")).toBeVisible();
+  const report = await copyLogs(page);
+  expect(report).toMatchObject({
+    flow: "optimize-funds-sweep",
+    error: "none",
+    stage: "sweep:ended",
+    total: 5,
+    submitted: 1,
+    rejected: 0,
+    unconfirmed: 3,
+    submitTimeouts: 3,
+    cancelled: false,
+    stopReason: "failure-streak",
+    lastError: "no answer from the node within 20 s",
+  });
+  expect(report.elapsedMs).toBeGreaterThanOrEqual(60_000);
+  // the one accepted submit, never the 20 s an unanswered one was waited for
+  expect(report.slowestSubmitMs).toBeGreaterThanOrEqual(0);
+  expect(report.slowestSubmitMs).toBeLessThan(20_000);
+  // four submits are the burst: none was held back
+  expect(report.pacedWaitMs).toBe(0);
+  expect(await calls(page)).toMatchObject({ signTx: 4, submit: 4 });
+  // the node still lists all 400: 80 spent, 240 of unknown fate, 80 left
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    page.getByText(
+      "The UTXOs this round can spend already fit in a single transaction. 320 UTXOs are inputs of earlier submitted or unconfirmed transactions and stay out of this round.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      window.__optimize.state().plans.map((plan) => plan.entries),
+    ),
+  ).toEqual([400, 80]);
+  expect(errors).toEqual([]);
+});
+
+for (const [answered, summary] of [
+  [
+    1,
+    /^1 of 3 transactions accepted by the node · 0 rejected · 1 unconfirmed · fee paid /,
+  ],
+  // the only transaction sent may still pay its fee: not "Nothing was paid"
+  [
+    0,
+    /^0 of 3 transactions accepted by the node · stopped before any was confirmed · 1 unconfirmed$/,
+  ],
+] as const) {
+  test(`cancel while submit ${answered + 1} has no answer: the failure page shows at once`, async ({
+    page,
+  }) => {
+    await stubClipboard(page);
+    const errors = await open(page, `account=A&signer=A&hang=${answered}`);
+    await optimizeBtn(page).click();
+    await expect
+      .poll(async () => (await calls(page)).submit)
+      .toBe(answered + 1);
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByText("Optimization Incomplete")).toBeVisible({
+      timeout: 2_000,
+    });
+    await expect(page.getByText(summary)).toBeVisible();
+    await expect(page.getByText("They may still be accepted")).toBeVisible();
+    await expect(page.getByText("Optimization cancelled")).toHaveCount(0);
+    expect(await copyLogs(page)).toMatchObject({
+      stage: "sweep:ended",
+      submitted: answered,
+      unconfirmed: 1,
+      submitTimeouts: 0,
+      cancelled: true,
+      stopReason: "cancelled",
+    });
+    expect((await calls(page)).submit).toBe(answered + 1);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("the card says sent until a transaction is unconfirmed, then accepted by the node", async ({
+  page,
+}) => {
+  await page.clock.install();
+  // 5 transactions: accepted, rejected, then no answer
+  const errors = await open(
+    page,
+    "account=A&signer=A&entries=400&reject=2&hang=2",
+  );
+  await optimizeBtn(page).click();
+  await expect(
+    page.getByText("1 of 5 transactions sent · 1 rejected", { exact: true }),
+  ).toBeVisible();
+  await expect.poll(async () => (await calls(page)).submit).toBe(3);
+  await page.clock.fastForward(21_000);
+  await expect(
+    page.getByText(
+      "1 of 5 transactions accepted by the node · 1 rejected · 1 unconfirmed",
+      { exact: true },
+    ),
+  ).toBeVisible();
   expect(errors).toEqual([]);
 });
 
