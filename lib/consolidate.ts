@@ -68,7 +68,7 @@ function maturityOf(networkId: string) {
 // clump can exceed the quota; a submit dropped then ends as unconfirmed after
 // SUBMIT_TIMEOUT_MS.
 export const SUBMIT_MIN_INTERVAL_MS = 250;
-// Submits that may go out back to back once the sweep has fallen behind its
+// Submits that may go out back to back once the run has fallen behind its
 // interval: 4, or 8 messages if their balance reads come at once, which a full
 // burst allowance covers.
 // A hidden tab's timers fire about once a second; the credit keeps the rate.
@@ -83,84 +83,6 @@ export const MAX_CONSECUTIVE_FAILURES = 3;
 export const CANCEL_POLL_MS = 100;
 
 export const SUBMIT_TIMEOUT_TEXT = `no answer from the node within ${SUBMIT_TIMEOUT_MS / 1000} s`;
-export const UNCONFIRMED_NOTE =
-  "Unconfirmed transactions were sent but the node did not answer. They may still be accepted, so their UTXOs are left out when you try again.";
-
-export type ConsolidationPlan = {
-  transactions: PendingTransaction[];
-  // summary.fees summed across every chunk
-  fee: bigint;
-  inputCount: number;
-  outputCount: number;
-  // entries left out of the round: skippedCovenant + skippedImmature
-  skipped: number;
-  // covenant-bound (token state) or locked to another key's script
-  skippedCovenant: number;
-  // coinbase payouts not yet coinbaseMaturity DAA scores old
-  skippedImmature: number;
-  // the virtual DAA score was unavailable: coinbase maturity went unchecked
-  maturityUnknown: boolean;
-  // the changeAddress the round was planned for: every planned input pays it,
-  // so only the key behind this address can sign the round
-  ownerAddress: string;
-};
-
-/**
- * Whether the round may spend `entry`: plain KAS, locked to `address` itself
- * (the only script the wallet's key signs; any other input would go out with
- * an empty signature script), and not an immature coinbase. Maturity is
- * skipped when `virtualDaaScore` is unknown.
- */
-export function isConsolidatableEntry(
-  entry: IUtxoEntry,
-  address: string,
-  networkId: string,
-  virtualDaaScore?: bigint,
-): boolean {
-  return (
-    classifyEntry(entry, address, networkId, virtualDaaScore) === "spendable"
-  );
-}
-
-type EntryClass = "spendable" | "covenant" | "immature";
-
-function classifyEntry(
-  entry: IUtxoEntry,
-  address: string,
-  networkId: string,
-  virtualDaaScore?: bigint,
-): EntryClass {
-  if (
-    covenantSelect.normalizedCovenantId(
-      (entry as { covenantId?: string }).covenantId,
-    )
-  ) {
-    return "covenant";
-  }
-  // hex case differs between sources (node JSON vs WASM): compare lowercased
-  if (
-    entry.scriptPublicKey?.script?.toLowerCase() !==
-    payToAddressScript(address).script.toLowerCase()
-  ) {
-    return "covenant";
-  }
-  if (
-    entry.isCoinbase &&
-    virtualDaaScore !== undefined &&
-    virtualDaaScore - BigInt(entry.blockDaaScore) < coinbaseMaturity(networkId)
-  ) {
-    return "immature";
-  }
-  return "spendable";
-}
-
-/** How the entries split, reported even when no plan is needed. */
-export type EntryScreen = {
-  spendable: number;
-  skippedCovenant: number;
-  skippedImmature: number;
-  maturityUnknown: boolean;
-};
 
 async function readVirtualDaaScore(
   rpcClient?: Pick<RpcClient, "getBlockDagInfo">,
@@ -177,7 +99,6 @@ async function readVirtualDaaScore(
 export class ConsolidationError extends Error {
   constructor(
     readonly code:
-      | "no-entries"
       | "too-few-selected"
       | "fee-exceeds-amount"
       | "utxo-query-failed"
@@ -198,7 +119,7 @@ export class ConsolidationError extends Error {
 export class SignerMismatchError extends Error {
   constructor() {
     super(
-      "This account's signing key does not match the address its funds are held at, so Optimize funds cannot sign them. Nothing was signed or sent.",
+      "This account's signing key does not match the address its funds are held at, so Kastle cannot sign them. Nothing was signed or sent.",
     );
     this.name = "SignerMismatchError";
   }
@@ -241,125 +162,6 @@ export async function assertSignerOwnsAddress(
     throw new SignerMismatchError();
   }
   if (!sameScript(signerScript, owner)) throw new SignerMismatchError();
-}
-
-/**
- * Plans one consolidation round: entries ordered largest first, split into
- * disjoint chunks of `inputsPerTransaction`, each swept to `changeAddress`.
- *
- * The Generator sweeps only when `outputs` and `priorityFee` are both absent.
- * `outputs: []` is a zero-amount payment that spends a single input, and any
- * priorityFee, 0n included, throws "Fees::SenderPays or Fees::ReceiverPays are
- * not allowed in sweep transactions".
- *
- * Only entries `isConsolidatableEntry` accepts for `changeAddress` are
- * planned; the rest are counted in `skipped`. Coinbase maturity reads the
- * virtual DAA score from `rpcClient` once; without it the plan still builds,
- * flagged `maturityUnknown`.
- *
- * Returns undefined when the spendable entries already fit in a single
- * transaction.
- */
-export async function planConsolidation(
-  args: Parameters<typeof planConsolidationRound>[0],
-): Promise<ConsolidationPlan | undefined> {
-  return (await planConsolidationRound(args)).plan;
-}
-
-/**
- * `planConsolidation`, plus how the entries split: the screen names the
- * dropped entries even when `plan` is undefined.
- */
-export async function planConsolidationRound({
-  entries,
-  changeAddress,
-  networkId,
-  inputsPerTransaction = DEFAULT_INPUTS_PER_TRANSACTION,
-  rpcClient,
-}: {
-  entries: readonly IUtxoEntry[];
-  changeAddress: string;
-  networkId: string;
-  inputsPerTransaction?: number;
-  rpcClient?: Pick<RpcClient, "getBlockDagInfo">;
-}): Promise<{ plan: ConsolidationPlan | undefined; screen: EntryScreen }> {
-  if (!entries.length) {
-    throw new ConsolidationError("no-entries", "No UTXOs to consolidate");
-  }
-  const virtualDaaScore = await readVirtualDaaScore(rpcClient);
-  const spendable: IUtxoEntry[] = [];
-  let skippedCovenant = 0;
-  let skippedImmature = 0;
-  for (const entry of entries) {
-    const kind = classifyEntry(
-      entry,
-      changeAddress,
-      networkId,
-      virtualDaaScore,
-    );
-    if (kind === "spendable") spendable.push(entry);
-    else if (kind === "covenant") skippedCovenant++;
-    else skippedImmature++;
-  }
-  const screen: EntryScreen = {
-    spendable: spendable.length,
-    skippedCovenant,
-    skippedImmature,
-    maturityUnknown: virtualDaaScore === undefined,
-  };
-  if (spendable.length <= inputsPerTransaction) {
-    return { plan: undefined, screen };
-  }
-
-  const ordered = orderEntries(spendable);
-  const transactions: PendingTransaction[] = [];
-  let fee = 0n;
-  let inputCount = 0;
-
-  for (let start = 0; start < ordered.length; start += inputsPerTransaction) {
-    const chunk = ordered.slice(start, start + inputsPerTransaction);
-    // A lone remainder is already one UTXO: the Generator builds nothing for
-    // it, so it stays out of the round.
-    if (chunk.length === 1) break;
-    // The typings require `outputs`; omitting it is what selects a sweep.
-    const built = await createTransactions({
-      entries: chunk,
-      changeAddress,
-      networkId,
-    } as unknown as IGeneratorSettingsObject);
-    if (built.transactions.length !== 1) {
-      throw new ConsolidationError(
-        "chunk-batched",
-        `Chunk of ${chunk.length} inputs built ${built.transactions.length} transactions`,
-      );
-    }
-    const [transaction] = built.transactions;
-    const outputs = transaction.transaction.outputs.length;
-    if (outputs > MAX_OUTPUTS) {
-      throw new ConsolidationError(
-        "too-many-outputs",
-        `Chunk transaction has ${outputs} outputs`,
-      );
-    }
-    transactions.push(transaction);
-    fee += built.summary.fees;
-    inputCount += chunk.length;
-  }
-
-  return {
-    plan: {
-      transactions,
-      fee,
-      inputCount,
-      outputCount: transactions.length,
-      skipped: skippedCovenant + skippedImmature,
-      skippedCovenant,
-      skippedImmature,
-      maturityUnknown: screen.maturityUnknown,
-      ownerAddress: changeAddress,
-    },
-    screen,
-  };
 }
 
 /**
@@ -641,28 +443,10 @@ export async function planCombine(args: CombineArgs): Promise<CombinePlan> {
 
 // 0.1 KAS. A send's fee scales with its input count: the Generator charged
 // 0.199 KAS for 174 inputs (MAX_SEND_RESERVE_KAS), so 0.1 KAS is a send that
-// already spends ~80 inputs, one full consolidation chunk. Above it the user
-// pays a sweep's worth of fee on every send; one round pays it once.
+// already spends ~80 inputs, one full combine transaction. Above it the user
+// pays a combine's worth of fee on every send, so Home shows the UTXO banner
+// (shouldShowCombineBanner in lib/utxo/overview.ts).
 export const OPTIMIZE_FEE_THRESHOLD_SOMPI = 10_000_000n;
-
-/**
- * Whether the send screen offers Optimize funds. A fragmentation error (the
- * Generator could not build the send) is offered to every wallet. A high fee
- * alone is not offered to Ledger: the send still works, and the round costs one
- * device approval per transaction.
- */
-export function shouldOfferOptimize({
-  planError,
-  feeSompi,
-  walletType,
-}: {
-  planError: unknown;
-  feeSompi: bigint;
-  walletType: string | undefined;
-}): boolean {
-  if (planError) return isFragmentationError(planError);
-  return walletType !== "ledger" && feeSompi >= OPTIMIZE_FEE_THRESHOLD_SOMPI;
-}
 
 export type ConsolidationProgress = {
   submitted: number;
@@ -709,7 +493,7 @@ export type ConsolidationResult = ConsolidationProgress & {
 export type ConsolidationOutcome = "success" | "incomplete" | "cancelled-early";
 
 /**
- * What the user is told once the round ends. "Funds Optimized" only when at
+ * What the user is told once the round ends. "success" only when at
  * least one transaction landed, none was rejected or left unconfirmed and the
  * round ran to the end; a cancel before anything was sent paid nothing and is
  * not a failure. An unconfirmed transaction may still pay its fee.
@@ -1140,18 +924,4 @@ export async function runConsolidation(
     if (cancelled || stopReason) break;
   }
   return { ...progress, cancelled, ...(stopReason && { stopReason }) };
-}
-
-/** Focuses the Optimize funds tab when one is open, otherwise opens it. */
-export async function openOptimizeFundsPage() {
-  const url = new URL(browser.runtime.getURL("/popup.html"));
-  const tabs = await browser.tabs.query({ url: url.toString() });
-  url.hash = "/optimize-funds";
-  const open = tabs.find((tab) => tab.url === url.toString());
-  if (open?.id !== undefined) {
-    await browser.tabs.update(open.id, { active: true });
-    await browser.windows.update(open.windowId, { focused: true });
-    return;
-  }
-  await browser.tabs.create({ url: url.toString() });
 }

@@ -104,6 +104,14 @@ export function useAccountUtxos({
     compare: Object.is,
   });
 
+  // SWR skips the first read of a key it meets while paused (another account
+  // picked during a review) and never makes up for it.
+  const wasPaused = useRef(paused);
+  useEffect(() => {
+    if (wasPaused.current && !paused && !data) void mutate();
+    wasPaused.current = paused;
+  }, [paused]);
+
   const [tick, setTick] = useState<{ of: NodeRead; daa: bigint }>();
   const virtualDaaScore =
     tick && tick.of === data ? tick.daa : data?.virtualDaaScore;

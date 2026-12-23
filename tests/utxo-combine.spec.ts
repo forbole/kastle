@@ -1,10 +1,22 @@
 import { expect, test, type Page } from "@playwright/test";
-import { build } from "vite";
-import http from "node:http";
-import { readFileSync, existsSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import type { HarnessConfig, HarnessState } from "./utxo-combine/stubs";
+import type { HarnessConfig } from "./utxo-combine/stubs";
+import {
+  addresses,
+  button,
+  clipboard,
+  combineRecords,
+  inFlight,
+  open,
+  review,
+  reviewAll,
+  rows,
+  selectAll,
+  startHarness,
+  state,
+  stopHarness,
+  summary,
+  update,
+} from "./utxo-combine/page";
 
 // The real UTXO screens, hooks, engine and WASM, built by
 // tests/utxo-combine/vite.config.mjs, over a stub wallet and a stub node that
@@ -14,114 +26,8 @@ const KAS = 100_000_000;
 // what the network asks for one transaction with 2 inputs and 1 output
 const FEE_OF_TWO = "0.002742 KAS";
 
-let base: string;
-let server: http.Server;
-
-test.beforeAll(async () => {
-  const outDir = path.join(tmpdir(), `kastle-utxo-combine-${process.pid}`);
-  // vite.build sets NODE_ENV=production in this worker; keep it for React.
-  const env = process.env.NODE_ENV;
-  await build({
-    configFile: path.resolve("tests/utxo-combine/vite.config.mjs"),
-    build: { outDir },
-  });
-  if (env === undefined) delete process.env.NODE_ENV;
-  else process.env.NODE_ENV = env;
-  server = http.createServer((req, res) => {
-    const p = path.resolve(
-      outDir,
-      "." + decodeURIComponent((req.url ?? "/").split("?")[0]),
-    );
-    if (!p.startsWith(outDir + path.sep) && p !== outDir) {
-      res.writeHead(403).end();
-      return;
-    }
-    const file =
-      existsSync(p) && statSync(p).isFile()
-        ? p
-        : path.join(outDir, "index.html");
-    res.writeHead(200, {
-      "content-type":
-        {
-          ".js": "text/javascript",
-          ".css": "text/css",
-          ".wasm": "application/wasm",
-          ".svg": "image/svg+xml",
-        }[path.extname(file)] ?? "text/html",
-    });
-    res.end(readFileSync(file));
-  });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-});
-test.afterAll(() => server?.close());
-
-/** Opens the harness; the returned list fills with uncaught page errors. */
-async function open(page: Page, config: HarnessConfig, route = "/utxo") {
-  const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  await page.addInitScript((value) => {
-    window.__utxoConfig = value;
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: async (text: string) => {
-          (window as unknown as { __clip: string }).__clip = text;
-        },
-      },
-    });
-  }, config);
-  await page.goto(`${base}/?route=${encodeURIComponent(route)}`);
-  return errors;
-}
-
-// bigints do not cross to the test: only what the tests read does
-const state = (page: Page) =>
-  page.evaluate(() => {
-    const { utxos, ...rest } = window.__utxo.state();
-    return { ...rest, utxoCount: utxos.length };
-  });
-const update = (
-  page: Page,
-  patch: Omit<Partial<HarnessState>, "node" | "utxos"> & {
-    node?: Partial<HarnessState["node"]>;
-  },
-) => page.evaluate((p) => window.__utxo.update(p), patch);
-const addresses = (page: Page) => page.evaluate(() => window.__utxo.addresses);
-const clipboard = (page: Page) =>
-  page.evaluate(() => (window as unknown as { __clip?: string }).__clip ?? "");
-const stored = (page: Page, key: string) =>
-  page.evaluate(
-    (k) => JSON.parse(localStorage.getItem(k) ?? "[]") as unknown[],
-    key,
-  );
-const combineRecords = (page: Page) =>
-  stored(page, "local:utxo_combine_history") as Promise<
-    { txid: string; combinedCount: number }[]
-  >;
-const inFlight = (page: Page) =>
-  stored(page, "session:utxo-in-flight") as Promise<
-    { key: string; state: string }[]
-  >;
-
-const button = (page: Page, name: string) =>
-  page.getByRole("button", { name, exact: true });
-/** UTXO rows showing `text`: their amount, or a status badge. */
-const rows = (page: Page, text: string | RegExp) =>
-  page.getByRole("checkbox").filter({ hasText: text });
-const selectAll = (page: Page) =>
-  page.getByRole("checkbox", { name: "Select all UTXOs", exact: true });
-const summary = (page: Page, label: string) =>
-  page.getByText(label, { exact: true }).locator("../..");
-
-async function review(page: Page) {
-  await expect(button(page, "Review")).toBeEnabled();
-  await button(page, "Review").click();
-  await expect(button(page, "Combine")).toBeEnabled();
-}
-async function reviewAll(page: Page) {
-  await selectAll(page).click();
-  await review(page);
-}
+test.beforeAll(() => startHarness("kastle-utxo-combine"));
+test.afterAll(stopHarness);
 
 test.describe("full tab", () => {
   test("the list shows every address, total and status; what cannot be combined cannot be ticked", async ({
@@ -578,6 +484,19 @@ test.describe("full tab", () => {
     await update(page, { node: { failsReads: false } });
     await button(page, "Try again").click();
     await expect(page.getByText("3 UTXOs into 1")).toBeVisible();
+  });
+
+  test("the read at Review fails once: the second one plans", async ({
+    page,
+  }) => {
+    await open(page, { utxos: [{ count: 3, sompi: 1 * KAS }] });
+    await selectAll(page).click();
+    await expect(button(page, "Review")).toBeEnabled();
+    const before = (await state(page)).calls.utxos;
+    await update(page, { node: { failNextReads: 1 } });
+    await button(page, "Review").click();
+    await expect(page.getByText("3 UTXOs into 1")).toBeVisible();
+    expect((await state(page)).calls.utxos).toBe(before + 2);
   });
 
   test("an empty wallet, and one with a single UTXO", async ({ page }) => {

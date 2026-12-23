@@ -265,6 +265,9 @@ test("the settings row follows Experimental features and opens the intro once", 
   page,
 }) => {
   const errors = await open(page, { route: "/settings" });
+  await expect(page.getByText("Experimental features")).toBeVisible();
+  // the screen UTXO mode replaced has no way in any more
+  await expect(page.getByText(/optimize/i)).toHaveCount(0);
   const row = (await modeSwitch(page).locator("..").boundingBox())!;
   // the list scrolls instead of squeezing it
   expect(row.height).toBe(62);

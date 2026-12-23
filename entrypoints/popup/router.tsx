@@ -50,7 +50,6 @@ import ManageAssets from "@/components/screens/ManageAssets";
 import SignTxConfirm from "@/components/screens/browser-api/kaspa/SignTxConfirm";
 import ConfirmMint from "@/components/screens/full-pages/ConfirmMint.tsx";
 import MintingToken from "@/components/screens/full-pages/MintingToken.tsx";
-import OptimizeFunds from "@/components/screens/full-pages/OptimizeFunds.tsx";
 import UtxoCombine from "@/components/screens/UtxoCombine";
 import UtxoModeIntro from "@/components/screens/UtxoModeIntro";
 import UtxoPage from "@/components/screens/full-pages/UtxoPage.tsx";
@@ -600,10 +599,6 @@ export const router = createHashRouter([
               {
                 path: "minting-token",
                 element: <MintingToken />,
-              },
-              {
-                path: "optimize-funds",
-                element: <OptimizeFunds />,
               },
               { path: "utxo", element: <UtxoPage /> },
               {

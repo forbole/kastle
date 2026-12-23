@@ -14,7 +14,7 @@ import {
   planCombine,
   runConsolidation,
 } from "@/lib/consolidate";
-import { orderEntries } from "@/lib/sendFee";
+import { isShortfall, orderEntries, planTransfer } from "@/lib/sendFee";
 
 const TESTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const NETWORK = "mainnet";
@@ -117,6 +117,39 @@ test.describe("planCombine", () => {
     expect(
       Math.min(...plan.parts.map((p) => p.inputKeys.length)),
     ).toBeGreaterThanOrEqual(76);
+  });
+
+  // A measured mainnet wallet: 11,446 × 2.0604 KAS, 2 × 4.12 and 1 × 3.00.
+  test("11,449 selected: 144 transactions, about 12.9 KAS, then a 2 KAS send costs under 0.02", async () => {
+    const entries = [
+      ...equal(11_446),
+      ...equal(2, 412_000_000n),
+      ...equal(1, 300_000_000n),
+    ];
+    const plan = await planCombine(argsFor(entries));
+    expect(plan.transactions).toHaveLength(144);
+    expect(plan.inputCount).toBe(11_449);
+    expect(Math.abs(Number(plan.fee) / 1e8 - 12.9)).toBeLessThan(0.2);
+    const spent = plan.transactions.flatMap((tx) =>
+      tx.transaction.inputs.map((i) => outpointKey(i.previousOutpoint)),
+    );
+    expect(spent).toHaveLength(11_449);
+    expect(new Set(spent)).toEqual(new Set(keysOf(entries)));
+    for (const { transaction } of plan.transactions) {
+      expect(transaction.outputs.length).toBeLessThanOrEqual(2);
+    }
+    const send = await planTransfer({
+      entries: plan.transactions.map((tx) =>
+        entry(tx.aggregateInputAmount - tx.feeAmount),
+      ),
+      amountSompi: 200_000_000n,
+      outputAddress: FOREIGN(),
+      changeAddress: PRIMARY(),
+      priorityFee: 0n,
+      networkId: NETWORK,
+    });
+    if (isShortfall(send)) throw new Error(`shortfall: ${send.reason}`);
+    expect(Number(send.fee)).toBeLessThan(2_000_000);
   });
 
   test("fewer than 2 usable: too-few-selected", async () => {

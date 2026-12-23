@@ -28,6 +28,12 @@ const modules = {
   "components/screens/Settings": "explorerTxLinks",
 };
 
+// The real module, recorded: only the spy itself gets the original.
+const spies = {
+  "lib/consolidate": path.join(here, "consolidate-spy.ts"),
+  "lib/wallet/resolve-derivation": path.join(here, "resolve-derivation-spy.ts"),
+};
+
 export default defineConfig({
   root: here,
   logLevel: "warn",
@@ -47,7 +53,9 @@ export default defineConfig({
         const file = path
           .relative(repo, resolved.id.split("?")[0])
           .replace(/\.(tsx?|jsx?)$/, "");
-        return modules[file] ? `\0stub:${modules[file]}` : null;
+        if (modules[file]) return `\0stub:${modules[file]}`;
+        const spy = spies[file];
+        return spy && importer !== spy ? spy : null;
       },
       load: (id) =>
         id.startsWith("\0stub:")

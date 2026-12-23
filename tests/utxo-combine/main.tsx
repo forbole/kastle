@@ -12,6 +12,7 @@ import UtxoPage from "@/components/screens/full-pages/UtxoPage";
 import UtxoCombine from "@/components/screens/UtxoCombine";
 import UtxoHomeBanner from "@/components/dashboard/UtxoHomeBanner";
 import UtxoTab from "@/components/dashboard/UtxoTab";
+import useKaspaHotWalletSigner from "@/hooks/wallet/useKaspaHotWalletSigner";
 import { useUtxoOverview } from "@/hooks/utxo/useUtxoOverview";
 import {
   accountAddresses,
@@ -30,6 +31,8 @@ declare global {
       addresses: string[];
       state: () => HarnessState;
       update: typeof update;
+      // the hot wallet signer of the latest render
+      hotSigner: () => ReturnType<typeof useKaspaHotWalletSigner>;
     };
   }
 }
@@ -48,6 +51,12 @@ function Home() {
   );
 }
 
+let hotSigner: ReturnType<typeof useKaspaHotWalletSigner>;
+function HotSignerProbe() {
+  hotSigner = useKaspaHotWalletSigner();
+  return null;
+}
+
 (async () => {
   await init({ module_or_path: wasmUrl });
   const config = window.__utxoConfig ?? {};
@@ -63,7 +72,12 @@ function Home() {
       },
     },
   };
-  window.__utxo = { addresses: accountAddresses(), state: getState, update };
+  window.__utxo = {
+    addresses: accountAddresses(),
+    state: getState,
+    update,
+    hotSigner: () => hotSigner,
+  };
 
   // ?route=: where the page opens
   const route = new URLSearchParams(location.search).get("route") ?? "/utxo";
@@ -81,6 +95,9 @@ function Home() {
     { initialEntries: [route] },
   );
   createRoot(document.getElementById("root")!).render(
-    <RouterProvider router={router} />,
+    <>
+      <HotSignerProbe />
+      <RouterProvider router={router} />
+    </>,
   );
 })();

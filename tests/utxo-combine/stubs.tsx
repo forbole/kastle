@@ -3,8 +3,10 @@
 // combine. The node keeps the UTXO set: an accepted transaction moves it.
 import { useSyncExternalStore } from "react";
 import {
+  addressFromScriptPublicKey,
   Mnemonic,
   payToAddressScript,
+  PrivateKey,
   PublicKey,
   Transaction,
   type IUtxoEntry,
@@ -26,6 +28,8 @@ export type UtxoGroup = {
   count: number;
   sompi: number;
   key?: number;
+  /** Index of the account that holds them, when it is not the opened one. */
+  account?: number;
   daa?: number;
   isCoinbase?: boolean;
   covenantId?: string;
@@ -34,7 +38,17 @@ export type UtxoGroup = {
 /** What a test sets before the page loads. */
 export type HarnessConfig = {
   utxos?: UtxoGroup[];
+  accountIndex?: number;
+  /** The derivation behind the account's record. */
   isLegacy?: boolean;
+  /** The wallet's own flag, when it says something else than the record. */
+  isLegacyFlag?: boolean;
+  /** The record names an address the recovery phrase cannot derive. */
+  isForeign?: boolean;
+  /** The keyring, or the Ledger, holds another recovery phrase. */
+  hasOtherSeed?: boolean;
+  /** The derivation is taken from the flag, as before 10e0bc6. */
+  isPreFix?: boolean;
   isLedger?: boolean;
   isLedgerConnected?: boolean;
   /** USD per KAS; 0: not known. */
@@ -47,6 +61,8 @@ export type NodeBehaviour = {
   isConnected: boolean;
   /** Every getUtxosByAddresses rejects. */
   failsReads: boolean;
+  /** The next N do. */
+  failNextReads?: number;
   /** Rejects submit N. */
   rejectAt?: number;
   /** Never answers submit N or a later one, and lists its inputs for ever. */
@@ -62,7 +78,14 @@ type SignRequest = {
 };
 
 export type HarnessState = {
+  accountIndex: number;
   isLegacy: boolean;
+  isLegacyFlag: boolean;
+  isForeign: boolean;
+  hasOtherSeed: boolean;
+  isPreFix: boolean;
+  /** The keyring answers nothing. */
+  isLocked: boolean;
   isLedger: boolean;
   isLedgerConnected: boolean;
   price: number;
@@ -88,6 +111,18 @@ export type HarnessState = {
     unsigned: number;
     outputs: { address: string; sompi: string }[];
   }[];
+  /** isLegacy of every other signing request, per method. */
+  isLegacyBy: Record<string, boolean[]>;
+  /** The Ledger's exchanges in order: "getPublicKeys:legacy", ... */
+  ledgerLog: string[];
+  // what lib/consolidate did (./consolidate-spy.ts); guards: "ok" or the error
+  guards: string[];
+  plans: {
+    fee: string;
+    inputCount: number;
+    parts: { id: string; inputs: string[]; sompi: string; fee: string }[];
+  }[];
+  rounds: Record<string, string | number>[];
   openedTabs: string[];
   openedUtxoPages: unknown[];
   closed: number;
@@ -117,22 +152,41 @@ export function update({
 
 const PHRASE =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
-const accountOf = (isLegacy: boolean, index = 0) => {
-  const seed = new Mnemonic(PHRASE).toSeed();
+// another wallet's (BIP-39 test vector)
+const OTHER_PHRASE =
+  "legal winner thank year wave sausage worth useful legal winner thank yellow";
+const FOREIGN_KEY =
+  "c90fdaa22168c234c4c6628b80dc1cd129024e088a67cc74020bbea63b14e5c9";
+const accountOf = (isLegacy: boolean, index: number, phrase: string) => {
+  const seed = new Mnemonic(phrase).toSeed();
   return isLegacy
     ? new LegacyHotWalletAccount(seed, index)
     : new HotWalletAccount(seed, index);
 };
 
-// both derivations' addresses, the account's own first
-const known = new Map<boolean, string[]>();
-export function accountAddresses(isLegacy = state.isLegacy): string[] {
-  let addresses = known.get(isLegacy);
+// what the keyring, or the Ledger, answers with
+const keyring = (isLegacy: boolean, index: number) => {
+  if (state.isLocked) throw new Error("Keyring is locked");
+  return accountOf(isLegacy, index, state.hasOtherSeed ? OTHER_PHRASE : PHRASE);
+};
+
+const derived = new Map<string, string[]>();
+/** The addresses of account `index`, its own first. */
+export function accountAddresses(
+  index = state.accountIndex,
+  { isLegacy, isForeign }: { isLegacy: boolean; isForeign: boolean } = state,
+): string[] {
+  if (isForeign) {
+    const key = new PrivateKey(FOREIGN_KEY).toPublicKey();
+    return [key.toAddress(NETWORK).toString()];
+  }
+  const id = `${isLegacy}:${index}`;
+  let addresses = derived.get(id);
   if (!addresses) {
-    addresses = accountOf(isLegacy)
+    addresses = accountOf(isLegacy, index, PHRASE)
       .getPublicKeys()
       .map((key) => new PublicKey(key).toAddress(NETWORK).toString());
-    known.set(isLegacy, addresses);
+    derived.set(id, addresses);
   }
   return addresses;
 }
@@ -156,11 +210,16 @@ const utxo = (
 };
 
 export function initStore(config: HarnessConfig) {
-  const isLegacy = config.isLegacy ?? false;
-  const addresses = accountAddresses(isLegacy);
+  const { accountIndex = 0, isLegacy = false, isForeign = false } = config;
   let id = 0;
   state = {
+    accountIndex,
     isLegacy,
+    isLegacyFlag: config.isLegacyFlag ?? isLegacy,
+    isForeign,
+    hasOtherSeed: config.hasOtherSeed ?? false,
+    isPreFix: config.isPreFix ?? false,
+    isLocked: false,
     isLedger: config.isLedger ?? false,
     isLedgerConnected: config.isLedgerConnected ?? true,
     price: config.price ?? 0.5,
@@ -168,7 +227,10 @@ export function initStore(config: HarnessConfig) {
     utxos: (config.utxos ?? []).flatMap((group) =>
       Array.from({ length: group.count }, () =>
         utxo(
-          addresses[group.key ?? 0],
+          accountAddresses(group.account ?? accountIndex, {
+            isLegacy,
+            isForeign,
+          })[group.key ?? 0],
           {
             transactionId: (++id).toString(16).padStart(64, "0"),
             index: 0,
@@ -182,6 +244,11 @@ export function initStore(config: HarnessConfig) {
     calls: { utxos: 0, daa: 0, dates: 0, submit: 0, connect: 0 },
     signed: [],
     submitted: [],
+    isLegacyBy: {},
+    ledgerLog: [],
+    guards: [],
+    plans: [],
+    rounds: [],
     openedTabs: [],
     openedUtxoPages: [],
     closed: 0,
@@ -207,7 +274,9 @@ const rpcClient = {
   },
   getUtxosByAddresses: async (addresses: string[]) => {
     state.calls.utxos++;
-    if (state.node.failsReads || !state.node.isConnected) {
+    const { failsReads, failNextReads = 0, isConnected } = state.node;
+    if (failNextReads > 0) state.node.failNextReads = failNextReads - 1;
+    if (failsReads || failNextReads > 0 || !isConnected) {
       throw new Error(`stub node: request timed out for ${addresses[0]}`);
     }
     const asked = new Set(addresses);
@@ -230,10 +299,9 @@ const rpcClient = {
     const { rejectAt, hangFrom = Infinity, dropAfter } = state.node;
     const inputs = transaction.inputs.map((i) => keyOf(i.previousOutpoint));
     const outputs = transaction.outputs.map((output) => ({
-      address:
-        accountAddresses().find(
-          (a) => payToAddressScript(a).script === output.scriptPublicKey.script,
-        ) ?? "unknown",
+      address: String(
+        addressFromScriptPublicKey(output.scriptPublicKey, NETWORK),
+      ),
       sompi: output.value.toString(),
     }));
     state.submitted.push({
@@ -272,7 +340,9 @@ export function useRpcClientStateful() {
 // fresh objects every render, like the real provider
 export function useWalletManager() {
   useStore();
-  const addresses = accountAddresses();
+  // the watched addresses follow the flag, like the real provider's
+  const all = accountAddresses();
+  const addresses = state.isLegacyFlag ? all : all.slice(0, 1);
   const kaspaBalances: Record<string, number> = {};
   for (const { address, amount } of state.utxos) {
     const key = String(address);
@@ -282,10 +352,14 @@ export function useWalletManager() {
     wallet: {
       id: "wallet-1",
       type: state.isLedger ? "ledger" : "mnemonic",
-      isLegacyWalletEnabled: state.isLegacy,
+      isLegacyWalletEnabled: state.isLegacyFlag,
     },
-    account: { address: addresses[0], index: 0, name: "Account 0" },
-    addresses: [...addresses],
+    account: {
+      address: addresses[0],
+      index: state.accountIndex,
+      name: `Account ${state.accountIndex}`,
+    },
+    addresses,
     kaspaBalances,
   };
 }
@@ -300,6 +374,9 @@ async function answerSign(
   return sign();
 }
 
+const recordIsLegacy = (method: string, isLegacy: boolean) =>
+  (state.isLegacyBy[method] ??= []).push(isLegacy);
+
 /** As the background handler does it, message boundary included. */
 export function useKaspaBackgroundSigner() {
   return {
@@ -307,7 +384,7 @@ export function useKaspaBackgroundSigner() {
       accountIndex,
       isLegacy,
     }: KaspaGetPublicKeysRequest) => ({
-      publicKeys: accountOf(isLegacy, accountIndex).getPublicKeys(),
+      publicKeys: keyring(isLegacy, accountIndex).getPublicKeys(),
     }),
     signTransaction: async ({
       transactionJSON,
@@ -317,7 +394,7 @@ export function useKaspaBackgroundSigner() {
       networkId,
       selfSweep,
     }: KaspaSignTransactionRequest) => {
-      const account = accountOf(isLegacy, accountIndex);
+      const account = keyring(isLegacy, accountIndex);
       const transaction = Transaction.deserializeFromSafeJSON(transactionJSON);
       const signed = await answerSign(
         {
@@ -332,6 +409,18 @@ export function useKaspaBackgroundSigner() {
       );
       return { signedTransactionJSON: signed.serializeToSafeJSON() };
     },
+    signInputDigest: async ({ isLegacy }: { isLegacy: boolean }) => {
+      recordIsLegacy("signInputDigest", isLegacy);
+      return { signatureHex: "00" };
+    },
+    signBraidDeposit: async ({ isLegacy }: { isLegacy: boolean }) => {
+      recordIsLegacy("signBraidDeposit", isLegacy);
+      return { signatures: [] };
+    },
+    signMessage: async ({ isLegacy }: { isLegacy: boolean }) => {
+      recordIsLegacy("signMessage", isLegacy);
+      return { signedMessage: "" };
+    },
   };
 }
 
@@ -340,19 +429,23 @@ class LedgerDevice {
     private readonly isLegacy: boolean,
     private readonly index: number,
   ) {}
-  getPublicKeys = async () =>
-    accountOf(this.isLegacy, this.index).getPublicKeys();
-  getPublicKey = async () =>
-    accountOf(this.isLegacy, this.index).getPublicKey();
-  signTx = (tx: Transaction, scripts?: ScriptOption[]) =>
-    answerSign(
+  private exchange(what: string) {
+    state.ledgerLog.push(`${what}:${this.isLegacy ? "legacy" : "standard"}`);
+    return keyring(this.isLegacy, this.index);
+  }
+  getPublicKeys = async () => this.exchange("getPublicKeys").getPublicKeys();
+  getPublicKey = async () => this.exchange("getPublicKey").getPublicKey();
+  signTx = async (tx: Transaction, scripts?: ScriptOption[]) => {
+    const account = this.exchange("signTx");
+    return answerSign(
       {
         isLegacy: this.isLegacy,
         isSelfSweep: false,
         inputCount: tx.inputs.length,
       },
-      () => accountOf(this.isLegacy, this.index).signTx(tx, scripts),
+      () => account.signTx(tx, scripts),
     );
+  };
 }
 export class AccountFactory {
   createFromLedger = (_transport: unknown, index = 0) =>
