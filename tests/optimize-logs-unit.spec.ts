@@ -71,7 +71,7 @@ test.describe("optimize Copy logs", () => {
     expect(leaks(text)).toEqual([]);
     const report = JSON.parse(text);
     expect(report).toMatchObject({
-      flow: "optimize-funds-plan",
+      flow: "utxo-combine-plan",
       error: "Error: signing [REDACTED] for [ADDRESS] failed",
       stage: "plan:utxo-query",
       signerCheck: "ok",
@@ -95,7 +95,7 @@ test.describe("optimize Copy logs", () => {
     expect(report.absent.split(",")).not.toContain("spentOutpointsCount");
   });
 
-  const SWEEP_FIELDS = [
+  const RUN_FIELDS = [
     "unconfirmed",
     "submitTimeouts",
     "stopReason",
@@ -104,9 +104,9 @@ test.describe("optimize Copy logs", () => {
     "pacedWaitMs",
   ];
 
-  test("a sweep's zeros are reported, a plan names the sweep fields as absent", () => {
-    const sweep: OptimizeRunLog = {
-      stage: "sweep:ended",
+  test("a run's zeros are reported, a plan names the run's fields as absent", () => {
+    const run: OptimizeRunLog = {
+      stage: "combine:ended",
       submitted: 3,
       unconfirmed: 0,
       submitTimeouts: 0,
@@ -115,18 +115,18 @@ test.describe("optimize Copy logs", () => {
       slowestSubmitMs: 210,
       pacedWaitMs: 0,
     };
-    const report = JSON.parse(optimizeLogs("sweep", undefined, sweep));
-    expect(report).toMatchObject(sweep);
+    const report = JSON.parse(optimizeLogs("combine", undefined, run));
+    expect(report).toMatchObject(run);
     const plan = JSON.parse(optimizeLogs("plan", new Error("x"), planLog));
-    for (const field of SWEEP_FIELDS) {
+    for (const field of RUN_FIELDS) {
       expect(report.absent.split(",")).not.toContain(field);
       expect(plan).not.toHaveProperty(field);
       expect(plan.absent.split(",")).toContain(field);
     }
   });
 
-  test("a sweep that stopped on a silent node: both reports say so", () => {
-    const sweep: OptimizeRunLog = {
+  test("a run that stopped on a silent node: both reports say so", () => {
+    const run: OptimizeRunLog = {
       submitted: 134,
       rejected: 0,
       unconfirmed: 3,
@@ -138,17 +138,17 @@ test.describe("optimize Copy logs", () => {
       pacedWaitMs: 9_000,
     };
     for (const text of [
-      optimizeLogs("sweep", undefined, sweep),
-      fallbackLogs("sweep", undefined, sweep),
+      optimizeLogs("combine", undefined, run),
+      fallbackLogs("combine", undefined, run),
     ]) {
-      expect(JSON.parse(text)).toMatchObject(sweep);
+      expect(JSON.parse(text)).toMatchObject(run);
     }
   });
 
   test("no thrown value (a cancel): error reads none, and the summary says nothing was paid", () => {
     const report = JSON.parse(
       optimizeLogs("cancelled", undefined, {
-        stage: "sweep:ended",
+        stage: "combine:ended",
         cancelled: true,
         submitted: 0,
         feePaid: "0",
@@ -157,12 +157,61 @@ test.describe("optimize Copy logs", () => {
       }),
     );
     expect(report).toMatchObject({
-      flow: "optimize-funds-cancelled",
+      flow: "utxo-combine-cancelled",
       error: "none",
       submitted: 0,
       feePaid: "0",
     });
     expect(report.summary).toContain("nothing paid");
+  });
+
+  test("a combine reports its surface and what it selected", () => {
+    const log: OptimizeRunLog = {
+      ...planLog,
+      surface: "tab",
+      stage: "combine:ended",
+      unsupportedCount: 2,
+      selectedCount: 5,
+      droppedCount: 0,
+      addressCount: 2,
+      selfSweep: true,
+      submitted: 0,
+      stopReason: "first-failure",
+      lastError: `node refused ${ADDRESS}`,
+    };
+    const text = optimizeLogs("combine", undefined, log);
+    expect(leaks(text)).toEqual([]);
+    expect(JSON.parse(text)).toMatchObject({
+      flow: "utxo-combine-combine",
+      surface: "tab",
+      stage: "combine:ended",
+      unsupportedCount: 2,
+      selectedCount: 5,
+      droppedCount: 0,
+      addressCount: 2,
+      selfSweep: true,
+      lastError: "node refused [ADDRESS]",
+    });
+    // the planning and cancel reports too, and the fallback
+    for (const flow of ["plan", "cancelled"] as const) {
+      const named = { flow: `utxo-combine-${flow}`, surface: "tab" };
+      for (const build of [optimizeLogs, fallbackLogs]) {
+        expect(JSON.parse(build(flow, "x", log))).toMatchObject(named);
+      }
+    }
+    // never reached: named, not zero or false
+    const { absent } = JSON.parse(
+      optimizeLogs("plan", undefined, { ...planLog, surface: "popup" }),
+    );
+    expect(absent.split(",")).toEqual(
+      expect.arrayContaining([
+        "unsupportedCount",
+        "selectedCount",
+        "droppedCount",
+        "addressCount",
+        "selfSweep",
+      ]),
+    );
   });
 
   test("a hostile toString: the fallback keeps the stage and the run, and says what it left out", () => {
@@ -171,16 +220,16 @@ test.describe("optimize Copy logs", () => {
         throw new Error("no");
       },
     };
-    const text = optimizeLogs("sweep", hostile, {
+    const text = optimizeLogs("combine", hostile, {
       ...planLog,
-      stage: "sweep:sign-submit",
+      stage: "combine:sign-submit",
       submitted: 2,
     });
     const report = JSON.parse(text);
     expect(report).toMatchObject({
-      flow: "optimize-funds-sweep",
+      flow: "utxo-combine-combine",
       reportBuildFailed: true,
-      stage: "sweep:sign-submit",
+      stage: "combine:sign-submit",
       submitted: 2,
       utxoQuery: "threw",
     });
@@ -197,7 +246,7 @@ test.describe("optimize Copy logs", () => {
         throw new Error("hostile");
       },
     });
-    const report = JSON.parse(fallbackLogs("sweep", outer, {}));
+    const report = JSON.parse(fallbackLogs("combine", outer, {}));
     expect(report.error).toBe("Error: outer");
     expect(report.cause).toBe("Error: inner [REDACTED]");
     expect(report.omitted).toContain("cause2");
@@ -219,7 +268,7 @@ test.describe("optimize Copy logs", () => {
     expect(text).not.toContain("UNSCRUBBED-MARKER");
     const report = JSON.parse(text);
     expect(report).toMatchObject({
-      flow: "optimize-funds-plan",
+      flow: "utxo-combine-plan",
       reportBuildFailed: true,
       spentOutpointsCount: 0,
     });
@@ -236,7 +285,7 @@ test.describe("optimize Copy logs", () => {
       scrubReportText: (s: string) => s,
     });
     const report = JSON.parse(
-      thrower.optimizeLogs("sweep", new Error("signing failed"), {}),
+      thrower.optimizeLogs("combine", new Error("signing failed"), {}),
     );
     expect(report).toMatchObject({
       reportBuildFailed: true,

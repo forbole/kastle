@@ -2,6 +2,7 @@
 // Knobs from the query string, one for each Send guard, so a case changes one
 // guard only:
 //   ledger=1      the wallet is a Ledger
+//   settingsLoading=1  the settings have not loaded, until __loadSettings()
 //   walletLoading=1  wallet settings have not loaded: no wallet yet
 //   kas0=1        the KAS balance is 0
 //   notOwner=1    someone else owns the .k name
@@ -160,16 +161,48 @@ export function useRpcClientStateful() {
 export function useFeatureFlags() {
   return { isKcc20Enabled: true, isDotkEnabled: !dotkOff };
 }
+let settings: Record<string, unknown> = {
+  currency: "USD",
+  hideBalances: query.has("hidden"),
+  networkId: "mainnet",
+  utxoMode: query.has("utxoMode"),
+};
+let isSettingsLoading = query.has("settingsLoading");
+(window as unknown as { __loadSettings: () => void }).__loadSettings = () => {
+  isSettingsLoading = false;
+  settings = { ...settings };
+  settingsListeners.forEach((listener) => listener());
+};
+const settingsListeners = new Set<() => void>();
+const subscribeSettings = (listener: () => void) => {
+  settingsListeners.add(listener);
+  return () => {
+    settingsListeners.delete(listener);
+  };
+};
 export function useSettings() {
   return [
-    {
-      currency: "USD",
-      hideBalances: query.has("hidden"),
-      networkId: "mainnet",
+    useSyncExternalStore(subscribeSettings, () => settings),
+    async (change: (prev: typeof settings) => typeof settings) => {
+      // dropped without a word, like hooks/useStorageState does
+      if (isSettingsLoading) return;
+      settings = change(settings);
+      settingsListeners.forEach((listener) => listener());
     },
-    async () => {},
-  ];
+    isSettingsLoading,
+  ] as const;
 }
+
+// UTXO entry points on Home (tests/utxo-home.spec.ts). utxo=<JSON>: what the
+// wallet knows of its UTXOs, unknown without it.
+const utxoOverview = query.has("utxo")
+  ? JSON.parse(query.get("utxo")!)
+  : undefined;
+export const useUtxoOverview = () => utxoOverview;
+export const openUtxoPage = async (options?: unknown) => {
+  const w = window as unknown as { __openedUtxo?: unknown[] };
+  (w.__openedUtxo ??= []).push(options ?? {});
+};
 export const explorerAddressLinks = {
   mainnet: "https://explorer.kaspa.org/addresses/",
 };

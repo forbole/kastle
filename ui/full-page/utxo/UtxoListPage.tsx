@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { twMerge } from "tailwind-merge";
 import Button from "@/ui/general/Button";
 import PageHeader from "@/ui/general/PageHeader";
 import SelectByAmountPopover, {
@@ -12,7 +21,10 @@ import UtxoCheckbox, {
   type UtxoCheckboxState,
 } from "@/ui/full-page/utxo/UtxoCheckbox";
 import UtxoPageFrame from "@/ui/full-page/utxo/UtxoPageFrame";
-import UtxoRow, { type UtxoItem } from "@/ui/full-page/utxo/UtxoRow";
+import UtxoRow, {
+  type UtxoItem,
+  type UtxoRowProps,
+} from "@/ui/full-page/utxo/UtxoRow";
 
 export interface UtxoGroup {
   /** Address as shown, with its `kaspa:` prefix. */
@@ -49,6 +61,11 @@ export interface UtxoListPageProps {
    * change the selection (fee above the amount), not while waiting.
    */
   isReviewHintError?: boolean;
+  /**
+   * The selection is being planned: the list takes no clicks, so the ticks do
+   * not change under the plan. Close keeps working.
+   */
+  isBusy?: boolean;
   onClose?: () => void;
   /** Reports the ticked ids on load and after every change, so the parent can estimate the fee. */
   onSelectionChange?: (selectedIds: string[]) => void;
@@ -78,6 +95,20 @@ function stateOf(selected: number, available: number): UtxoCheckboxState {
   return selected === available ? "checked" : "indeterminate";
 }
 
+// A wallet can hold thousands of UTXOs, and each tick renders the page twice
+// (the parent stores what it is told): only the rows that change render again.
+// `onToggle` has to stay the same function for that.
+const ListRow = memo(function ListRow({
+  onToggle,
+  ...row
+}: Omit<UtxoRowProps, "onToggle"> & {
+  onToggle: (utxo: UtxoItem, isRange: boolean) => void;
+}) {
+  return (
+    <UtxoRow {...row} onToggle={(isRange) => onToggle(row.utxo, isRange)} />
+  );
+});
+
 /**
  * Full-tab coin list: select, select all, group select, shift-click range.
  * Selection lives here; nothing is fetched or sent. Sorting is display order
@@ -96,6 +127,7 @@ export default function UtxoListPage({
   isReviewDisabled = false,
   reviewDisabledHint,
   isReviewHintError = false,
+  isBusy = false,
   onClose,
   onSelectionChange,
   onReview,
@@ -107,7 +139,7 @@ export default function UtxoListPage({
   );
   // The ref keeps an inline callback from firing the report on every render.
   const onSelectionChangeRef = useRef(onSelectionChange);
-  useEffect(() => {
+  useLayoutEffect(() => {
     onSelectionChangeRef.current = onSelectionChange;
   });
   const [lastClickedId, setLastClickedId] = useState<string | null>(null);
@@ -156,8 +188,10 @@ export default function UtxoListPage({
   // Reported by content: a parent that builds `groups` inline and stores the
   // reported ids would otherwise loop, as `selected` is then new every render.
   // `selectedIds` is a dependency too, so pruning a stale id always reports.
+  // Before paint: Review must not show enabled for ticks the parent has not
+  // seen yet.
   const selectedKey = JSON.stringify(selected.map((u) => u.id));
-  useEffect(() => {
+  useLayoutEffect(() => {
     onSelectionChangeRef.current?.(JSON.parse(selectedKey));
   }, [selectedKey, selectedIds]);
   const selectedSet = useMemo(
@@ -197,6 +231,16 @@ export default function UtxoListPage({
     toggleIds([utxo.id], isOn);
     setLastClickedId(utxo.id);
   };
+
+  // one function for good, that does what the latest render would
+  const onRowToggleRef = useRef(onRowToggle);
+  useLayoutEffect(() => {
+    onRowToggleRef.current = onRowToggle;
+  });
+  const toggleRow = useCallback(
+    (utxo: UtxoItem, isRange: boolean) => onRowToggleRef.current(utxo, isRange),
+    [],
+  );
 
   const onGroupToggle = (group: UtxoGroup) => {
     const ids = group.utxos.filter((u) => !u.status).map((u) => u.id);
@@ -249,7 +293,13 @@ export default function UtxoListPage({
         paddingX="px-8"
         paddingBottom="pb-4"
       />
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-10 pb-6">
+      <div
+        aria-busy={isBusy}
+        className={twMerge(
+          "flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-10 pb-6",
+          isBusy && "pointer-events-none",
+        )}
+      >
         {hasToolbar && (
           <div className="relative flex items-start justify-between">
             <span onMouseDown={(e) => e.stopPropagation()}>
@@ -354,12 +404,12 @@ export default function UtxoListPage({
               onToggleGroup={() => onGroupToggle(group)}
             >
               {rows.map((utxo) => (
-                <UtxoRow
+                <ListRow
                   key={utxo.id}
                   utxo={utxo}
                   isSelected={selectedSet.has(utxo.id)}
                   isDisabled={!canSelect}
-                  onToggle={(isRange) => onRowToggle(utxo, isRange)}
+                  onToggle={toggleRow}
                 />
               ))}
             </UtxoAddressGroup>

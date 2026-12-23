@@ -3,6 +3,7 @@ import useWalletManager from "@/hooks/wallet/useWalletManager";
 import useKaspaBackgroundSigner from "./useKaspaBackgroundSigner";
 import { Transaction, PublicKey } from "@/wasm/core/kaspa";
 import type { ScriptOption } from "@/lib/wallet/wallet-interface";
+import type { KaspaSignTransactionRequest } from "@/lib/service/handlers/kaspa/kaspa-sign-transaction";
 import { hexToBytes } from "@noble/hashes/utils";
 import { BraidSignRefusal, type BraidDeposit } from "@/lib/braid/signer";
 import { resolveAccountIsLegacy } from "@/lib/wallet/resolve-derivation";
@@ -48,12 +49,15 @@ export default function useKaspaHotWalletSigner() {
     return (await getPublicKey()).toAddress(networkId).toString();
   };
 
-  const signTx = async (transaction: Transaction, scripts?: ScriptOption[]) => {
+  const sign = async (
+    transaction: Transaction,
+    how: Pick<KaspaSignTransactionRequest, "scripts" | "selfSweep">,
+  ) => {
     const walletId = walletInfo.id;
     const accountIndex = account.index;
     const signedTransaction = await signer.signTransaction({
       transactionJSON: transaction.serializeToSafeJSON(),
-      scripts,
+      ...how,
       walletId,
       accountIndex,
       networkId,
@@ -69,6 +73,13 @@ export default function useKaspaHotWalletSigner() {
     // Background service always returns new-WASM serialised JSON
     return Transaction.deserializeFromSafeJSON(signedTransactionJSON);
   };
+
+  const signTx = (transaction: Transaction, scripts?: ScriptOption[]) =>
+    sign(transaction, { scripts });
+
+  // Inputs from several of the account's addresses, every output its own.
+  const signSelfSweep = (transaction: Transaction) =>
+    sign(transaction, { selfSweep: true });
 
   const signInputDigest = async (
     transaction: Transaction,
@@ -131,6 +142,7 @@ export default function useKaspaHotWalletSigner() {
     getPublicKeys,
     getPublicKey,
     signTx,
+    signSelfSweep,
     signInputDigest,
     signBraidDeposit,
     signMessage,

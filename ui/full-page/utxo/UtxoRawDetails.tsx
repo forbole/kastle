@@ -70,8 +70,8 @@ export default function UtxoRawDetails({
             <p className="text-daintree-400">
               Inputs ({details.inputs.length})
             </p>
-            {details.inputs.map((line) => (
-              <p key={line} className="font-mono text-white">
+            {details.inputs.map((line, i) => (
+              <p key={`${i}:${line}`} className="font-mono text-white">
                 {line}
               </p>
             ))}
@@ -80,8 +80,9 @@ export default function UtxoRawDetails({
             <p className="text-daintree-400">
               Outputs ({details.outputs.length})
             </p>
-            {details.outputs.map((line) => (
-              <p key={line} className="font-mono text-white">
+            {details.outputs.map((line, i) => (
+              // two transactions can have the same output line
+              <p key={`${i}:${line}`} className="font-mono text-white">
                 {line}
               </p>
             ))}

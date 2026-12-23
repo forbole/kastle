@@ -9,6 +9,10 @@
 //                  rows, another always remains; window.__pagesRequested counts
 //   state=stall    EVM only: loadMore serves a cached page — no flag, no row
 //                  changes; window.__pagesRequested counts
+//   state=combine  KAS only: this wallet sent rows 1 and 2 as combines;
+//                  window.__combineReads counts the reads of its records;
+//                  combine-late: they are stored at window.__recordCombines();
+//                  combine-unreadable: every read of them fails
 //   state=refresh  KAS only: row 0 starts pending; window.__finalize() lands
 //                  the refresh that finalizes it
 import { useState } from "react";
@@ -47,10 +51,47 @@ const hash = (n: number) => n.toString(16).padStart(64, "0");
 };
 export const browser = (window as unknown as { browser: unknown }).browser;
 export const captureException = noop;
+// rows 1 (from another own address, so the chain data reads as received) and 2
+const combine = (n: number, combinedCount: number, amountSompi: string) => ({
+  txid: hash(n),
+  networkId: "mainnet",
+  address: OWNER,
+  combinedCount,
+  amountSompi,
+  feeSompi: "274200",
+  at: T,
+});
+const COMBINES = "local:utxo_combine_history";
+const combineWindow = window as unknown as {
+  __combineReads: number;
+  __combineWatchers: () => number;
+  __recordCombines: () => void;
+};
+const combineWatchers = new Set<() => void>();
+let areCombinesStored = state === "combine";
+combineWindow.__combineReads = 0;
+combineWindow.__combineWatchers = () => combineWatchers.size;
+combineWindow.__recordCombines = () => {
+  areCombinesStored = true;
+  combineWatchers.forEach((watcher) => watcher());
+};
 export const storage = {
-  getItem: async () => null,
+  getItem: async (key: string) => {
+    if (key !== COMBINES) return null;
+    combineWindow.__combineReads++;
+    if (state === "combine-unreadable") {
+      throw new Error("no records of kaspa:qowner");
+    }
+    return areCombinesStored
+      ? [combine(2, 7, "50000000000"), combine(3, 2, "10000274200")]
+      : null;
+  },
   setItem: async () => {},
-  watch: () => noop,
+  watch: (key: string, watcher: () => void) => {
+    if (key !== COMBINES) return noop;
+    combineWatchers.add(watcher);
+    return () => void combineWatchers.delete(watcher);
+  },
   defineItem: () => ({ getValue: async () => null, watch: () => noop }),
 };
 export const SighashType = {};
@@ -141,7 +182,8 @@ export function useKasTxHistory() {
     ? KAS_TXS
     : [{ ...KAS_TXS[0], isAccepted: false }, ...KAS_TXS.slice(1)];
   return {
-    txs: empty || loading ? [] : txs,
+    // a new list every render, like the real hook
+    txs: empty || loading ? [] : [...txs],
     error: undefined,
     isLoading: loading,
     isLoadingMore: false,

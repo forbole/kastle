@@ -11,7 +11,7 @@ export default function UtxoModeSettingRow({
   onChange,
 }: UtxoModeSettingRowProps) {
   return (
-    <div className="flex h-[62px] w-full items-center justify-between rounded-xl border border-daintree-700 bg-white/10 px-5">
+    <div className="flex h-[62px] w-full shrink-0 items-center justify-between rounded-xl border border-daintree-700 bg-white/10 px-5">
       <span className="text-sm font-semibold text-white">UTXO mode</span>
       <Switch
         checked={isOn}
