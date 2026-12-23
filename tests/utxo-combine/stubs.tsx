@@ -65,6 +65,8 @@ export type NodeBehaviour = {
   isConnected: boolean;
   /** Every getUtxosByAddresses rejects. */
   failsReads: boolean;
+  /** Every getBlockDagInfo does. */
+  failsDaa?: boolean;
   /** The next N do. */
   failNextReads?: number;
   /** The first read finds only this many UTXOs: the others arrive after it. */
@@ -288,6 +290,9 @@ const rpcClient = {
   },
   getBlockDagInfo: async () => {
     state.calls.daa++;
+    if (state.node.failsDaa) {
+      throw new Error(`stub node: no DAG info for ${accountAddresses()[0]}`);
+    }
     return { virtualDaaScore: BigInt(DAA_NOW) };
   },
   getUtxosByAddresses: async (addresses: string[]) => {

@@ -10,6 +10,7 @@ import {
   type SweepClock,
 } from "@/lib/consolidate";
 import {
+  errorText,
   optimizeLogs,
   type OptimizeRunLog,
   readSafely,
@@ -73,7 +74,8 @@ export async function runCombine({
   let writes: Promise<unknown> = Promise.resolve();
   const record = (write: () => Promise<void>) => {
     writes = writes.then(write).catch((error: unknown) => {
-      console.warn("Could not record a combine transaction", error);
+      // console breadcrumbs reach Sentry: scrubbed
+      console.warn("Could not record a combine transaction", errorText(error));
     });
   };
 

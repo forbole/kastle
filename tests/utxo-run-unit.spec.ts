@@ -329,6 +329,20 @@ test("Cancel while the second is being signed: it is not sent, the first is reco
   expect(inFlight()).toEqual(inputsOf(plan, { 0: "submitted" }));
 });
 
+test("a history that cannot be written stops nothing, and the warning names no address", async () => {
+  m.store.set = function (this: Map<string, unknown>, key, value) {
+    if (key === "local:utxo_combine_history") {
+      throw new Error(`no room for ${own}`);
+    }
+    return set.call(this, key, value);
+  };
+  const { outcome } = await run(await planOf(1));
+  expect(outcome.kind).toBe("success");
+  expect(warnings).toEqual([
+    ["Could not record a combine transaction", "Error: no room for [ADDRESS]"],
+  ]);
+});
+
 test.describe("no write of the inputs in flight succeeds", () => {
   const NOT_STORED =
     "QuarantineError: Could not store the UTXOs in use: Error: Session storage quota bytes exceeded.";

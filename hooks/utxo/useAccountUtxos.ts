@@ -3,7 +3,7 @@ import useSWR, { useSWRConfig } from "swr";
 import useRpcClientStateful from "@/hooks/useRpcClientStateful";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
 import { outpointKey, readUtxoEntries } from "@/lib/consolidate";
-import type { OptimizeRunLog } from "@/lib/optimize-logs";
+import { errorText, type OptimizeRunLog } from "@/lib/optimize-logs";
 import { nextInFlightExpiry, settleInFlight } from "@/lib/utxo/in-flight";
 import { type AccountUtxo, toAccountUtxos } from "@/lib/utxo/rows";
 import type { IUtxoEntry, RpcClient } from "@/wasm/core/kaspa";
@@ -337,7 +337,11 @@ async function readDaaScore(
   try {
     return BigInt((await rpcClient.getBlockDagInfo()).virtualDaaScore);
   } catch (error) {
-    console.warn("getBlockDagInfo failed; UTXO maturity unchecked", error);
+    // console breadcrumbs reach Sentry: scrubbed
+    console.warn(
+      "getBlockDagInfo failed; UTXO maturity unchecked",
+      errorText(error),
+    );
     return undefined;
   }
 }

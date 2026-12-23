@@ -597,6 +597,21 @@ test("kas: what this wallet combined reads Combined UTXOs, with its fee", async 
   expect(errors).toEqual([]);
 });
 
+test("kas: combine records that cannot be read: the rows show, and the warning names no address", async ({
+  page,
+}) => {
+  const warnings: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "warning") warnings.push(message.text());
+  });
+  const errors = await open(page, "/kas", "state=combine-unreadable");
+  await expect(rowsOf(page).first()).toBeVisible();
+  await expect
+    .poll(() => warnings.filter((text) => text.includes("the combines")))
+    .toEqual(["Could not read the combines Error: no records of [ADDRESS]"]);
+  expect(errors).toEqual([]);
+});
+
 test("kas: a combine recorded after its row is on screen renames it", async ({
   page,
 }) => {

@@ -76,6 +76,23 @@ test.describe("full tab", () => {
     expect(errors).toEqual([]);
   });
 
+  test("a node without a DAA score: the list shows, and the warning names no address", async ({
+    page,
+  }) => {
+    const warnings: string[] = [];
+    page.on("console", (message) => {
+      if (message.type() === "warning") warnings.push(message.text());
+    });
+    await open(page, {
+      utxos: [{ count: 3, sompi: 2 * KAS }],
+      node: { failsDaa: true },
+    });
+    await expect(rows(page, "2.00 KAS")).toHaveCount(3);
+    expect(warnings).toEqual([
+      "getBlockDagInfo failed; UTXO maturity unchecked Error: stub node: no DAG info for [ADDRESS]",
+    ]);
+  });
+
   test("one UTXO is not enough; two are estimated, then can be reviewed", async ({
     page,
   }) => {

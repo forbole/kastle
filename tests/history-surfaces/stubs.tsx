@@ -11,7 +11,8 @@
 //                  changes; window.__pagesRequested counts
 //   state=combine  KAS only: this wallet sent rows 1 and 2 as combines;
 //                  window.__combineReads counts the reads of its records;
-//                  combine-late: they are stored at window.__recordCombines()
+//                  combine-late: they are stored at window.__recordCombines();
+//                  combine-unreadable: every read of them fails
 //   state=refresh  KAS only: row 0 starts pending; window.__finalize() lands
 //                  the refresh that finalizes it
 import { useState } from "react";
@@ -78,6 +79,9 @@ export const storage = {
   getItem: async (key: string) => {
     if (key !== COMBINES) return null;
     combineWindow.__combineReads++;
+    if (state === "combine-unreadable") {
+      throw new Error("no records of kaspa:qowner");
+    }
     return areCombinesStored
       ? [combine(2, 7, "50000000000"), combine(3, 2, "10000274200")]
       : null;

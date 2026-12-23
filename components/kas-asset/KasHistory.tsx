@@ -5,6 +5,7 @@ import useRpcClientStateful from "@/hooks/useRpcClientStateful";
 import useKaspaPrice from "@/hooks/useKaspaPrice";
 import { NetworkType } from "@/contexts/SettingsContext";
 import { toHistoryRecord } from "@/lib/history/from-kas";
+import { errorText } from "@/lib/optimize-logs";
 import {
   asCombineHistoryRecord,
   type CombineRecord,
@@ -56,7 +57,9 @@ export default function KasHistory() {
           if (isStale) return;
           setCombines(new Map(records.map((record) => [record.txid, record])));
         },
-        (error: unknown) => console.warn("Could not read the combines", error),
+        // console breadcrumbs reach Sentry: scrubbed
+        (error: unknown) =>
+          console.warn("Could not read the combines", errorText(error)),
       );
     read();
     // the full tab can record a combine after the history already shows it
