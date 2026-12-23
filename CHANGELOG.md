@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.64.2](https://github.com/forbole/kastle/compare/v2.64.1...v2.64.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **optimize:** a sweep submit the node never answers no longer freezes the round ([#526](https://github.com/forbole/kastle/issues/526)) ([4a15049](https://github.com/forbole/kastle/commit/4a15049c2f6249613eb21f082966401143df8f97))
+
 ## [2.64.1](https://github.com/forbole/kastle/compare/v2.64.0...v2.64.1) (2026-12-14)
 
 
