@@ -561,3 +561,38 @@ test("kas: an open sheet follows its record through a refresh", async ({
   await expect(dialog).not.toContainText("Pending");
   expect(errors).toEqual([]);
 });
+
+test("kas: what this wallet combined reads Combined UTXOs, with its fee", async ({
+  page,
+}) => {
+  const errors = await open(page, "/kas", "state=combine");
+  const cell = (row: number, at: string) => rowsOf(page).nth(row).locator(at);
+  for (const [row, amount] of [
+    [1, "500.00 KAS"],
+    [2, "100.002742 KAS"],
+  ] as const) {
+    await expect(cell(row, ".col-start-1.row-start-1")).toHaveText(
+      "Combined UTXOs",
+    );
+    await expect(cell(row, ".col-start-2.row-start-1")).toHaveText(amount);
+    await expect(cell(row, ".col-start-2.row-start-2")).toHaveText(
+      "Fee 0.002742 KAS",
+    );
+  }
+  // its neighbours are what they were
+  await expect(cell(0, ".col-start-1.row-start-1")).toHaveText(/^Sent to /);
+  await expect(cell(4, ".col-start-1.row-start-1")).toHaveText("Sent");
+
+  // the sheet of the one the chain data calls received
+  await rowsOf(page).nth(1).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("500");
+  await expect(dialog).not.toContainText("Received");
+  // read once, not at every render
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { __combineReads: number }).__combineReads,
+    ),
+  ).toBeLessThanOrEqual(2);
+  expect(errors).toEqual([]);
+});

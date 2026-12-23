@@ -1,9 +1,16 @@
+import { useEffect, useState } from "react";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
 import useKasTxHistory from "@/hooks/useKasTxHistory";
 import useRpcClientStateful from "@/hooks/useRpcClientStateful";
 import useKaspaPrice from "@/hooks/useKaspaPrice";
 import { NetworkType } from "@/contexts/SettingsContext";
 import { toHistoryRecord } from "@/lib/history/from-kas";
+import {
+  asCombineHistoryRecord,
+  type CombineRecord,
+  combineRowExtras,
+  readCombineRecords,
+} from "@/lib/utxo/combine-history";
 import { HistoryList } from "@/ui/popup/history/HistoryList";
 import { historyDetailExtras } from "@/ui/popup/history/detailExtras";
 import kasIcon from "@/assets/images/network-logos/kaspa.svg";
@@ -32,6 +39,28 @@ export default function KasHistory() {
     mutate,
   } = useKasTxHistory(address);
 
+  // The chain shows a combine as a transfer to oneself: this wallet's own list
+  // of what it sent names it.
+  const [combines, setCombines] = useState<ReadonlyMap<string, CombineRecord>>(
+    new Map(),
+  );
+  // `txs` is a new list every render
+  const newest = txs[0]?.txHash;
+  useEffect(() => {
+    if (!address) return;
+    let isStale = false;
+    readCombineRecords(network, address).then(
+      (records) => {
+        if (isStale) return;
+        setCombines(new Map(records.map((record) => [record.txid, record])));
+      },
+      (error: unknown) => console.warn("Could not read the combines", error),
+    );
+    return () => {
+      isStale = true;
+    };
+  }, [network, address, newest]);
+
   // The shell has no top margin of its own; KasAsset renders this bare in the tab.
   return (
     <div className="mt-4 flex flex-col items-stretch gap-2">
@@ -39,9 +68,16 @@ export default function KasHistory() {
         key={address}
         records={
           address
-            ? txs.map((tx) =>
-                toHistoryRecord(tx, address, { network, usdPrice: kaspaPrice }),
-              )
+            ? txs.map((tx) => {
+                const record = toHistoryRecord(tx, address, {
+                  network,
+                  usdPrice: kaspaPrice,
+                });
+                const combine = combines.get(tx.txHash);
+                return combine
+                  ? asCombineHistoryRecord(record, combine, kaspaPrice)
+                  : record;
+              })
             : []
         }
         isLoading={isLoading}
@@ -50,7 +86,12 @@ export default function KasHistory() {
         hasMore={!!hasNextPage}
         onLoadMore={loadMore}
         onRetry={() => mutate()}
-        getRowExtras={() => KAS_ROW_EXTRAS}
+        getRowExtras={({ txid }) => {
+          const combine = txid ? combines.get(txid) : undefined;
+          return combine
+            ? { ...KAS_ROW_EXTRAS, ...combineRowExtras(combine) }
+            : KAS_ROW_EXTRAS;
+        }}
         getDetailExtras={historyDetailExtras}
       />
     </div>

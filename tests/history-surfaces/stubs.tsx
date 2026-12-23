@@ -9,6 +9,8 @@
 //                  rows, another always remains; window.__pagesRequested counts
 //   state=stall    EVM only: loadMore serves a cached page — no flag, no row
 //                  changes; window.__pagesRequested counts
+//   state=combine  KAS only: this wallet sent rows 1 and 2 as combines;
+//                  window.__combineReads counts the reads of its records
 //   state=refresh  KAS only: row 0 starts pending; window.__finalize() lands
 //                  the refresh that finalizes it
 import { useState } from "react";
@@ -47,8 +49,26 @@ const hash = (n: number) => n.toString(16).padStart(64, "0");
 };
 export const browser = (window as unknown as { browser: unknown }).browser;
 export const captureException = noop;
+// rows 1 (from another own address, so the chain data reads as received) and 2
+const combine = (n: number, combinedCount: number, amountSompi: string) => ({
+  txid: hash(n),
+  networkId: "mainnet",
+  address: OWNER,
+  combinedCount,
+  amountSompi,
+  feeSompi: "274200",
+  at: T,
+});
+const combineWindow = window as unknown as { __combineReads: number };
+combineWindow.__combineReads = 0;
 export const storage = {
-  getItem: async () => null,
+  getItem: async (key: string) => {
+    if (key !== "local:utxo_combine_history") return null;
+    combineWindow.__combineReads++;
+    return state === "combine"
+      ? [combine(2, 7, "50000000000"), combine(3, 2, "10000274200")]
+      : null;
+  },
   setItem: async () => {},
   watch: () => noop,
   defineItem: () => ({ getValue: async () => null, watch: () => noop }),
@@ -141,7 +161,8 @@ export function useKasTxHistory() {
     ? KAS_TXS
     : [{ ...KAS_TXS[0], isAccepted: false }, ...KAS_TXS.slice(1)];
   return {
-    txs: empty || loading ? [] : txs,
+    // a new list every render, like the real hook
+    txs: empty || loading ? [] : [...txs],
     error: undefined,
     isLoading: loading,
     isLoadingMore: false,
