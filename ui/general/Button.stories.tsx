@@ -43,6 +43,14 @@ export const SecondaryMd: Story = {
   },
 };
 
+export const GraySm: Story = {
+  args: {
+    children: "Combine",
+    variant: "gray",
+    size: "sm",
+  },
+};
+
 export const Disabled: Story = {
   args: {
     children: "Add",
@@ -58,5 +66,16 @@ export const Loading: Story = {
     variant: "primary",
     size: "lg",
     loading: true,
+  },
+};
+
+/** Text beside the spinner on a faded button: inactive, but still readable. */
+export const LoadingWithLabel: Story = {
+  args: {
+    children: "Combine",
+    variant: "primary",
+    size: "lg",
+    loading: true,
+    loadingLabel: "Combining…",
   },
 };

@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { userEvent, within } from "storybook/test";
 import { HistoryList } from "@/ui/popup/history/HistoryList";
 import {
+  COMBINED_RECORDS,
   KRC20_EXTRAS,
   KRC20_RECORDS,
   LONG_AMOUNT_RECORDS,
@@ -9,6 +10,7 @@ import {
   NO_PRICE_RECORDS,
   OTHER_YEAR_RECORDS,
   RECORDS,
+  combinedRow,
   designedDetail,
   designedRow,
 } from "@/ui/popup/history/historyFixtures";
@@ -104,4 +106,9 @@ export const LoadMore: Story = {
     isLoadingMore: true,
     getRowExtras: () => KRC20_EXTRAS,
   },
+};
+
+// A combine reads "Combined UTXOs", the fee under the amount.
+export const CombinedEntry: Story = {
+  args: { records: COMBINED_RECORDS, getRowExtras: combinedRow },
 };

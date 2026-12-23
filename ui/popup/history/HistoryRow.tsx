@@ -57,6 +57,10 @@ export interface HistoryRowExtras {
   txCount?: number;
   /** Replaces the derived "≈ $19.235 USD". */
   fiatText?: string;
+  /** Replaces the derived row title, e.g. "Combined UTXOs". */
+  titleText?: string;
+  /** Replaces the derived amount, e.g. "31.20 KAS". Left unset, the shared formatter decides. */
+  amountText?: string;
   /** No-op: the row always shows the symbol. Kept so existing callers still compile. */
   isSymbolHidden?: boolean;
   /**
@@ -84,9 +88,16 @@ function StatusBadge({ status }: { status: HistoryRecord["status"] }) {
 
 // KRC-20 mints and deploys read "Minted TTTT": the symbol is the subject.
 // A plain send / receive names the other side: "Sent to kaspa:qp...mrp".
-function RowTitle({ record }: { record: HistoryRecord }) {
+function RowTitle({
+  record,
+  titleText,
+}: {
+  record: HistoryRecord;
+  titleText?: string;
+}) {
   const symbol = record.amount.value?.symbol;
   const className = "min-w-0 truncate text-sm font-medium text-white";
+  if (titleText) return <span className={className}>{titleText}</span>;
   if (record.family === "krc20" && symbol) {
     if (record.kind === "mint" || record.kind === "deploy")
       return (
@@ -177,11 +188,13 @@ function DesignedRow({
   logo,
   chainBadge,
   fiatText,
+  titleText,
+  amountText,
 }: {
   record: HistoryRecord;
   onClick?: () => void;
 } & HistoryRowExtras) {
-  const amount = historyAmountText(record);
+  const amount = amountText ?? historyAmountText(record);
   const fiat = fiatText ?? historyFiatText(record);
   const date = historyRowDateText(record.time.value);
   const tone = movementTone(record);
@@ -213,7 +226,7 @@ function DesignedRow({
           the 60% cap only stops an absurd amount from squeezing the title out. */}
       <div className="grid min-w-0 flex-grow grid-cols-[minmax(0,1fr)_fit-content(60%)] grid-rows-[auto_minmax(1rem,auto)] gap-x-2 gap-y-1">
         <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-2 leading-5">
-          <RowTitle record={record} />
+          <RowTitle record={record} titleText={titleText} />
           <StatusBadge status={record.status} />
         </div>
         {amount && (
