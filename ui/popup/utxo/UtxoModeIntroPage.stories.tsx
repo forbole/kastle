@@ -34,7 +34,11 @@ export const Default: Story = {
           <p>Screen dismissed (story only)</p>
           <button
             type="button"
-            onClick={() => setIsDismissed(false)}
+            onClick={() => {
+              setIsOpen(false);
+              setIsOn(true);
+              setIsDismissed(false);
+            }}
             className="font-semibold text-icy-blue-400"
           >
             Show again
@@ -61,7 +65,10 @@ export const Default: Story = {
           onUtxoModeChange={(on) => {
             setIsOn(on);
             // The intro says "UTXO mode is on", so turning it off leaves the intro (story only).
-            if (!on) setIsDismissed(true);
+            if (!on) {
+              setIsOpen(false);
+              setIsDismissed(true);
+            }
           }}
           onClose={() => setIsOpen(false)}
           onCombine={() => setIsOpen(false)}

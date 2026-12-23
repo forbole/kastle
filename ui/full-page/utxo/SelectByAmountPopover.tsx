@@ -19,6 +19,21 @@ export function parseAmount(text: string): number | null {
   return Number.isFinite(value) && value > 0 ? value : null;
 }
 
+/**
+ * True when a UTXO of `kas` is strictly smaller than the typed limit, which
+ * must be text `parseAmount` accepts. The limit is compared digit for digit:
+ * rounding it to sompi would turn 0.600000001 into 0.6 and miss a 0.6 UTXO.
+ */
+export function isSmallerThanLimit(kas: number, limitText: string): boolean {
+  const sompi = toSompi(kas);
+  // BigInt() throws on NaN and Infinity.
+  if (!Number.isFinite(sompi)) return false;
+  const [whole, fraction = ""] = limitText.trim().split(".");
+  const decimals = Math.max(fraction.length, 8);
+  const limit = BigInt(whole + fraction.padEnd(decimals, "0"));
+  return BigInt(sompi) * 10n ** BigInt(decimals - 8) < limit;
+}
+
 export interface SelectByAmountPopoverProps {
   /** Typed size limit for one UTXO (not a total to reach), kept as text so partial input like "5." survives. */
   amount: string;

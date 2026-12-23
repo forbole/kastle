@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Button from "@/ui/general/Button";
 import PageHeader from "@/ui/general/PageHeader";
 import SelectByAmountPopover, {
+  isSmallerThanLimit,
   parseAmount,
   toSompi,
 } from "@/ui/full-page/utxo/SelectByAmountPopover";
@@ -109,9 +110,6 @@ export default function UtxoListPage({
   useEffect(() => {
     onSelectionChangeRef.current = onSelectionChange;
   });
-  useEffect(() => {
-    onSelectionChangeRef.current?.([...selectedIds]);
-  }, [selectedIds]);
   const [lastClickedId, setLastClickedId] = useState<string | null>(null);
   const [sort, setSort] = useState<UtxoSort>(initialSort);
   const [openPopover, setOpenPopover] = useState<"sort" | "amount" | null>(
@@ -155,6 +153,13 @@ export default function UtxoListPage({
     () => (canSelect ? available.filter((u) => selectedIds.has(u.id)) : []),
     [available, selectedIds, canSelect],
   );
+  // Reported by content: a parent that builds `groups` inline and stores the
+  // reported ids would otherwise loop, as `selected` is then new every render.
+  // `selectedIds` is a dependency too, so pruning a stale id always reports.
+  const selectedKey = JSON.stringify(selected.map((u) => u.id));
+  useEffect(() => {
+    onSelectionChangeRef.current?.(JSON.parse(selectedKey));
+  }, [selectedKey, selectedIds]);
   const selectedSet = useMemo(
     () => new Set(selected.map((u) => u.id)),
     [selected],
@@ -210,7 +215,7 @@ export default function UtxoListPage({
   const amountMatches =
     amountLimit === null
       ? []
-      : available.filter((u) => toSompi(u.amountValue) < toSompi(amountLimit));
+      : available.filter((u) => isSmallerThanLimit(u.amountValue, amount));
   const amountMatchesKas =
     amountMatches.reduce((sum, u) => sum + toSompi(u.amountValue), 0) / 1e8;
   const smallestKas = available.reduce(

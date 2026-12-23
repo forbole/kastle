@@ -90,6 +90,31 @@ export const EstimatingFee: Story = {
   },
 };
 
+/** Lists every onSelectionChange payload, oldest first. */
+function ReportedIdsDemo(args: React.ComponentProps<typeof UtxoListPage>) {
+  const [reports, setReports] = useState<string[]>([]);
+  return (
+    <>
+      <p className="mx-auto mb-3 text-sm text-daintree-400">
+        {`Reported ids: ${reports.join(" → ")}`}
+      </p>
+      <UtxoListPage
+        {...args}
+        onSelectionChange={(ids) => {
+          args.onSelectionChange?.(ids);
+          setReports((prev) => [...prev, `[${ids.join(", ")}]`]);
+        }}
+      />
+    </>
+  );
+}
+
+/** a1 is pending, so it is never reported, not even on load: only a2 and a5 are. */
+export const UnavailablePreselected: Story = {
+  args: { initialSelectedIds: ["a1", "a2", "a5"] },
+  render: (args) => <ReportedIdsDemo {...args} />,
+};
+
 /** Every available coin ticked: the Total and group checkboxes are fully ticked. */
 export const AllAvailableSelected: Story = {
   args: {
