@@ -742,6 +742,8 @@ export default function Bridge() {
         }
         disabled={
           !!error ||
+          // `error` cannot judge the amount without a balance.
+          balance === undefined ||
           amountNum <= 0 ||
           received === undefined ||
           loadingQuote ||

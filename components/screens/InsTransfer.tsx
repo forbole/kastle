@@ -9,7 +9,7 @@ import InsAddressStep, {
 import FailStatus from "@/components/send/evm/FailStatus";
 import SuccessStatus from "@/components/send/evm/SuccessStatus";
 import useEvmAddress from "@/hooks/evm/useEvmAddress";
-import useEvmKasBalance from "@/hooks/evm/useEvmKasBalance";
+import useEvmKasBalanceByAddress from "@/hooks/evm/useEvmKasBalanceByAddress";
 import useFeeEstimate from "@/hooks/evm/useFeeEstimate";
 import useInsOnChain, { InsOnChainRecord } from "@/hooks/ins/useInsOnChain";
 import useEvmHotWalletSigner from "@/hooks/wallet/useEvmHotWalletSigner";
@@ -296,7 +296,9 @@ function TransferConfirm({
     feeInKas,
   } = useTransferFees(record, name);
 
-  const { data: balanceData } = useEvmKasBalance(INS_CHAIN_ID);
+  // By address: useEvmKasBalance only reads the selected network's chains, and
+  // INS is on Igra mainnet whichever network is selected.
+  const { data: balanceData } = useEvmKasBalanceByAddress(sender, INS_CHAIN_ID);
   const kaspaPrice = useKaspaPrice().kaspaPrice;
   const { amount: feesCurrency, code: feesCurrencyCode } = useCurrencyValue(
     estimatedFee ? parseFloat(feeInKas) * kaspaPrice : 0,
@@ -514,14 +516,15 @@ function TransferConfirm({
           <button
             onClick={onConfirm}
             className="flex w-full items-center justify-center gap-2 rounded-full bg-icy-blue-400 py-4 text-base font-medium text-white transition-colors hover:bg-icy-blue-600 disabled:cursor-not-allowed disabled:bg-icy-blue-800"
-            // estimatedFee undefined means the balance check above did not
-            // run: while the estimate is in flight both data and error are
-            // undefined, so nothing gates the spend until one of them lands.
+            // Either undefined means the balance check above did not run: the
+            // estimate is still in flight, or the balance was never read. Both
+            // transactions have to be affordable before the first is signed.
             disabled={
               isSigning ||
               isInsufficientFunds ||
               !!error ||
-              estimatedFee === undefined
+              estimatedFee === undefined ||
+              balanceData === undefined
             }
           >
             Confirm

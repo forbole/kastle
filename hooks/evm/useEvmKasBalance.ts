@@ -7,14 +7,17 @@ import {
   Address,
 } from "viem";
 import useEvmAddress from "./useEvmAddress";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { useEffect, useState } from "react";
 import {
   MAINNET_SUPPORTED_EVM_L2_CHAINS,
   TESTNET_SUPPORTED_EVM_L2_CHAINS,
 } from "@/lib/layer2";
 import { useSettings } from "../useSettings";
-import { evmKasBalanceCache } from "@/lib/cache/evmKasBalanceCache";
+import {
+  evmKasBalanceCache,
+  type EvmKasBalances,
+} from "@/lib/cache/evmKasBalanceCache";
 
 export default function useEvmKasBalance(chainId?: Hex) {
   const balancesResult = useEvmKasBalances();
@@ -42,7 +45,8 @@ export default function useEvmKasBalance(chainId?: Hex) {
 
 export function useEvmKasBalancesByAddress(evmAddress?: Address) {
   const [settings] = useSettings();
-  const [cacheReady, setCacheReady] = useState(false);
+  // Only to render again once an address's cache has loaded.
+  const [, setLoadedKey] = useState<string>();
 
   const chains =
     settings?.networkId === "mainnet"
@@ -55,80 +59,63 @@ export function useEvmKasBalancesByAddress(evmAddress?: Address) {
 
   useEffect(() => {
     if (!cacheKey) return;
-    evmKasBalanceCache.load(cacheKey).then(() => setCacheReady(true));
+    evmKasBalanceCache.load(cacheKey).then(() => setLoadedKey(cacheKey));
   }, [cacheKey]);
 
-  const cachedRaw = cacheKey ? evmKasBalanceCache.read(cacheKey) : null;
-  // Reconstruct full shape: rawBalance is placeholder 0n (callers using only
-  // `balance` string are unaffected)
-  const fallbackData =
-    cacheReady && cachedRaw != null
-      ? Object.fromEntries(
-          Object.entries(cachedRaw).map(([chainId, balance]) => [
-            chainId,
-            { rawBalance: 0n, balance },
-          ]),
-        )
-      : undefined;
+  const fallbackData = cacheKey ? evmKasBalanceCache.read(cacheKey) : undefined;
 
-  const fetcher = async () => {
-    if (!evmAddress || chains.length === 0) {
-      return {};
-    }
+  const { mutate } = useSWRConfig();
+  const swrKey = evmAddress
+    ? `kasBalances:${settings?.networkId}-${evmAddress}`
+    : null;
 
-    const balances: Record<string, { rawBalance: bigint; balance: string }> =
-      {};
+  const fetcher = async (): Promise<EvmKasBalances> => {
+    if (!evmAddress || !cacheKey) return {};
 
-    for (const chain of chains) {
-      const chainId = numberToHex(chain.id);
-      const client = createPublicClient({
-        chain,
-        transport: http(),
-      });
+    // Loaded first: the last known balances stand in for a chain that fails,
+    // and writes merge into them. An unreadable cache is a miss.
+    await evmKasBalanceCache.load(cacheKey).catch(() => {});
 
-      try {
-        const rawBalance = await client.getBalance({
-          address: evmAddress as `0x${string}`,
+    const fresh: EvmKasBalances = {};
+    const balances = () => ({ ...evmKasBalanceCache.read(cacheKey), ...fresh });
+
+    await Promise.all(
+      chains.map(async (chain) => {
+        const chainId = numberToHex(chain.id);
+        const client = createPublicClient({
+          chain,
+          // The 10 s refresh is the retry.
+          transport: http(undefined, { retryCount: 0 }),
         });
-        balances[chainId] = {
-          rawBalance,
-          balance: formatEther(rawBalance),
-        };
-      } catch (error) {
-        console.error(`Error fetching balance for chain ${chainId}:`, error);
-        balances[chainId] = {
-          rawBalance: 0n,
-          balance: "0",
-        };
-      }
-    }
 
-    return balances;
+        try {
+          const rawBalance = await client.getBalance({ address: evmAddress });
+          fresh[chainId] = { rawBalance, balance: formatEther(rawBalance) };
+        } catch (error) {
+          // Unknown, not 0: the last known balance stays, or the chain is absent.
+          console.error(`Error fetching balance for chain ${chainId}:`, error);
+          return;
+        }
+
+        evmKasBalanceCache.write(cacheKey, chainId, fresh[chainId].balance);
+        // Published as each chain answers, so a hanging one holds nobody back.
+        // SWR then drops this fetch's return value (and its onSuccess): that
+        // one only counts when no chain answered.
+        await mutate(swrKey, balances(), { revalidate: false });
+      }),
+    );
+
+    return balances();
   };
 
-  return useSWR(
-    evmAddress && chains.length > 0
-      ? `kasBalances:${settings?.networkId}-${evmAddress}`
-      : null,
-    evmAddress ? fetcher : null,
-    {
-      fallbackData,
-      keepPreviousData: true,
-      refreshInterval: 10000, // Refresh every 10 seconds
-      revalidateOnFocus: false,
-      revalidateOnReconnect: false,
-      onSuccess: (data) => {
-        if (!cacheKey || !data) return;
-        const serialisable = Object.fromEntries(
-          Object.entries(data).map(([chainId, { balance }]) => [
-            chainId,
-            balance,
-          ]),
-        );
-        evmKasBalanceCache.write(cacheKey, serialisable);
-      },
-    },
-  );
+  return useSWR(swrKey, fetcher, {
+    fallbackData,
+    // The previous data is another address's (or network's) balance.
+    keepPreviousData: false,
+    refreshInterval: 10000, // Refresh every 10 seconds
+    revalidateOnFocus: false,
+    revalidateOnReconnect: false,
+  });
 }
 
 export function useEvmKasBalances() {
