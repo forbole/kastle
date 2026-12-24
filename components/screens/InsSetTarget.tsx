@@ -485,14 +485,14 @@ function SetTargetConfirm({
         <button
           onClick={onConfirm}
           className="flex w-full items-center justify-center gap-2 rounded-full bg-icy-blue-400 py-4 text-base font-medium text-white transition-colors hover:bg-icy-blue-600 disabled:cursor-not-allowed disabled:bg-icy-blue-800"
-          // estimatedFee undefined means the balance check above did not run:
-          // while the estimate is in flight both data and error are undefined,
-          // so nothing gates the spend until one of them lands.
+          // Either undefined means the balance check above did not run: the
+          // estimate is still in flight, or the balance was never read.
           disabled={
             isSigning ||
             isInsufficientFunds ||
             !!error ||
-            estimatedFee === undefined
+            estimatedFee === undefined ||
+            balanceData === undefined
           }
         >
           Confirm
