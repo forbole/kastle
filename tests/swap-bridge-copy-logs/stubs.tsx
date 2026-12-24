@@ -52,7 +52,11 @@ export const useAnalytics = () => ({
 export const useKcc20Migration = () => undefined;
 export const migrationRowUrl = () => undefined;
 export const useKaspaBalance = () => 1000;
-export const useEvmKasBalance = () => ({ data: { balance: "1000" } });
+// ?l2=unknown: the L2 RPC has not answered, or failed.
+const l2Unknown = new URLSearchParams(location.search).get("l2") === "unknown";
+export const useEvmKasBalance = () => ({
+  data: l2Unknown ? undefined : { balance: "1000" },
+});
 export const useFeeEstimateByGas = () => ({ data: 10n ** 15n });
 export const useKasFeeEstimate = () => ({ fee: 2000 });
 // TermsGate already accepted; recent-token lists empty. The setter is async

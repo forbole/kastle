@@ -14,7 +14,7 @@ export default function useEvmKasBalanceByAddress(
   const [cacheReady, setCacheReady] = useState(false);
 
   // This hook reads the same multi-chain cache entry written by useEvmKasBalances
-  // but never writes — a single-chain hook must not overwrite multi-chain data.
+  // but never writes it.
   const cacheKey = address
     ? `${settings?.networkId ?? "mainnet"}:${address}`
     : null;
@@ -24,11 +24,9 @@ export default function useEvmKasBalanceByAddress(
     evmKasBalanceCache.load(cacheKey).then(() => setCacheReady(true));
   }, [cacheKey]);
 
-  const cachedEntry = cacheKey ? evmKasBalanceCache.read(cacheKey) : null;
-  const cachedBalance = cachedEntry?.[chainId];
   const fallbackData =
-    cacheReady && cachedBalance != null
-      ? { rawBalance: 0n, balance: cachedBalance }
+    cacheReady && cacheKey
+      ? evmKasBalanceCache.read(cacheKey)?.[chainId]
       : undefined;
 
   const fetcher = async () => {
