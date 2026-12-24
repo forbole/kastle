@@ -45,7 +45,8 @@ export default function useEvmKasBalance(chainId?: Hex) {
 
 export function useEvmKasBalancesByAddress(evmAddress?: Address) {
   const [settings] = useSettings();
-  const [cacheReady, setCacheReady] = useState(false);
+  // Only to render again once an address's cache has loaded.
+  const [, setLoadedKey] = useState<string>();
 
   const chains =
     settings?.networkId === "mainnet"
@@ -58,11 +59,10 @@ export function useEvmKasBalancesByAddress(evmAddress?: Address) {
 
   useEffect(() => {
     if (!cacheKey) return;
-    evmKasBalanceCache.load(cacheKey).then(() => setCacheReady(true));
+    evmKasBalanceCache.load(cacheKey).then(() => setLoadedKey(cacheKey));
   }, [cacheKey]);
 
-  const fallbackData =
-    cacheReady && cacheKey ? evmKasBalanceCache.read(cacheKey) : undefined;
+  const fallbackData = cacheKey ? evmKasBalanceCache.read(cacheKey) : undefined;
 
   const { mutate } = useSWRConfig();
   const swrKey = evmAddress
@@ -110,7 +110,8 @@ export function useEvmKasBalancesByAddress(evmAddress?: Address) {
 
   return useSWR(swrKey, fetcher, {
     fallbackData,
-    keepPreviousData: true,
+    // The previous data is another address's (or network's) balance.
+    keepPreviousData: false,
     refreshInterval: 10000, // Refresh every 10 seconds
     revalidateOnFocus: false,
     revalidateOnReconnect: false,

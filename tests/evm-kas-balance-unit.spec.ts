@@ -18,6 +18,8 @@ type Stubs = {
       hideBalances: boolean;
       isLegacyEvmAddressEnabled?: boolean;
     };
+    /** While set, a storage read waits for it, then reads what is stored by then. */
+    storageRead?: Promise<void>;
   };
   store: Map<string, unknown>;
 };
@@ -31,6 +33,8 @@ type Bundle = typeof import("@/hooks/evm/useEvmKasBalance") &
   };
 
 let b: Bundle;
+/** Another extension page: its own modules, so its own mirror, over the same storage. */
+let openPage: () => Promise<Bundle>;
 
 const KASPLEX = "0x28c64"; // 167012
 const IGRA = "0x97b4"; // 38836
@@ -38,8 +42,9 @@ const HOSTS: Record<string, string> = {
   "rpc.kasplextest.xyz": KASPLEX,
   "galleon-testnet.igralabs.com:8545": IGRA,
 };
-const cacheKey = (address: string) =>
-  `local:cache:evmKasBalance:v2:testnet-10:${address}`;
+const cacheKey = (address: string) => `testnet-10:${address}`;
+const storageKey = (address: string, chainId: string) =>
+  `local:cache:evmKasBalance:v2:${cacheKey(address)}:${chainId}`;
 
 const repo = path.resolve(import.meta.dirname, "..");
 const NS = "evm-kas-stub";
@@ -48,7 +53,7 @@ const HARNESS = "evm-kas-harness";
 const STUBS: [RegExp, string][] = [
   [
     new RegExp(`^${HARNESS}$`),
-    `export const h = {}; export const store = new Map();`,
+    `export const h = {}; export const store = (globalThis.__evmKasStore ??= new Map());`,
   ],
   [
     new RegExp(`^${AUTO_IMPORTS}$`),
@@ -66,11 +71,14 @@ const STUBS: [RegExp, string][] = [
   [/^react-router-dom$/, `export const useNavigate = () => () => {};`],
   [
     /^wxt\/storage$/,
-    `import { store } from "${HARNESS}";
+    `import { h, store } from "${HARNESS}";
      export const storage = {
-       getItem: async (k) => store.get(k) ?? null,
+       getItems: async (keys) => {
+         if (h.storageRead) await h.storageRead;
+         return keys.map((key) => ({ key, value: store.get(key) ?? null }));
+       },
        setItem: async (k, v) => void store.set(k, v),
-       removeItem: async (k) => void store.delete(k),
+       removeItems: async (keys) => keys.forEach((k) => store.delete(k)),
      };`,
   ],
 ];
@@ -134,7 +142,10 @@ test.beforeAll(async () => {
     },
     logLevel: "error",
   });
-  b = (await import(pathToFileURL(outfile).href)) as Bundle;
+  const url = pathToFileURL(outfile).href;
+  let pages = 0;
+  openPage = () => import(`${url}?page=${++pages}`);
+  b = await openPage();
 });
 
 /** What each chain's eth_getBalance does: a KAS amount, an error, or never answers. */
@@ -143,6 +154,8 @@ let rpc: Record<string, Answer>;
 let asked: string[];
 let logged: string[];
 let accounts = 0;
+const nextAddress = () =>
+  `0x${(++accounts).toString(16).padStart(40, "a")}` as const;
 
 const realFetch = globalThis.fetch;
 const realError = console.error;
@@ -153,8 +166,9 @@ test.beforeEach(() => {
   logged = [];
   b.store.clear();
   b.h.settings = { networkId: "testnet-10", hideBalances: false };
+  b.h.storageRead = undefined;
   // The SWR cache and the balance mirror outlive a test: one address each.
-  b.h.address = `0x${(++accounts).toString(16).padStart(40, "a")}`;
+  b.h.address = nextAddress();
   console.error = (...args) => void logged.push(args.map(String).join(" "));
   globalThis.fetch = (async (url: string, init: RequestInit) => {
     const chainId = HOSTS[new URL(url).host];
@@ -191,7 +205,12 @@ async function mount(element: React.ReactElement) {
   const el = document.createElement("div");
   const root = b.createRoot(el);
   await b.React.act(async () => root.render(element));
-  return { el, unmount: () => b.React.act(async () => root.unmount()) };
+  return {
+    el,
+    render: (next: React.ReactElement) =>
+      b.React.act(async () => root.render(next)),
+    unmount: () => b.React.act(async () => root.unmount()),
+  };
 }
 
 type Balance = { rawBalance: bigint; balance: string };
@@ -205,7 +224,11 @@ async function renderHook<T>(useHook: () => T) {
     return null;
   };
   const r = await mount(b.React.createElement(Probe));
-  return { ...r, current: () => latest };
+  return {
+    ...r,
+    current: () => latest,
+    rerender: () => r.render(b.React.createElement(Probe)),
+  };
 }
 
 const renderBalances = async () => {
@@ -220,6 +243,10 @@ const renderBalances = async () => {
       );
     },
     refetch: () => b.React.act(async () => void (await r.current().mutate())),
+    switchTo: (address: `0x${string}`) => {
+      b.h.address = address;
+      return r.rerender();
+    },
   };
 };
 const renderRow = async () => {
@@ -232,9 +259,27 @@ const renderRow = async () => {
   };
 };
 
-const seed = (entry: Record<string, string>) =>
-  b.store.set(cacheKey(b.h.address!), entry);
-const stored = () => b.store.get(cacheKey(b.h.address!));
+const seed = (entry: Record<string, string>, address = b.h.address!) => {
+  for (const [chainId, balance] of Object.entries(entry))
+    b.store.set(storageKey(address, chainId), balance);
+};
+const stored = () =>
+  Object.fromEntries(
+    [KASPLEX, IGRA]
+      .map((chainId) => [
+        chainId,
+        b.store.get(storageKey(b.h.address!, chainId)),
+      ])
+      .filter(([, balance]) => balance !== undefined),
+  );
+/** What a page's cache returns for the current address, without the bigints. */
+const cached = (page: Bundle) => {
+  const entry = page.evmKasBalanceCache.read(cacheKey(b.h.address!));
+  return (
+    entry &&
+    Object.fromEntries(Object.entries(entry).map(([k, v]) => [k, v.balance]))
+  );
+};
 
 test.describe("useEvmKasBalances", () => {
   test("(a) one chain fails, one answers: the failed chain is absent, not 0", async () => {
@@ -306,12 +351,83 @@ test.describe("useEvmKasBalances", () => {
   test("(c) a cache load that lands after a write does not undo it", async () => {
     // Every screen that shows a balance loads the entry as it mounts.
     seed({ [KASPLEX]: "1.5", [IGRA]: "9.916" });
-    const key = `testnet-10:${b.h.address}`;
+    const key = cacheKey(b.h.address!);
     const late = b.evmKasBalanceCache.load(key);
     await b.evmKasBalanceCache.write(key, IGRA, "3");
     await late;
+    expect(cached(b)).toEqual({ [KASPLEX]: "1.5", [IGRA]: "3" });
+    expect(stored()).toEqual({ [KASPLEX]: "1.5", [IGRA]: "3" });
+  });
+
+  test("(c) a load takes what another page stored, except over this page's own write", async () => {
+    const key = cacheKey(b.h.address!);
+    seed({ [KASPLEX]: "1.5", [IGRA]: "9.916" });
+    await b.evmKasBalanceCache.load(key);
+    expect(cached(b)).toEqual({ [KASPLEX]: "1.5", [IGRA]: "9.916" });
+
+    let finishRead!: () => void;
+    b.h.storageRead = new Promise((r) => (finishRead = r));
+    const load = b.evmKasBalanceCache.load(key);
+    const write = b.evmKasBalanceCache.write(key, KASPLEX, "2");
+    // The other page: a newer Igra, and a Kasplex older than the write above.
+    seed({ [KASPLEX]: "1.7", [IGRA]: "3" });
+    finishRead();
+    await Promise.all([load, write]);
+    expect(cached(b)).toEqual({ [KASPLEX]: "2", [IGRA]: "3" });
+
+    // A write before a load does not shield the chain from it.
+    seed({ [KASPLEX]: "4" });
+    await b.evmKasBalanceCache.load(key);
+    expect(cached(b)).toEqual({ [KASPLEX]: "4", [IGRA]: "3" });
+  });
+
+  test("(c) a failed chain shows the balance another page read since", async () => {
+    rpc = { [KASPLEX]: "2", [IGRA]: "9.916" };
+    const r = await renderBalances();
+    await until(() => Object.keys(r.balances() ?? {}).length === 2);
+    await until(() => !r.current().isValidating);
+    seed({ [IGRA]: "3" });
+    rpc = { [KASPLEX]: "2.5", [IGRA]: "down" };
+    await r.refetch();
+    await until(() => r.balances()?.[KASPLEX]?.[0] === "2.5");
+    await r.unmount();
+
+    expect(r.balances()?.[IGRA]).toEqual(["3", "3000000000000000000"]);
+    expect(stored()).toEqual({ [KASPLEX]: "2.5", [IGRA]: "3" });
+  });
+
+  test("(c) two pages writing different chains keep each other's", async () => {
+    const key = cacheKey(b.h.address!);
+    const other = await openPage();
+    expect(other.evmKasBalanceCache).not.toBe(b.evmKasBalanceCache);
+    // Both load before either has stored anything.
+    await b.evmKasBalanceCache.load(key);
+    await other.evmKasBalanceCache.load(key);
+
     await b.evmKasBalanceCache.write(key, KASPLEX, "2");
+    await b.evmKasBalanceCache.write(key, IGRA, "9.916");
+    await other.evmKasBalanceCache.write(key, IGRA, "3");
     expect(stored()).toEqual({ [KASPLEX]: "2", [IGRA]: "3" });
+
+    for (const page of [b, other, await openPage()]) {
+      await page.evmKasBalanceCache.load(key);
+      expect(cached(page)).toEqual({ [KASPLEX]: "2", [IGRA]: "3" });
+    }
+  });
+
+  test("(c) clear removes every chain of that address and no other", async () => {
+    const key = cacheKey(b.h.address!);
+    const neighbour = nextAddress();
+    seed({ [KASPLEX]: "1", [IGRA]: "1" }, neighbour);
+    await b.evmKasBalanceCache.write(key, KASPLEX, "2");
+    await b.evmKasBalanceCache.write(key, IGRA, "3");
+    await b.evmKasBalanceCache.clear(key);
+
+    expect(cached(b)).toBeUndefined();
+    expect([...b.store.keys()]).toEqual([
+      storageKey(neighbour, KASPLEX),
+      storageKey(neighbour, IGRA),
+    ]);
   });
 
   test("(c) nothing is written when every chain fails", async () => {
@@ -343,6 +459,43 @@ test.describe("useEvmKasBalances", () => {
     await until(() => logged.length === 2 && !r.current().isValidating);
     await r.unmount();
     expect(r.balances()).toEqual({});
+  });
+
+  test.describe("(e) the address changes", () => {
+    const mountWithBalances = async () => {
+      rpc = { [KASPLEX]: "2", [IGRA]: "9.916" };
+      const r = await renderBalances();
+      await until(() => Object.keys(r.balances() ?? {}).length === 2);
+      await until(() => !r.current().isValidating);
+      return r;
+    };
+
+    test("nothing cached: unknown until its own read, then absent if that fails", async () => {
+      const r = await mountWithBalances();
+      rpc = { [KASPLEX]: "hangs", [IGRA]: "hangs" };
+      asked = [];
+      await r.switchTo(nextAddress());
+      expect(r.balances()).toBeUndefined();
+      await until(() => asked.length === 2);
+      expect(r.balances()).toBeUndefined();
+
+      rpc = { [KASPLEX]: "down", [IGRA]: "down" };
+      await r.switchTo(nextAddress());
+      await until(() => logged.length === 2 && !r.current().isValidating);
+      expect(r.balances()).toEqual({});
+      await r.unmount();
+    });
+
+    test("its cached balances show while its read is pending", async () => {
+      const r = await mountWithBalances();
+      const next = nextAddress();
+      seed({ [IGRA]: "3" }, next);
+      rpc = { [KASPLEX]: "hangs", [IGRA]: "hangs" };
+      await r.switchTo(next);
+      await until(() => r.balances() !== undefined);
+      expect(r.balances()).toEqual({ [IGRA]: ["3", "3000000000000000000"] });
+      await r.unmount();
+    });
   });
 });
 
