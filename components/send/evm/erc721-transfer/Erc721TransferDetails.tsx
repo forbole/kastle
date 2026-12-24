@@ -66,8 +66,8 @@ export default function Erc721TransferDetails({
   const { data: estimatedFee } = useFeeEstimate(chainId, payload);
   const feeInKas = formatToken(parseFloat(formatEther(estimatedFee ?? 0n)));
 
-  const { data: kasBalanceData } = useEvmKasBalance(chainId) ?? 0;
-  const currentBalance = kasBalanceData?.rawBalance ?? 0n;
+  // Undefined while unknown, which is not a balance of 0.
+  const currentBalance = useEvmKasBalance(chainId).data?.rawBalance;
 
   const onClose = () => navigate("/dashboard");
 
@@ -75,7 +75,11 @@ export default function Erc721TransferDetails({
     const genericErrorMessage = "Invalid address";
     if (!value) return false;
 
-    if (estimatedFee && currentBalance < estimatedFee) {
+    if (
+      estimatedFee &&
+      currentBalance !== undefined &&
+      currentBalance < estimatedFee
+    ) {
       return "Oh, you don’t have enough funds";
     }
 

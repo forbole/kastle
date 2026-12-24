@@ -6,12 +6,14 @@ import { numberToHex, parseEther, toFunctionSelector } from "viem";
 // The real InsTransfer, InsSetTarget and Erc721Transfer screens over the real
 // balance hooks, useFeeEstimate and SWR. Every RPC call is answered by the viem
 // stub below: eth_getBalance on Igra mainnet with window.__balance (it fails on
-// every other chain), and gas so that each transaction costs exactly 1 KAS. The
-// signer only records what it would have sent.
+// every other chain), and gas so that each transaction costs exactly 1 KAS, once
+// window.__gas settles if a test sets it. The signer only records what it would
+// have sent.
 
 const NAME = "alice.igra";
 const OWNER = "0x1111111111111111111111111111111111111111";
 const RECIPIENT = "0x000000000000000000000000000000000000b0b0";
+const OTHER_RECIPIENT = "0x000000000000000000000000000000000000c0c0";
 const REGISTRY = "0x00000000000000000000000000000000000070c0";
 const IGRA_MAINNET = 38833;
 
@@ -30,7 +32,10 @@ const STUBS: Record<string, string> = {
         return BigInt(balance);
       },
       estimateFeesPerGas: async () => ({ maxFeePerGas: 10n ** 13n }),
-      estimateGas: async () => 100000n,
+      estimateGas: async () => {
+        await window.__gas;
+        return 100000n;
+      },
       getBytecode: async () => undefined,
       waitForTransactionReceipt: async () => ({ status: "success" }),
     });`,
@@ -134,12 +139,14 @@ type Win = {
   __asked: number[];
   __balance: string | Promise<string>;
   __answer: (balance: string) => void;
+  __gas?: Promise<void>;
+  __releaseGas: () => void;
 };
 
 type Screen = { path: string; network: string; fee: string };
 
-/** Mounts the screen and walks to its Confirm step, eth_getBalance unanswered. */
-async function openConfirm(page: Page, { path, network, fee }: Screen) {
+/** Mounts the screen on its address step, eth_getBalance unanswered. */
+async function mount(page: Page, { path, network }: Omit<Screen, "fee">) {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setContent('<div id="root"></div>');
@@ -155,8 +162,17 @@ async function openConfirm(page: Page, { path, network, fee }: Screen) {
     [path, network],
   );
   await page.addScriptTag({ content: bundle });
-  await page.getByPlaceholder("Enter wallet address").fill(RECIPIENT);
-  await page.getByRole("button", { name: "Next" }).click();
+  return errors;
+}
+
+const recipient = (page: Page) => page.getByPlaceholder("Enter wallet address");
+const next = (page: Page) => page.getByRole("button", { name: "Next" });
+
+/** Mounts the screen and walks to its Confirm step, eth_getBalance unanswered. */
+async function openConfirm(page: Page, { fee, ...screen }: Screen) {
+  const errors = await mount(page, screen);
+  await recipient(page).fill(RECIPIENT);
+  await next(page).click();
   // The fee is on screen, so from here only the balance can hold Confirm back.
   await expect(page.getByText(`${fee} KAS`, { exact: true })).toBeVisible();
   return errors;
@@ -265,6 +281,59 @@ for (const { name, short, txs, ...screen } of [
     });
   });
 }
+
+test("ERC-721 Confirm waits for the fee estimate when the balance is known", async ({
+  page,
+}) => {
+  const errors = await mount(page, { network: "mainnet", ...ERC721 });
+  await page.evaluate(() => {
+    const w = window as unknown as Win;
+    w.__gas = new Promise((resolve) => (w.__releaseGas = resolve));
+  });
+  await answerBalance(page, ERC721.fee);
+  await recipient(page).fill(RECIPIENT);
+  await next(page).click();
+  await expect(confirm(page)).toBeDisabled();
+  await expect(page.getByText(/Insufficient funds/)).toHaveCount(0);
+
+  await page.evaluate(() => (window as unknown as Win).__releaseGas());
+  await expect(page.getByText("1 KAS", { exact: true })).toBeVisible();
+  await expect(confirm(page)).toBeEnabled();
+  expect(await sent(page)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+/** Edits the ERC-721 recipient once the fee for the first one is known. */
+async function editRecipient(page: Page, kas: string) {
+  const errors = await mount(page, { network: "mainnet", ...ERC721 });
+  await expect.poll(() => reads(page)).toBe(1);
+  await answerBalance(page, kas);
+  await recipient(page).fill(RECIPIENT);
+  // The validator compares the balance only with a fee it already has.
+  await expect(page.getByText("1 KAS", { exact: true })).toBeVisible();
+  await recipient(page).fill(OTHER_RECIPIENT);
+  return errors;
+}
+
+test("editing the ERC-721 recipient while the balance is unknown is accepted", async ({
+  page,
+}) => {
+  const errors = await editRecipient(page, "down");
+  await next(page).click();
+  // The edited address got through the validator, so no funds error stopped it.
+  await expect(page.getByText(OTHER_RECIPIENT)).toBeVisible();
+  await expect(confirm(page)).toBeDisabled();
+  expect(errors).toEqual([]);
+});
+
+test("editing the ERC-721 recipient with a real 0 says the funds are short", async ({
+  page,
+}) => {
+  const errors = await editRecipient(page, "0");
+  await expect(page.getByText(/have enough funds/)).toBeVisible();
+  await expect(next(page)).toBeDisabled();
+  expect(errors).toEqual([]);
+});
 
 test("a failing INS balance is read again every 10 s, so Confirm recovers with the RPC", async ({
   page,
