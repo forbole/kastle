@@ -501,7 +501,7 @@ test.describe("useEvmKasBalances", () => {
 
 test.describe("useEvmKasBalanceByAddress (single chain)", () => {
   const renderOne = () =>
-    renderHook(() => b.useEvmKasBalanceByAddress(b.h.address!, IGRA));
+    renderHook(() => b.useEvmKasBalanceByAddress(b.h.address, IGRA));
 
   test("returns the live balance and never writes the shared cache", async () => {
     rpc = { [IGRA]: "9.916" };
@@ -510,6 +510,27 @@ test.describe("useEvmKasBalanceByAddress (single chain)", () => {
     await r.unmount();
     expect(plain(r.current().data)).toEqual(["9.916", "9916000000000000000"]);
     expect(b.store.size).toBe(0);
+  });
+
+  test("another address's balance never stands in for this one's", async () => {
+    rpc = { [IGRA]: "9.916" };
+    const r = await renderOne();
+    await until(() => r.current().data !== undefined);
+
+    rpc = { [IGRA]: "hangs" };
+    b.h.address = nextAddress();
+    await r.rerender();
+    expect(plain(r.current().data)).toBeUndefined();
+    await r.unmount();
+  });
+
+  test("no address: unknown, and nothing is asked", async () => {
+    b.h.address = undefined;
+    const r = await renderOne();
+    await pause(50);
+    expect(plain(r.current().data)).toBeUndefined();
+    expect(asked).toEqual([]);
+    await r.unmount();
   });
 
   test("shows the cached balance, rawBalance included, while the RPC hangs", async () => {

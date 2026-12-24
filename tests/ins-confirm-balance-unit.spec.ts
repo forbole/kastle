@@ -1,17 +1,19 @@
 import { test, expect, type Page } from "@playwright/test";
 import { build, type Plugin } from "esbuild";
 import path from "node:path";
-import { parseEther, toFunctionSelector } from "viem";
+import { numberToHex, parseEther, toFunctionSelector } from "viem";
 
-// The real InsTransfer and InsSetTarget screens over the real useEvmKasBalance,
-// useFeeEstimate and SWR. Every RPC call is answered by the viem stub below:
-// eth_getBalance with window.__balance, and gas so that each transaction costs
-// exactly 1 KAS. The signer only records what it would have sent.
+// The real InsTransfer, InsSetTarget and Erc721Transfer screens over the real
+// balance hooks, useFeeEstimate and SWR. Every RPC call is answered by the viem
+// stub below: eth_getBalance on Igra mainnet with window.__balance (it fails on
+// every other chain), and gas so that each transaction costs exactly 1 KAS. The
+// signer only records what it would have sent.
 
 const NAME = "alice.igra";
 const OWNER = "0x1111111111111111111111111111111111111111";
 const RECIPIENT = "0x000000000000000000000000000000000000b0b0";
 const REGISTRY = "0x00000000000000000000000000000000000070c0";
+const IGRA_MAINNET = 38833;
 
 const repo = path.resolve(import.meta.dirname, "..");
 
@@ -19,9 +21,11 @@ const STUBS: Record<string, string> = {
   // A stub may re-export the module it shadows; its own import resolves to
   // the real one.
   viem: `export * from "viem";
-    export const createPublicClient = () => ({
+    export const createPublicClient = ({ chain }) => ({
       getBalance: async () => {
-        const balance = await window.__balance;
+        window.__asked.push(chain.id);
+        const balance =
+          chain.id === ${IGRA_MAINNET} ? await window.__balance : "down";
         if (balance === "down") throw new Error("Failed to fetch");
         return BigInt(balance);
       },
@@ -45,13 +49,17 @@ const STUBS: Record<string, string> = {
   };`,
   "lib/utils": `export const formatUsdAmount = () => "";
     export const formatFeeInKas = (n) => String(n);
+    export const formatToken = (n) => String(n);
+    export const convertIPFStoHTTP = (s) => s;
     export const textEllipsis = (s) => s;`,
-  "hooks/useSettings": `export const useSettings = () => [{ networkId: "mainnet" }];`,
+  "hooks/useSettings": `export const useSettings = () => [{ networkId: window.__network }];`,
+  "hooks/useAnalytics": `export default () => ({ emitSendCompleted: () => {} });`,
   "hooks/useKaspaPrice": `export default () => ({ kaspaPrice: 0 });`,
   "hooks/useCurrencyValue": `export default (v) => ({ amount: v, code: "USD" });`,
   "hooks/wallet/useWalletManager": `export default () => ({ wallet: { type: "mnemonic" } });`,
   "hooks/wallet/useEvmHotWalletSigner": `export default () => ({});`,
   "hooks/evm/useEvmAddress": `export default () => "${OWNER}";`,
+  "hooks/evm/useErc721Info": `export default () => ({ data: undefined });`,
 };
 
 const stubs: Plugin = {
@@ -90,11 +98,16 @@ test.beforeAll(async () => {
         import { MemoryRouter, Route, Routes } from "react-router-dom";
         import InsTransfer from "@/components/screens/InsTransfer";
         import InsSetTarget from "@/components/screens/InsSetTarget";
+        import Erc721Transfer from "@/components/screens/Erc721Transfer";
         createRoot(document.getElementById("root")).render(
-          <MemoryRouter initialEntries={["/ins/${NAME}/" + window.__screen]}>
+          <MemoryRouter initialEntries={[window.__path]}>
             <Routes>
               <Route path="/ins/:name/transfer" element={<InsTransfer />} />
               <Route path="/ins/:name/set-target" element={<InsSetTarget />} />
+              <Route
+                path="/erc721/:chainId/:contractAddress/:tokenId/transfer"
+                element={<Erc721Transfer />}
+              />
             </Routes>
           </MemoryRouter>,
         );`,
@@ -115,45 +128,70 @@ test.beforeAll(async () => {
 });
 
 type Win = {
-  __screen: string;
+  __path: string;
+  __network: string;
   __sent: string[];
-  __balance: Promise<string>;
+  __asked: number[];
+  __balance: string | Promise<string>;
   __answer: (balance: string) => void;
 };
 
+type Screen = { path: string; network: string; fee: string };
+
 /** Mounts the screen and walks to its Confirm step, eth_getBalance unanswered. */
-async function openConfirm(page: Page, screen: string, fee: string) {
+async function openConfirm(page: Page, { path, network, fee }: Screen) {
   const errors: string[] = [];
-  const logged: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  page.on(
-    "console",
-    (m) => void (m.type() === "error" && logged.push(m.text())),
-  );
   await page.setContent('<div id="root"></div>');
-  await page.evaluate((s) => {
-    const w = window as unknown as Win;
-    w.__screen = s;
-    w.__sent = [];
-    w.__balance = new Promise((resolve) => (w.__answer = resolve));
-  }, screen);
+  await page.evaluate(
+    ([path, network]) => {
+      const w = window as unknown as Win;
+      w.__path = path;
+      w.__network = network;
+      w.__sent = [];
+      w.__asked = [];
+      w.__balance = new Promise((resolve) => (w.__answer = resolve));
+    },
+    [path, network],
+  );
   await page.addScriptTag({ content: bundle });
   await page.getByPlaceholder("Enter wallet address").fill(RECIPIENT);
   await page.getByRole("button", { name: "Next" }).click();
   // The fee is on screen, so from here only the balance can hold Confirm back.
   await expect(page.getByText(`${fee} KAS`, { exact: true })).toBeVisible();
-  return { errors, logged };
+  return errors;
 }
 
-/** What eth_getBalance returns: an amount in KAS, or "down" for a failed call. */
+/**
+ * What eth_getBalance returns, for the call that is waiting and for later ones:
+ * an amount in KAS, or "down" for a failed call.
+ */
 const answerBalance = (page: Page, kas: string) =>
   page.evaluate(
-    (balance) => (window as unknown as Win).__answer(balance),
+    (balance) => {
+      const w = window as unknown as Win;
+      w.__balance = balance;
+      w.__answer(balance);
+      // The macrotask after this one: the hook has settled on the answer.
+      return new Promise<void>((r) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => r();
+        port2.postMessage(null);
+      });
+    },
     kas === "down" ? kas : String(parseEther(kas)),
   );
 
 const sent = (page: Page) =>
   page.evaluate(() => (window as unknown as Win).__sent);
+
+/** How many times Igra mainnet was asked for the balance. */
+const reads = (page: Page) =>
+  page.evaluate(
+    (igra) =>
+      (window as unknown as Win).__asked.filter((id) => id === igra).length,
+    IGRA_MAINNET,
+  );
 
 const confirm = (page: Page) => page.getByRole("button", { name: "Confirm" });
 
@@ -162,52 +200,90 @@ const SAFE_TRANSFER_FROM = toFunctionSelector(
   "safeTransferFrom(address,address,uint256)",
 );
 
-for (const { screen, fee, short, txs } of [
-  // `short` pays for either transaction alone, not for both.
-  {
-    screen: "transfer",
-    fee: "2",
-    short: "1",
-    txs: [SET_TARGET, SAFE_TRANSFER_FROM],
-  },
-  { screen: "set-target", fee: "1", short: "0.5", txs: [SET_TARGET] },
+// `short` pays for either INS transfer transaction alone, not for both.
+const INS_TRANSFER = {
+  path: `/ins/${NAME}/transfer`,
+  fee: "2",
+  short: "1",
+  txs: [SET_TARGET, SAFE_TRANSFER_FROM],
+};
+const INS_SET_TARGET = {
+  path: `/ins/${NAME}/set-target`,
+  fee: "1",
+  short: "0.5",
+  txs: [SET_TARGET],
+};
+const ERC721 = {
+  path: `/erc721/${numberToHex(IGRA_MAINNET)}/${REGISTRY}/7/transfer`,
+  fee: "1",
+  short: "0.5",
+  txs: [SAFE_TRANSFER_FROM],
+};
+
+for (const { name, short, txs, ...screen } of [
+  // INS is on Igra mainnet whichever network is selected.
+  { name: "INS transfer", network: "mainnet", ...INS_TRANSFER },
+  { name: "INS transfer", network: "testnet-10", ...INS_TRANSFER },
+  { name: "INS set-target", network: "mainnet", ...INS_SET_TARGET },
+  { name: "INS set-target", network: "testnet-10", ...INS_SET_TARGET },
+  { name: "ERC-721 transfer", network: "mainnet", ...ERC721 },
 ]) {
-  test(`${screen}: a failed balance read with no cache cannot be confirmed`, async ({
-    page,
-  }) => {
-    const { errors, logged } = await openConfirm(page, screen, fee);
-    await answerBalance(page, "down");
-    await expect
-      .poll(() => logged.filter((l) => l.includes("Error fetching balance")))
-      .toHaveLength(2); // Kasplex and Igra
+  test.describe(`${name} on ${screen.network}`, () => {
+    test("a failed balance read with no cache cannot be confirmed", async ({
+      page,
+    }) => {
+      const errors = await openConfirm(page, screen);
+      await expect.poll(() => reads(page)).toBe(1);
+      await answerBalance(page, "down");
 
-    await expect(confirm(page)).toBeDisabled();
-    // Unknown is not 0: nothing claims the wallet is short.
-    await expect(page.getByText(/Insufficient funds/)).toHaveCount(0);
-    expect(await sent(page)).toEqual([]);
-    expect(errors).toEqual([]);
-  });
+      await expect(confirm(page)).toBeDisabled();
+      // Unknown is not 0: nothing claims the wallet is short.
+      await expect(page.getByText(/Insufficient funds/)).toHaveCount(0);
+      expect(await sent(page)).toEqual([]);
+      expect(errors).toEqual([]);
+    });
 
-  test(`${screen}: Confirm waits for the balance, then sends when it covers the fee`, async ({
-    page,
-  }) => {
-    const { errors } = await openConfirm(page, screen, fee);
-    await expect(confirm(page)).toBeDisabled();
+    test("Confirm waits for the balance, then sends when it covers the fee", async ({
+      page,
+    }) => {
+      const errors = await openConfirm(page, screen);
+      await expect(confirm(page)).toBeDisabled();
 
-    await answerBalance(page, fee);
-    await expect(confirm(page)).toBeEnabled();
-    await confirm(page).click();
-    await expect.poll(() => sent(page)).toEqual(txs);
-    expect(errors).toEqual([]);
-  });
+      await answerBalance(page, screen.fee);
+      await expect(confirm(page)).toBeEnabled();
+      await confirm(page).click();
+      await expect.poll(() => sent(page)).toEqual(txs);
+      expect(errors).toEqual([]);
+    });
 
-  test(`${screen}: a known balance below the fee still says so`, async ({
-    page,
-  }) => {
-    const { errors } = await openConfirm(page, screen, fee);
-    await answerBalance(page, short);
-    await expect(page.getByText(/Insufficient funds/)).toBeVisible();
-    await expect(confirm(page)).toBeDisabled();
-    expect(errors).toEqual([]);
+    test("a known balance below the fee still says so", async ({ page }) => {
+      const errors = await openConfirm(page, screen);
+      await answerBalance(page, short);
+      await expect(page.getByText(/Insufficient funds/)).toBeVisible();
+      await expect(confirm(page)).toBeDisabled();
+      expect(errors).toEqual([]);
+    });
   });
 }
+
+test("a failing INS balance is read again every 10 s, so Confirm recovers with the RPC", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const errors = await openConfirm(page, {
+    network: "testnet-10",
+    ...INS_TRANSFER,
+  });
+  await answerBalance(page, "down");
+  // SWR's own backoff fits at most 4 of these reads into the minute.
+  for (let read = 2; read <= 7; read++) {
+    await page.clock.runFor(10_000);
+    await expect.poll(() => reads(page)).toBe(read);
+  }
+  await expect(confirm(page)).toBeDisabled();
+
+  await answerBalance(page, "2");
+  await page.clock.runFor(10_000);
+  await expect(confirm(page)).toBeEnabled();
+  expect(errors).toEqual([]);
+});

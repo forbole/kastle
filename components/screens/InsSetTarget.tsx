@@ -17,7 +17,7 @@ import { Broadcasting } from "@/components/send/Broadcasting";
 import FailStatus from "@/components/send/evm/FailStatus";
 import SuccessStatus from "@/components/send/evm/SuccessStatus";
 import useEvmAddress from "@/hooks/evm/useEvmAddress";
-import useEvmKasBalance from "@/hooks/evm/useEvmKasBalance";
+import useEvmKasBalanceByAddress from "@/hooks/evm/useEvmKasBalanceByAddress";
 import useFeeEstimate from "@/hooks/evm/useFeeEstimate";
 import useInsOnChain from "@/hooks/ins/useInsOnChain";
 import useEvmHotWalletSigner from "@/hooks/wallet/useEvmHotWalletSigner";
@@ -360,7 +360,9 @@ function SetTargetConfirm({
     name,
     address,
   );
-  const { data: balanceData } = useEvmKasBalance(INS_CHAIN_ID);
+  // By address: useEvmKasBalance only reads the selected network's chains, and
+  // INS is on Igra mainnet whichever network is selected.
+  const { data: balanceData } = useEvmKasBalanceByAddress(sender, INS_CHAIN_ID);
   const kaspaPrice = useKaspaPrice().kaspaPrice;
   const { amount: feesCurrency, code: feesCurrencyCode } = useCurrencyValue(
     estimatedFee ? parseFloat(feeInKas) * kaspaPrice : 0,
