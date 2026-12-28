@@ -95,6 +95,7 @@ function renderMigration({
     "@/lib/kasseal/local-opt-in": { kassealLocalOptIn: () => false },
     // No proxy token: KaspaRocket off, and nothing here reaches the proxy.
     "@/lib/kasparocket/config": { rocketConfigured: () => false },
+    "@/lib/dotk/writes-gate": { setDotkWritesEnabled: () => {} },
   });
   const run = load<HookModule>("hooks/useKcc20Migration.ts", {
     react,

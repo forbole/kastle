@@ -4,6 +4,7 @@ import { isProduction } from "@/lib/utils.ts";
 import { standardLocalOptIn } from "@/lib/kcc20/local-opt-in";
 import { kassealLocalOptIn } from "@/lib/kasseal/local-opt-in";
 import { rocketConfigured } from "@/lib/kasparocket/config";
+import { setDotkWritesEnabled } from "@/lib/dotk/writes-gate";
 
 const SWAP_FLAG_KEY = "swap_enabled_extension";
 const BRIDGE_FLAG_KEY = "bridge_enabled_extension";
@@ -12,8 +13,12 @@ const KCC20_FLAG_KEY = "kcc20_enabled_extension";
 const KCC20_STANDARD_FLAG_KEY = "kcc20_standard_enabled";
 // Extension-only (mobile uses `activity_v2_enabled`). Opt-in, unlike the kill switches above.
 const ACTIVITY_FLAG_KEY = "activity_enabled_extension";
-// Kill switch like swap/bridge: switch off with active + 0% rollout, never "inactive".
-const DOTK_FLAG_KEY = "dotk_enabled_extension";
+// dotK reads (names list, name page, `.k` recipients). Kill switch like
+// swap/bridge: switch off with active + 0% rollout, never "inactive".
+const DOTK_READS_FLAG_KEY = "dotk_reads_enabled_extension";
+// dotK writes (transfer). Fail-closed in every build, no dev override: only an
+// exact boolean `true` opens them (see lib/dotk/writes-gate).
+const DOTK_WRITES_FLAG_KEY = "dotk_writes_enabled_extension";
 // Covenant spends against a third-party launchpad: default off in every build,
 // like the KCC-20 standard rows. No UI reads it yet: the launchpad screens were
 // removed, and Kasseal assets will come into the Swap UI later.
@@ -55,11 +60,16 @@ export function useFeatureFlags() {
   useEffect(() => {
     if (!postHog) return;
 
-    const updateFlags = () =>
+    const updateFlags = () => {
+      setDotkWritesEnabled(
+        postHog.getFeatureFlags()?.[DOTK_WRITES_FLAG_KEY] === true,
+      );
       setFlags({
         [SWAP_FLAG_KEY]: postHog.getFeatureFlags()?.[SWAP_FLAG_KEY],
         [BRIDGE_FLAG_KEY]: postHog.getFeatureFlags()?.[BRIDGE_FLAG_KEY],
-        [DOTK_FLAG_KEY]: postHog.getFeatureFlags()?.[DOTK_FLAG_KEY],
+        [DOTK_READS_FLAG_KEY]: postHog.getFeatureFlags()?.[DOTK_READS_FLAG_KEY],
+        [DOTK_WRITES_FLAG_KEY]:
+          postHog.getFeatureFlags()?.[DOTK_WRITES_FLAG_KEY],
         // undefined = flags not fetched yet; a loaded map without the key = off.
         [KCC20_FLAG_KEY]:
           postHog.getFeatureFlags()?.[KCC20_FLAG_KEY] ??
@@ -78,6 +88,7 @@ export function useFeatureFlags() {
         [KCC20_MIGRATION_ROUTE_FLAG_KEY]:
           postHog.getFeatureFlags()?.[KCC20_MIGRATION_ROUTE_FLAG_KEY],
       });
+    };
 
     updateFlags();
     return postHog.onFeatureFlags(updateFlags);
@@ -86,7 +97,9 @@ export function useFeatureFlags() {
   return {
     isSwapEnabled: isFlagEnabled(flags[SWAP_FLAG_KEY]),
     isBridgeEnabled: isFlagEnabled(flags[BRIDGE_FLAG_KEY]),
-    isDotkEnabled: isFlagEnabled(flags[DOTK_FLAG_KEY]),
+    isDotkReadsEnabled: isFlagEnabled(flags[DOTK_READS_FLAG_KEY]),
+    // Opt-in in every build: missing, not loaded or non-true means frozen.
+    isDotkWritesEnabled: flags[DOTK_WRITES_FLAG_KEY] === true,
     // Covenant spends fail closed: only an explicit `true` enables in production.
     isKcc20Enabled: !isProduction || flags[KCC20_FLAG_KEY] === true,
     // Same bounded wait as Activity: after FLAGS_TIMEOUT_MS KCC-20 fails closed.

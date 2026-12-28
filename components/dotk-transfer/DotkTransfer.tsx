@@ -32,7 +32,7 @@ export default function DotkTransfer() {
   const [step, setStep] = useState<Step>("details");
   const { emitSendCompleted } = useAnalytics();
   const { account, wallet } = useWalletManager();
-  const { isDotkEnabled } = useFeatureFlags();
+  const { isDotkReadsEnabled, isDotkWritesEnabled } = useFeatureFlags();
   const [planned, setPlanned] = useState<DotkTransferPlan>();
   const [outTxs, setOutTxs] = useState<string[]>();
   const [failure, setFailure] = useState<string>();
@@ -51,13 +51,19 @@ export default function DotkTransfer() {
   };
 
   // Covenant txs are version 1, which the Ledger signer refuses outright.
-  if (!isDotkEnabled || wallet?.type === "ledger") {
+  if (
+    !isDotkReadsEnabled ||
+    !isDotkWritesEnabled ||
+    wallet?.type === "ledger"
+  ) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 p-4 text-center text-white">
         <span className="text-sm text-daintree-400">
-          {isDotkEnabled
-            ? "Ledger doesn’t support .k transfers: covenant transactions (version 1) can’t be signed on the device."
-            : "Transferring .k names is unavailable right now."}
+          {!isDotkReadsEnabled
+            ? "Transferring .k names is unavailable right now."
+            : !isDotkWritesEnabled
+              ? "Transferring .k names is paused while dotK migrates to v2. Your names stay in your wallet."
+              : "Ledger doesn’t support .k transfers: covenant transactions (version 1) can’t be signed on the device."}
         </span>
         <button
           onClick={() => navigate(`/dotk/${name}`)}

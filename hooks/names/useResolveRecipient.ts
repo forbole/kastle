@@ -7,12 +7,12 @@ import { resolveRecipient } from "@/lib/names/resolveRecipient";
 export function useResolveRecipient() {
   const { fetchDomainInfo } = useKns();
   const { networkId } = useRpcClientStateful();
-  const { isDotkEnabled } = useFeatureFlags();
+  const { isDotkReadsEnabled } = useFeatureFlags();
 
   return (input: string) =>
     resolveRecipient(input, {
       fetchDomainInfo,
       networkId: networkId ?? "mainnet",
-      dotk: isDotkEnabled,
+      dotk: isDotkReadsEnabled,
     });
 }
