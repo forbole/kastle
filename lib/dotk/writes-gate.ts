@@ -16,3 +16,12 @@ export function areDotkWritesEnabled(): boolean {
 export function assertDotkWritesEnabled(): void {
   if (!writesEnabled) throw new Error(DOTK_WRITES_FROZEN_MESSAGE);
 }
+
+/** True when e is the frozen-write refusal, direct or wrapped by the SDK Registrar's NodeError. */
+export function isDotkWritesFrozenError(e: unknown): boolean {
+  if (!(e instanceof Error)) return false;
+  if (e.message === DOTK_WRITES_FROZEN_MESSAGE) return true;
+  return (
+    e.cause instanceof Error && e.cause.message === DOTK_WRITES_FROZEN_MESSAGE
+  );
+}

@@ -1,5 +1,6 @@
 import { txNodeOverWasm, toSafeJson, type TxNode } from "@dotk/sdk-tx";
 import { Transaction, type RpcClient } from "@/wasm/core/kaspa";
+import { assertDotkWritesEnabled } from "@/lib/dotk/writes-gate";
 
 // The sdk-tx adapter already covers every TxNode call over the wasm client:
 // utxosOf (getUtxosByAddresses, with covenantId / scriptVersion /
@@ -19,6 +20,8 @@ export const makeTxNode = (
     // rejects with "property 'lockTime' is not a number". Round-trip through a
     // wasm `Transaction` so every field is numeric before it goes on the wire.
     async submit(tx, options) {
+      // Node-submission boundary: a freeze during signing fails unsent; a tx already handed to the node is not recalled.
+      assertDotkWritesEnabled();
       const wasmTx = Transaction.deserializeFromSafeJSON(toSafeJson(tx));
       const answer = await getRpcClient().submitTransaction({
         transaction: wasmTx,

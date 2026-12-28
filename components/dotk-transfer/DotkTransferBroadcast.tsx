@@ -7,6 +7,7 @@ import useRecentAddresses from "@/hooks/useRecentAddresses.ts";
 import {
   areDotkWritesEnabled,
   DOTK_WRITES_FROZEN_MESSAGE,
+  isDotkWritesFrozenError,
 } from "@/lib/dotk/writes-gate";
 import type {
   DotkTransferFormData,
@@ -47,7 +48,13 @@ export default function DotkTransferBroadcast({
     } catch (e) {
       captureException(e);
       console.error(e);
-      onFail(e instanceof Error ? e.message : undefined);
+      onFail(
+        isDotkWritesFrozenError(e)
+          ? DOTK_WRITES_FROZEN_MESSAGE
+          : e instanceof Error
+            ? e.message
+            : undefined,
+      );
       return;
     }
 
