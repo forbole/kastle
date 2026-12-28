@@ -15,6 +15,7 @@ import { signTxWithScriptOptions } from "@/lib/wallet/sign-script";
 import { deedAddressOfState } from "@dotk/sdk-tx";
 import { Transaction, type RpcClient } from "@/wasm/core/kaspa";
 import { makeTxNode } from "@/lib/dotk/node";
+import { setDotkWritesEnabled } from "@/lib/dotk/writes-gate";
 
 const TESTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const NETWORK = "testnet-10";
@@ -29,6 +30,8 @@ test.beforeAll(async () => {
     ),
   });
 });
+
+test.afterEach(() => setDotkWritesEnabled(false));
 
 const spkOf = (address: string) => {
   const spk = payToAddressScript(address);
@@ -137,6 +140,7 @@ test("dotK transfer signed through the Kastle adapter is accepted by sdk-tx", as
 });
 
 test("makeTxNode submits a wasm Transaction, not safe JSON with a string lockTime", async () => {
+  setDotkWritesEnabled(true);
   const { registrar, plan, sent } = await transferWith(TEST_KEY);
   await registrar.submit(plan);
 

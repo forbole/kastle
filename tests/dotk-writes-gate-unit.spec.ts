@@ -5,6 +5,7 @@ import {
   DOTK_WRITES_FROZEN_MESSAGE,
   setDotkWritesEnabled,
 } from "@/lib/dotk/writes-gate";
+import { makeTxNode } from "@/lib/dotk/node";
 import { makeRegistrar } from "@/lib/dotk/registrar";
 
 test.afterEach(() => setDotkWritesEnabled(false));
@@ -35,4 +36,21 @@ test("closed: makeRegistrar throws before it builds a Registrar", () => {
       address: "kaspa:qowner",
     }),
   ).toThrow(DOTK_WRITES_FROZEN_MESSAGE);
+});
+
+// A freeze while the wallet signs lands here, after every earlier check. `{}`
+// is not a valid tx, so deserialising first would throw a different error.
+test("closed: makeTxNode.submit rejects and never reaches the node", async () => {
+  let calls = 0;
+  const rpc = {
+    submitTransaction: async () => {
+      calls += 1;
+      return { transactionId: "dd".repeat(32) };
+    },
+  } as never;
+
+  await expect(
+    makeTxNode(() => rpc, "mainnet").submit({} as never),
+  ).rejects.toThrow(DOTK_WRITES_FROZEN_MESSAGE);
+  expect(calls).toBe(0);
 });
