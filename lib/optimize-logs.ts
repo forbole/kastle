@@ -1,9 +1,9 @@
 import { buildDiagnosticReport, scrubReportText } from "@/lib/diagnostics";
 
 /**
- * "Copy logs" for Optimize funds: one report for every surface the flow can
- * fail on (plan error, cancelled before the first transaction, an incomplete
- * sweep, and the token-operation-failed page it navigates to).
+ * "Copy logs" for Combine UTXOs: one report for every way the flow can fail
+ * (plan error, cancelled before the first transaction, an incomplete combine),
+ * in the popup and in the full tab.
  *
  * The screen fills an `OptimizeRunLog` as the run goes, so a partial report is
  * the normal case: a field the run never reached stays undefined, is left out
@@ -26,7 +26,7 @@ import { buildDiagnosticReport, scrubReportText } from "@/lib/diagnostics";
  * A field that cannot be read or scrubbed is left out and named in `omitted`.
  */
 
-export type OptimizeFlow = "plan" | "cancelled" | "sweep";
+export type OptimizeFlow = "plan" | "cancelled" | "combine";
 
 /** Where the run was when it stopped. */
 export type OptimizeStage =
@@ -34,12 +34,14 @@ export type OptimizeStage =
   | "plan:utxo-query"
   | "plan:build"
   | "plan:done"
-  | "sweep:signer-check"
-  | "sweep:sign-submit"
-  | "sweep:ended";
+  | "combine:signer-check"
+  | "combine:sign-submit"
+  | "combine:ended";
 
 export type OptimizeRunLog = {
   stage?: OptimizeStage;
+  // where the combine runs
+  surface?: "popup" | "tab";
   extensionVersion?: string;
   wasmVersion?: string;
   networkId?: string;
@@ -65,23 +67,26 @@ export type OptimizeRunLog = {
   spentOutpointsCount?: number;
   // fetchedCount minus the entries a previous round already spent
   liveCount?: number;
-  // spendable entries at or below this already fit in one transaction
-  planThreshold?: number;
-  // ConsolidationError code: "no-entries" (the node listed none),
-  // "utxo-query-failed" (no read answered), ...
+  // token state and other keys' UTXOs: counted, never listed or planned
+  unsupportedCount?: number;
+  // ticked, and of those the ones gone or no longer available at the fresh read
+  selectedCount?: number;
+  droppedCount?: number;
+  // addresses the planned inputs sit on, and whether that needs more than key 0
+  addressCount?: number;
+  selfSweep?: boolean;
+  // ConsolidationError code: "too-few-selected" (fewer than two of the chosen
+  // UTXOs are left), "utxo-query-failed" (no read answered), ...
   code?: string;
   // the plan
   total?: number;
   planFee?: string;
   inputCount?: number;
   outputCount?: number;
-  // only the entries the round could spend; skipped stay as they are
+  // only the entries the round could spend
   entriesBefore?: number;
-  skipped?: number;
-  skippedCovenant?: number;
-  skippedImmature?: number;
   maturityUnknown?: boolean;
-  // the sweep. signerMatchesPlan: undefined when the check could not run
+  // the run. signerMatchesPlan: undefined when the check could not run
   signerMatchesPlan?: boolean;
   // the derivation the signer used (undefined: its key could not be read).
   // Up to and including 2.63.1 this field held the wallet flag, which can
@@ -95,21 +100,24 @@ export type OptimizeRunLog = {
   submitTimeouts?: number;
   feePaid?: string;
   cancelled?: boolean;
-  // why the sweep ended. "first-failure" and "failure-streak" are
-  // runConsolidation's stop rules; "error": a sign or reconnect failure threw
+  // why the run ended. "first-failure", "failure-streak" and
+  // "quarantine-failed" (the inputs of a sent transaction could not be stored,
+  // with more to send) are runConsolidation's stop rules; "error": a sign or
+  // reconnect failure threw
   stopReason?:
     | "completed"
     | "cancelled"
     | "first-failure"
     | "failure-streak"
+    | "quarantine-failed"
     | "error";
   // describeRound's line, "· nothing paid" when nothing was
   summary?: string;
-  // the last rejection or lost connection, or SUBMIT_TIMEOUT_TEXT when the
-  // node did not answer; not the error that stopped the round when a later
-  // sign or reconnect failure ended it
+  // the last rejection, lost connection or failed quarantine, or
+  // SUBMIT_TIMEOUT_TEXT when the node did not answer; not the error that stopped
+  // the round when a later sign or reconnect failure ended it
   lastError?: string;
-  // the sweep's whole duration, its slowest accepted submit, and the time it
+  // the run's whole duration, its slowest accepted submit, and the time it
   // spent holding submits back for the node's rate limiter
   elapsedMs?: number;
   slowestSubmitMs?: number;
@@ -120,6 +128,7 @@ export type OptimizeRunLog = {
 // not here fails to compile.
 const FIELD_ORDER: Record<keyof OptimizeRunLog, true> = {
   stage: true,
+  surface: true,
   extensionVersion: true,
   wasmVersion: true,
   networkId: true,
@@ -135,16 +144,17 @@ const FIELD_ORDER: Record<keyof OptimizeRunLog, true> = {
   fetchedCount: true,
   spentOutpointsCount: true,
   liveCount: true,
-  planThreshold: true,
+  unsupportedCount: true,
+  selectedCount: true,
+  droppedCount: true,
+  addressCount: true,
+  selfSweep: true,
   code: true,
   total: true,
   planFee: true,
   inputCount: true,
   outputCount: true,
   entriesBefore: true,
-  skipped: true,
-  skippedCovenant: true,
-  skippedImmature: true,
   maturityUnknown: true,
   signerMatchesPlan: true,
   isLegacy: true,
@@ -209,7 +219,7 @@ export function errorText(error: unknown): string {
   return "The error could not be read.";
 }
 
-const flowName = (flow: OptimizeFlow) => `optimize-funds-${flow}`;
+const flowName = (flow: OptimizeFlow) => `utxo-combine-${flow}`;
 
 /**
  * The text "Copy logs" hands over: the full report as JSON, or, when that

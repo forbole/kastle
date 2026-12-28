@@ -37,11 +37,13 @@ const modules = {
   "hooks/dotk/useDotkName": "useDotkName",
   "lib/kcc20/useKcc20Tokens": "useKcc20Tokens",
   "lib/kcc20/useKcc20History": "useKcc20History",
+  // real where main.tsx mounts it
   "components/screens/Settings": "Tab",
+  "hooks/utxo/useUtxoOverview": "useUtxoOverview",
+  "lib/utxo/open-page": "openUtxoPage",
   "components/dashboard/NameCard": "NameCard",
   // The real Dashboard around the list: header, side menu and other tabs stubbed.
   "components/side-menu/SideMenu": "Tab",
-  "components/BottomNav": "Tab",
   "components/dashboard/AddressesMenu": "Tab",
   "components/dashboard/Names": "Tab",
   "components/dashboard/NftList": "Tab",
@@ -70,6 +72,7 @@ export default defineConfig({
       async resolveId(id, importer, options) {
         if (id.startsWith("stub:")) return `\0${id}`;
         if (!importer || importer.startsWith("\0")) return null;
+        if (importer === path.join(here, "main.tsx")) return null;
         const resolved = await this.resolve(id, importer, {
           ...options,
           skipSelf: true,

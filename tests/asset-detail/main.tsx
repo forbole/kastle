@@ -20,6 +20,8 @@ import Assets from "@/components/dashboard/Assets";
 import Dashboard from "@/components/screens/Dashboard";
 import ManageAssets from "@/components/screens/ManageAssets";
 import AssetSelect from "@/components/screens/asset-selector/AssetSelect";
+import Settings from "@/components/screens/Settings";
+import UtxoModeIntro from "@/components/screens/UtxoModeIntro";
 import TokenDetailPage, {
   TokenDetailTab,
 } from "@/ui/popup/kcc20/TokenDetailPage";
@@ -186,6 +188,8 @@ const router = createMemoryRouter(
         { path: "/dashboard-home", element: <Dashboard /> },
         { path: "/manage-assets", element: <ManageAssets /> },
         { path: "/asset-select", element: <AssetSelect /> },
+        { path: "/settings", element: <Settings /> },
+        { path: "/utxo-mode-intro", element: <UtxoModeIntro /> },
         { path: "*", element: <Landed /> },
       ],
     },

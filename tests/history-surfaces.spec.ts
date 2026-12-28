@@ -561,3 +561,84 @@ test("kas: an open sheet follows its record through a refresh", async ({
   await expect(dialog).not.toContainText("Pending");
   expect(errors).toEqual([]);
 });
+
+test("kas: what this wallet combined reads Combined UTXOs, with its fee", async ({
+  page,
+}) => {
+  const errors = await open(page, "/kas", "state=combine");
+  const cell = (row: number, at: string) => rowsOf(page).nth(row).locator(at);
+  for (const [row, amount] of [
+    [1, "500.00 KAS"],
+    [2, "100.002742 KAS"],
+  ] as const) {
+    await expect(cell(row, ".col-start-1.row-start-1")).toHaveText(
+      "Combined UTXOs",
+    );
+    await expect(cell(row, ".col-start-2.row-start-1")).toHaveText(amount);
+    await expect(cell(row, ".col-start-2.row-start-2")).toHaveText(
+      "Fee 0.002742 KAS",
+    );
+  }
+  // its neighbours are what they were
+  await expect(cell(0, ".col-start-1.row-start-1")).toHaveText(/^Sent to /);
+  await expect(cell(4, ".col-start-1.row-start-1")).toHaveText("Sent");
+
+  // the sheet of the one the chain data calls received
+  await rowsOf(page).nth(1).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("500");
+  await expect(dialog).not.toContainText("Received");
+  // read once, not at every render
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { __combineReads: number }).__combineReads,
+    ),
+  ).toBeLessThanOrEqual(2);
+  expect(errors).toEqual([]);
+});
+
+test("kas: combine records that cannot be read: the rows show, and the warning names no address", async ({
+  page,
+}) => {
+  const warnings: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "warning") warnings.push(message.text());
+  });
+  const errors = await open(page, "/kas", "state=combine-unreadable");
+  await expect(rowsOf(page).first()).toBeVisible();
+  await expect
+    .poll(() => warnings.filter((text) => text.includes("the combines")))
+    .toEqual(["Could not read the combines Error: no records of [ADDRESS]"]);
+  expect(errors).toEqual([]);
+});
+
+test("kas: a combine recorded after its row is on screen renames it", async ({
+  page,
+}) => {
+  const errors = await open(page, "/kas", "state=combine-late");
+  const call = (name: string) =>
+    page.evaluate(
+      (n) => (window as unknown as Record<string, () => unknown>)[n](),
+      name,
+    );
+  const title = (row: number) =>
+    rowsOf(page).nth(row).locator(".col-start-1.row-start-1");
+  // what the chain data calls the two
+  await expect(title(1)).toHaveText(/^Received/);
+  await expect(page.getByText("Combined UTXOs")).toHaveCount(0);
+  expect(await call("__combineWatchers")).toBe(1);
+
+  // the full tab stores its records; the newest transaction stays the same one
+  await call("__recordCombines");
+  await expect(title(1)).toHaveText("Combined UTXOs");
+  await expect(title(2)).toHaveText("Combined UTXOs");
+  await expect(title(0)).toHaveText(/^Sent to /);
+
+  await page.evaluate(() =>
+    (
+      window as unknown as { __harnessNavigate: (to: string) => void }
+    ).__harnessNavigate("/krc20/KASPY"),
+  );
+  await expect.poll(() => call("__combineWatchers")).toBe(0);
+  expect(errors).toEqual([]);
+});

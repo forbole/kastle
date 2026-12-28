@@ -6,7 +6,8 @@ import init, { PrivateKey, payToAddressScript } from "@/wasm/core/kaspa";
 import type { IUtxoEntry, Transaction } from "@/wasm/core/kaspa";
 import {
   assertSignerOwnsAddress,
-  planConsolidationRound,
+  outpointKey,
+  planCombine,
   runConsolidation,
   SignerMismatchError,
   SignerUnavailableError,
@@ -54,9 +55,9 @@ const keysAt = (index: number) => {
   return { derivations, firstPublicKey };
 };
 
-// 81 × 2.0604 KAS on `address`: one sweep of 80 inputs at the default size.
+// 80 × 2.0604 KAS on `address`: one combine transaction at the default size.
 const entriesOn = (address: string) =>
-  Array.from({ length: 81 }, (_, i) => ({
+  Array.from({ length: 80 }, (_, i) => ({
     address,
     outpoint: {
       transactionId: (i + 1).toString(16).padStart(64, "0"),
@@ -67,6 +68,16 @@ const entriesOn = (address: string) =>
     blockDaaScore: 1_000n,
     isCoinbase: false,
   })) as unknown as IUtxoEntry[];
+const planAll = (address: string) => {
+  const entries = entriesOn(address);
+  return planCombine({
+    entries,
+    selected: entries.map((entry) => outpointKey(entry.outpoint)),
+    accountAddresses: [address],
+    changeAddress: address,
+    networkId: "mainnet",
+  });
+};
 
 // The account as the popup's signer hook exposes it, counted; keeps every
 // transaction it signed.
@@ -112,24 +123,20 @@ test.describe("resolveIsLegacy", () => {
     );
     expect(isLegacy).toBe(true);
 
-    const { plan } = await planConsolidationRound({
-      entries: entriesOn(recordAddress),
-      changeAddress: recordAddress,
-      networkId: "mainnet",
-    });
-    expect(plan?.transactions).toHaveLength(1);
+    const plan = await planAll(recordAddress);
+    expect(plan.transactions).toHaveLength(1);
     // The flag's key (the pre-fix selection, with no ownership guard, as in
     // 2.63.0) leaves every input of the 80-input chunk unsigned.
     const byFlag = await accountFor(false, 1).signTx(
-      plan!.transactions[0].transaction,
+      plan.transactions[0].transaction,
     );
     const unsignedInputs = byFlag.inputs.filter(
       (input) => !input.signatureScript?.length,
     ).length;
     expect(unsignedInputs).toBe(80);
     const { calls, signed, signer, rpc } = counted(accountFor(isLegacy, 1));
-    const result = await runConsolidation(plan!.transactions, signer, rpc, {
-      ownerAddress: plan!.ownerAddress,
+    const result = await runConsolidation(plan.transactions, signer, rpc, {
+      ownerAddress: plan.ownerAddress,
     });
     expect(result.submitted).toBe(1);
     expect(result.rejected).toBe(0);
@@ -158,15 +165,11 @@ test.describe("resolveIsLegacy", () => {
       expect(isLegacy).toBe(flag);
       expect(derivations).toEqual([flag, !flag]);
 
-      const { plan } = await planConsolidationRound({
-        entries: entriesOn(recordAddress),
-        changeAddress: recordAddress,
-        networkId: "mainnet",
-      });
+      const plan = await planAll(recordAddress);
       const { calls, signer, rpc } = counted(accountFor(isLegacy, 1));
       await expect(
-        runConsolidation(plan!.transactions, signer, rpc, {
-          ownerAddress: plan!.ownerAddress,
+        runConsolidation(plan.transactions, signer, rpc, {
+          ownerAddress: plan.ownerAddress,
         }),
       ).rejects.toBeInstanceOf(SignerMismatchError);
       expect(calls.getAddress).toBe(1);

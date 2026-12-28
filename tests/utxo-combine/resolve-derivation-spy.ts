@@ -9,6 +9,6 @@ export * from "../../lib/wallet/resolve-derivation";
 export const resolveAccountIsLegacy: typeof real.resolveAccountIsLegacy = (
   ...args
 ) =>
-  getState().preFix
+  getState().isPreFix
     ? Promise.resolve(args[3])
     : real.resolveAccountIsLegacy(...args);

@@ -47,7 +47,7 @@ export class KaspaRocketTxFormatError extends Error {
  * A plan spending more covenant inputs than KaspaRocket takes in one
  * transaction: a sell of a holding split across too many token cells. Its
  * message is the user's copy, shown as is on the swap screen; the wallet has
- * no way to merge cells (Optimize funds leaves covenant coins alone).
+ * no way to merge cells (Combine UTXOs leaves covenant coins alone).
  */
 export class KaspaRocketTooManyCellsError extends KaspaRocketTxFormatError {
   constructor(public readonly cells: number) {
