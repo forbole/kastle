@@ -51,7 +51,7 @@ export default function DotkAsset() {
   const { networkId } = useRpcClientStateful();
   const { lookup, isLoading, error } = useDotkName(name);
   const { account, wallet } = useWalletManager();
-  const { isDotkEnabled } = useFeatureFlags();
+  const { isDotkReadsEnabled, isDotkWritesEnabled } = useFeatureFlags();
 
   const explorer =
     explorerAddressLinks[networkId ?? NetworkType.Mainnet] ?? undefined;
@@ -61,10 +61,11 @@ export default function DotkAsset() {
     (lookup?.kind === "pending" ? lookup.deedAddress : undefined);
   const records = resolved?.records ?? {};
   const isLedger = wallet?.type === "ledger";
-  const canTransfer =
-    isDotkEnabled &&
+  const isOwner =
     !!resolved?.address &&
-    resolved.address === account?.address;
+    !!account?.address &&
+    resolved.address === account.address;
+  const canTransfer = isDotkReadsEnabled && isDotkWritesEnabled && isOwner;
   const toDashboard = () => navigate("/dashboard");
 
   // Not-found is not "free": a failed or unanswered lookup says so rather than
@@ -156,6 +157,11 @@ export default function DotkAsset() {
           <span className="w-full text-center text-xs text-daintree-400">
             Ledger can’t sign covenant (version 1) transactions, so .k names
             can’t be transferred from it.
+          </span>
+        )}
+        {isDotkReadsEnabled && isOwner && !isDotkWritesEnabled && (
+          <span className="w-full text-center text-xs text-daintree-400">
+            Transferring .k names is paused while dotK migrates to v2.
           </span>
         )}
       </div>

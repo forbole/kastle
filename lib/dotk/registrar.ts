@@ -4,6 +4,7 @@ import type { IWallet } from "@/lib/wallet/wallet-interface";
 import { getDotk } from "@/lib/dotk/client";
 import { makeTxNode } from "@/lib/dotk/node";
 import { makeDotkSigner } from "@/lib/dotk/signer";
+import { assertDotkWritesEnabled } from "@/lib/dotk/writes-gate";
 
 // One Registrar per operation: its spent/held/doubtful sets are in-memory and a
 // timed-out commit poisons the gap for that instance.
@@ -18,6 +19,7 @@ export function makeRegistrar({
   walletSigner: Pick<IWallet, "signTx">;
   address: string;
 }) {
+  assertDotkWritesEnabled();
   const dotk = getDotk(networkId);
   return new Registrar({
     dotk,

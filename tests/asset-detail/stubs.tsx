@@ -6,7 +6,8 @@
 //   walletLoading=1  wallet settings have not loaded: no wallet yet
 //   kas0=1        the KAS balance is 0
 //   notOwner=1    someone else owns the .k name
-//   dotkOff=1     the dotK feature flag is off
+//   dotkOff=1     both dotK feature flags are off
+//   writesOff=1   only the dotK writes flag is off
 //   spendable0=1  the KCC-20 token has nothing spendable
 //   erc20Zero=1   the ERC-20 balance is "0.0"; erc20None=1 it has no balance
 //   erc20=1       the dashboard lists one ERC-20 row (WKAS on Kasplex L2)
@@ -34,6 +35,7 @@ const walletLoading = query.has("walletLoading");
 const kas0 = query.has("kas0");
 const notOwner = query.has("notOwner");
 const dotkOff = query.has("dotkOff");
+const writesOff = query.has("writesOff");
 const spendable0 = query.has("spendable0");
 const erc20Zero = query.has("erc20Zero");
 const erc20None = query.has("erc20None");
@@ -159,7 +161,11 @@ export function useRpcClientStateful() {
   return { rpcClient: {}, networkId: "mainnet" };
 }
 export function useFeatureFlags() {
-  return { isKcc20Enabled: true, isDotkEnabled: !dotkOff };
+  return {
+    isKcc20Enabled: true,
+    isDotkReadsEnabled: !dotkOff,
+    isDotkWritesEnabled: !dotkOff && !writesOff,
+  };
 }
 let settings: Record<string, unknown> = {
   currency: "USD",
