@@ -44,6 +44,7 @@ export default function Erc721TransferDetails({
     register,
     watch,
     setValue,
+    trigger,
     formState: { isValid, errors, validatingFields },
   } = useFormContext<Erc721TransferFormData>();
   const { userInput, address } = watch();
@@ -66,8 +67,8 @@ export default function Erc721TransferDetails({
   const { data: estimatedFee } = useFeeEstimate(chainId, payload);
   const feeInKas = formatToken(parseFloat(formatEther(estimatedFee ?? 0n)));
 
-  const { data: kasBalanceData } = useEvmKasBalance(chainId) ?? 0;
-  const currentBalance = kasBalanceData?.rawBalance ?? 0n;
+  // Undefined while unknown, which is not a balance of 0.
+  const currentBalance = useEvmKasBalance(chainId).data?.rawBalance;
 
   const onClose = () => navigate("/dashboard");
 
@@ -75,7 +76,11 @@ export default function Erc721TransferDetails({
     const genericErrorMessage = "Invalid address";
     if (!value) return false;
 
-    if (estimatedFee && currentBalance < estimatedFee) {
+    if (
+      estimatedFee &&
+      currentBalance !== undefined &&
+      currentBalance < estimatedFee
+    ) {
       return "Oh, you don’t have enough funds";
     }
 
@@ -104,6 +109,11 @@ export default function Erc721TransferDetails({
       setValue("address", undefined, { shouldValidate: true });
     }
   }, [userInput]);
+
+  // onChange validation only sees the balance and fee known at the last edit.
+  useEffect(() => {
+    if (userInput) void trigger("userInput");
+  }, [currentBalance, estimatedFee, trigger, userInput]);
 
   const showName = textEllipsis(data?.metadata?.name ?? "Empty Name", 15);
 

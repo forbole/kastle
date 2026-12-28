@@ -81,7 +81,15 @@ export default function Erc721TransferHotWalletConfirm({
     transport: http(),
   });
   const onConfirm = async () => {
-    if (isSigning || !payload || !sender || !signer) return;
+    if (
+      isSigning ||
+      !payload ||
+      !sender ||
+      !signer ||
+      estimatedFee === undefined ||
+      balanceData === undefined
+    )
+      return;
     setIsSigning(true);
 
     try {
@@ -167,7 +175,15 @@ export default function Erc721TransferHotWalletConfirm({
         <button
           onClick={onConfirm}
           className="mt-auto flex w-full items-center justify-center gap-2 rounded-full bg-icy-blue-400 py-4 text-base font-medium text-white transition-colors hover:bg-icy-blue-600 disabled:cursor-not-allowed disabled:bg-icy-blue-800"
-          disabled={isSigning || isInsufficientFunds || !!estimatedFeeError}
+          // Either undefined means the funds check above did not run: the
+          // estimate is still in flight, or the balance was never read.
+          disabled={
+            isSigning ||
+            isInsufficientFunds ||
+            !!estimatedFeeError ||
+            estimatedFee === undefined ||
+            balanceData === undefined
+          }
         >
           Confirm
         </button>
