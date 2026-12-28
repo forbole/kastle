@@ -202,8 +202,12 @@ const BridgeRoute = ({ children = <Bridge /> }: { children?: ReactNode }) => {
 };
 
 const DotkRoute = () => {
-  const { isDotkEnabled } = useFeatureFlags();
-  return isDotkEnabled ? <DotkAsset /> : <Navigate to="/dashboard" replace />;
+  const { isDotkReadsEnabled } = useFeatureFlags();
+  return isDotkReadsEnabled ? (
+    <DotkAsset />
+  ) : (
+    <Navigate to="/dashboard" replace />
+  );
 };
 
 const Kcc20Route = ({

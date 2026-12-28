@@ -9,6 +9,12 @@ type FeatureFlags = Record<string, string | boolean> | undefined;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// Every value the hook pushed into the dotK writes gate, in order.
+const writesGate: boolean[] = [];
+test.beforeEach(() => {
+  writesGate.length = 0;
+});
+
 /**
  * The hook's import chain (provider -> lib/utils -> SettingsContext) reaches
  * .svg assets Node can't load, so evaluate the real source with its two
@@ -44,6 +50,9 @@ function loadFeatureFlagsModule(
     "@/lib/kasseal/local-opt-in": { kassealLocalOptIn: () => kassealOptIn },
     // Reads the proxy token from `import.meta.env`, which CommonJS cannot hold.
     "@/lib/kasparocket/config": { rocketConfigured: () => rocketToken },
+    "@/lib/dotk/writes-gate": {
+      setDotkWritesEnabled: (enabled: boolean) => writesGate.push(enabled),
+    },
   };
   const module = { exports: {} as FeatureFlagsModule };
   new Function("require", "module", "exports", "setTimeout", outputText)(
@@ -199,21 +208,52 @@ test.describe("useFeatureFlags", () => {
     });
   });
 
-  test("dotK kill switch: default-on, explicit false disables only dotK", () => {
+  test("dotK reads kill switch: default-on, explicit false disables only dotK reads", () => {
     expect(renderFeatureFlags(undefined)).toMatchObject({
-      isDotkEnabled: true,
+      isDotkReadsEnabled: true,
     });
-    expect(renderFeatureFlags({})).toMatchObject({ isDotkEnabled: true });
-    expect(renderFeatureFlags({ dotk_enabled_extension: false })).toMatchObject(
-      {
-        isDotkEnabled: false,
-        isSwapEnabled: true,
-        isBridgeEnabled: true,
-      },
-    );
+    expect(renderFeatureFlags({})).toMatchObject({ isDotkReadsEnabled: true });
     expect(
-      renderFeatureFlags({ dotk_enabled_extension: "false" }),
-    ).toMatchObject({ isDotkEnabled: false });
+      renderFeatureFlags({ dotk_reads_enabled_extension: false }),
+    ).toMatchObject({
+      isDotkReadsEnabled: false,
+      isSwapEnabled: true,
+      isBridgeEnabled: true,
+    });
+    expect(
+      renderFeatureFlags({ dotk_reads_enabled_extension: "false" }),
+    ).toMatchObject({ isDotkReadsEnabled: false });
+  });
+
+  test("dotK writes: off unless the flag is exactly true, reads unaffected", () => {
+    for (const flags of <FeatureFlags[]>[
+      {},
+      undefined,
+      { dotk_writes_enabled_extension: false },
+      { dotk_writes_enabled_extension: "true" },
+    ]) {
+      writesGate.length = 0; // only this render's pushes count
+      expect(renderFeatureFlags(flags)).toMatchObject({
+        isDotkWritesEnabled: false,
+        isDotkReadsEnabled: true,
+      });
+      expect(writesGate.at(-1)).toBe(false);
+    }
+    writesGate.length = 0;
+    expect(
+      renderFeatureFlags({ dotk_writes_enabled_extension: true }),
+    ).toMatchObject({ isDotkWritesEnabled: true, isDotkReadsEnabled: true });
+    expect(writesGate.at(-1)).toBe(true);
+  });
+
+  test("dotK writes gate follows a live flag flip", () => {
+    const flags = mountProductionFeatureFlags();
+    expect(writesGate.at(-1)).toBe(false);
+    flags.deliver({ dotk_writes_enabled_extension: true });
+    expect(writesGate.at(-1)).toBe(true);
+    flags.deliver({ dotk_writes_enabled_extension: false });
+    expect(writesGate.at(-1)).toBe(false);
+    expect(flags.render()).toMatchObject({ isDotkWritesEnabled: false });
   });
 
   test("inactive flags, omitted from the /decide v3 map, stay enabled", () => {

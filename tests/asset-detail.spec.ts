@@ -384,6 +384,33 @@ test("dotK, a Ledger owner: the notice is in the body", async ({ page }) => {
   await expect(bottomSlot(page)).toHaveCount(0);
 });
 
+test("dotK, writes frozen: the owner sees the paused notice, no Send", async ({
+  page,
+}) => {
+  const paused = page
+    .locator("#popup > div > .overflow-y-auto")
+    .getByText("Transferring .k names is paused while dotK migrates to v2.");
+
+  await open(page, "/dotk/alice.k", "&writesOff=1");
+  await expect(paused).toBeVisible();
+  await expect(sendButton(page, "alice.k")).toHaveCount(0);
+  await expect(bottomSlot(page)).toHaveCount(0);
+  // Reads stay: the detail rows still render.
+  await expect(page.getByText("Deed address")).toBeVisible();
+
+  await open(page, "/dotk/alice.k", "&writesOff=1&notOwner=1");
+  await expect(page.getByText("Deed address")).toBeVisible();
+  await expect(paused).toHaveCount(0);
+});
+
+test("dotK, writes open: the owner sees Send, no paused notice", async ({
+  page,
+}) => {
+  await open(page, "/dotk/alice.k");
+  await expect(sendButton(page, "alice.k")).toBeVisible();
+  await expect(page.getByText(/is paused while dotK migrates/)).toHaveCount(0);
+});
+
 test("KCC-20, lookup unresolved: no detail page, then the error", async ({
   page,
 }) => {

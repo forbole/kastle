@@ -26,12 +26,12 @@ export default function Names() {
     error: insError,
   } = useInsDomainsByAddress(evmAddress);
 
-  const { isDotkEnabled } = useFeatureFlags();
+  const { isDotkReadsEnabled } = useFeatureFlags();
   const {
     names: dotkNames,
     isLoading: isDotkLoading,
     error: dotkError,
-  } = useDotkNames(account?.address, isDotkEnabled);
+  } = useDotkNames(account?.address, isDotkReadsEnabled);
 
   const pagination = knsData && knsData[knsSize - 1]?.data?.pagination;
   const hasNextPage =

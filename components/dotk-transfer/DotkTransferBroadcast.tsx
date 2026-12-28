@@ -4,6 +4,10 @@ import { useFormContext } from "react-hook-form";
 import Header from "@/components/GeneralHeader.tsx";
 import carriageImage from "@/assets/images/carriage.png";
 import useRecentAddresses from "@/hooks/useRecentAddresses.ts";
+import {
+  areDotkWritesEnabled,
+  DOTK_WRITES_FROZEN_MESSAGE,
+} from "@/lib/dotk/writes-gate";
 import type {
   DotkTransferFormData,
   DotkTransferPlan,
@@ -28,6 +32,12 @@ export default function DotkTransferBroadcast({
   const { address, domain } = watch();
 
   const broadcastOperation = async () => {
+    // The flag can flip after the plan was made.
+    if (!areDotkWritesEnabled()) {
+      onFail(DOTK_WRITES_FROZEN_MESSAGE);
+      return;
+    }
+
     try {
       // The plan already carries the recipient; the form address is only for
       // the recent-addresses list.

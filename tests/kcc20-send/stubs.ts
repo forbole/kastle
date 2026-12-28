@@ -133,7 +133,11 @@ export function useKaspaBalance() {
 // kcc20=off flips the KCC-20 kill switch.
 export function useFeatureFlags() {
   const kcc20 = new URLSearchParams(location.search).get("kcc20") !== "off";
-  return { isKcc20Enabled: kcc20, isDotkEnabled: false };
+  return {
+    isKcc20Enabled: kcc20,
+    isDotkReadsEnabled: false,
+    isDotkWritesEnabled: false,
+  };
 }
 export function useRecentAddresses() {
   return {
