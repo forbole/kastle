@@ -50,18 +50,20 @@ export default function DotkTransfer() {
     setStep(steps[steps.indexOf(step) - 1]);
   };
 
+  // Past confirm the transfer may already be sent: a flag flip must not hide its
+  // result. DotkTransferBroadcast re-checks the writes gate before it submits.
+  const isBeforeBroadcast = step === "details" || step === "confirm";
+  const isReadsRefused = isBeforeBroadcast && !isDotkReadsEnabled;
+  const isWritesRefused = isBeforeBroadcast && !isDotkWritesEnabled;
+
   // Covenant txs are version 1, which the Ledger signer refuses outright.
-  if (
-    !isDotkReadsEnabled ||
-    !isDotkWritesEnabled ||
-    wallet?.type === "ledger"
-  ) {
+  if (isReadsRefused || isWritesRefused || wallet?.type === "ledger") {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 p-4 text-center text-white">
         <span className="text-sm text-daintree-400">
-          {!isDotkReadsEnabled
+          {isReadsRefused
             ? "Transferring .k names is unavailable right now."
-            : !isDotkWritesEnabled
+            : isWritesRefused
               ? "Transferring .k names is paused while dotK migrates to v2. Your names stay in your wallet."
               : "Ledger doesn’t support .k transfers: covenant transactions (version 1) can’t be signed on the device."}
         </span>

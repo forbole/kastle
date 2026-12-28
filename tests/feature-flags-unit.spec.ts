@@ -11,6 +11,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // Every value the hook pushed into the dotK writes gate, in order.
 const writesGate: boolean[] = [];
+test.beforeEach(() => {
+  writesGate.length = 0;
+});
 
 /**
  * The hook's import chain (provider -> lib/utils -> SettingsContext) reaches
@@ -229,12 +232,14 @@ test.describe("useFeatureFlags", () => {
       { dotk_writes_enabled_extension: false },
       { dotk_writes_enabled_extension: "true" },
     ]) {
+      writesGate.length = 0; // only this render's pushes count
       expect(renderFeatureFlags(flags)).toMatchObject({
         isDotkWritesEnabled: false,
         isDotkReadsEnabled: true,
       });
       expect(writesGate.at(-1)).toBe(false);
     }
+    writesGate.length = 0;
     expect(
       renderFeatureFlags({ dotk_writes_enabled_extension: true }),
     ).toMatchObject({ isDotkWritesEnabled: true, isDotkReadsEnabled: true });
