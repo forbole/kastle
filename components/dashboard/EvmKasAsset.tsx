@@ -16,6 +16,8 @@ export default function EvmKasAsset({ chainId }: { chainId: `0x${string}` }) {
   const navigate = useNavigate();
   const kaspaPrice = useKaspaPrice();
   const { data } = useEvmKasBalance(chainId);
+  // No data: not read yet, or the RPC failed. Unknown is not 0.
+  const isUnknown = data === undefined;
   const balance = parseFloat(data?.balance ?? "0");
 
   const fiatKaspaPrice = kaspaPrice.kaspaPrice;
@@ -42,18 +44,30 @@ export default function EvmKasAsset({ chainId }: { chainId: `0x${string}` }) {
         <div className="flex items-start justify-between text-base text-white">
           <div className="flex flex-col gap-1">
             <span>{tokenSymbol}</span>
+            {settings?.isLegacyEvmAddressEnabled && (
+              <span className="text-xs text-daintree-400">
+                Legacy EVM address
+              </span>
+            )}
           </div>
-          <span>{showBalance ? formatTokenAmount(balance) : "*****"}</span>
+          <span>
+            {!showBalance
+              ? "*****"
+              : isUnknown
+                ? "—"
+                : formatTokenAmount(balance)}
+          </span>
         </div>
         <div className="flex items-center justify-between text-sm text-daintree-400">
           <span>
             {formatTokenPrice(tokenPriceCurrency, tokenPriceCurrencyCode)}
           </span>
           <span>
-            ≈{" "}
-            {showBalance
-              ? formatHoldingUsd(totalBalanceCurrency, currencyCode)
-              : `${symbolForCurrencyCode(currencyCode)}*****`}
+            {!showBalance
+              ? `≈ ${symbolForCurrencyCode(currencyCode)}*****`
+              : isUnknown
+                ? "—"
+                : `≈ ${formatHoldingUsd(totalBalanceCurrency, currencyCode)}`}
           </span>
         </div>
       </div>

@@ -139,6 +139,31 @@ test("L1 build fails: Copy logs carries the thrown reason and cause, scrubbed", 
   expect(errors).toEqual([]);
 });
 
+/** Kaspa -> Kasplex, then flip: Kasplex KAS -> Kaspa (Kurve exit). */
+async function pickKurveExit(page: Page) {
+  await page.getByRole("button", { name: "iKAS" }).click();
+  await page.getByRole("button", { name: "Kasplex", exact: true }).click();
+  await page.getByRole("button", { name: "Token Chain KAS" }).click();
+  // the pick closes the sheet itself; Escape guards against it staying open
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await page.getByRole("button", { name: "Flip" }).click();
+}
+
+// The minimum and funds checks need the balance: without it they do not run,
+// so an exit below Kurve's minimum must not be confirmable.
+test("L2 balance unknown: an exit cannot be confirmed", async ({ page }) => {
+  const errors = await open(page, "node&l2=unknown");
+  await pickKurveExit(page);
+  for (const amount of ["1", "20"]) {
+    await page.locator("input").first().fill(amount);
+    // Long enough for the quote to land, which is what enables the button.
+    await page.waitForTimeout(700);
+    await expect(confirm(page), `amount ${amount}`).toBeDisabled();
+  }
+  expect(errors).toEqual([]);
+});
+
 test("EVM leg fails: Copy logs carries the node's JSON-RPC code", async ({
   page,
 }) => {
@@ -166,14 +191,7 @@ test("EVM leg fails: Copy logs carries the node's JSON-RPC code", async ({
     });
   });
   const errors = await open(page, "node");
-  // Kaspa -> Kasplex, then flip: Kasplex KAS -> Kaspa (Kurve exit)
-  await page.getByRole("button", { name: "iKAS" }).click();
-  await page.getByRole("button", { name: "Kasplex", exact: true }).click();
-  await page.getByRole("button", { name: "Token Chain KAS" }).click();
-  // the pick closes the sheet itself; Escape guards against it staying open
-  await page.keyboard.press("Escape");
-  await expect(page.locator("dialog[open]")).toHaveCount(0);
-  await page.getByRole("button", { name: "Flip" }).click();
+  await pickKurveExit(page);
   await submit(page, "20");
   expect(methods).toEqual(["eth_estimateGas"]);
   const report = await copied(page);
