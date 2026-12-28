@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.65.0](https://github.com/forbole/kastle/compare/v2.64.2...v2.65.0) (2026-12-28)
+
+
+### Features
+
+* **dotk:** freeze dotK writes and split dotK flag into read and write ([#533](https://github.com/forbole/kastle/issues/533)) ([6dd603e](https://github.com/forbole/kastle/commit/6dd603ea630431a249da439ea3695544c6636da1))
+* UTXO combining screens in ui/ (pure UI) ([#523](https://github.com/forbole/kastle/issues/523)) ([c1d6a1c](https://github.com/forbole/kastle/commit/c1d6a1c1d1e6892419b42662fc3de11c8646fa31))
+* **utxo:** wire UTXO combining to wallet logic and retire Optimize funds ([#531](https://github.com/forbole/kastle/issues/531)) ([5489d46](https://github.com/forbole/kastle/commit/5489d46524d1286da0b0f8194c2a63fdca59b662))
+
+
+### Bug Fixes
+
+* **dotk:** re-check the write gate at node submission and keep the frozen copy clean ([#534](https://github.com/forbole/kastle/issues/534)) ([e66e8fc](https://github.com/forbole/kastle/commit/e66e8fc65c84e69f4c21bc7d1806d08da32c38e5))
+* **evm:** an unknown L2 balance is not shown or cached as 0 ([#532](https://github.com/forbole/kastle/issues/532)) ([7fffcd8](https://github.com/forbole/kastle/commit/7fffcd8e2c28041c7f65ee46c095f93b3af3f757))
+
 ## [2.64.2](https://github.com/forbole/kastle/compare/v2.64.1...v2.64.2) (2026-12-23)
 
 
