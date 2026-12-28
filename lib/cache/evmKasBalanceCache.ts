@@ -32,8 +32,9 @@ const writes = new Map<string, number>();
 
 /**
  * Cache for EVM KAS balance per chain, keyed by `networkId:evmAddress`.
- * Written by useEvmKasBalance (multi-chain hook); read (but never written)
- * by useEvmKasBalanceByAddress (single-chain hook).
+ * Read and written by useEvmKasBalance (multi-chain hook) and
+ * useEvmKasBalanceByAddress (single-chain hook). `networkId` is the network the
+ * chains belong to: consumers sum all the chains of an entry.
  */
 export const evmKasBalanceCache = {
   async load(key: string): Promise<void> {

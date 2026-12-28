@@ -44,6 +44,7 @@ export default function Erc721TransferDetails({
     register,
     watch,
     setValue,
+    trigger,
     formState: { isValid, errors, validatingFields },
   } = useFormContext<Erc721TransferFormData>();
   const { userInput, address } = watch();
@@ -108,6 +109,11 @@ export default function Erc721TransferDetails({
       setValue("address", undefined, { shouldValidate: true });
     }
   }, [userInput]);
+
+  // onChange validation only sees the balance and fee known at the last edit.
+  useEffect(() => {
+    if (userInput) void trigger("userInput");
+  }, [currentBalance, estimatedFee, trigger, userInput]);
 
   const showName = textEllipsis(data?.metadata?.name ?? "Empty Name", 15);
 

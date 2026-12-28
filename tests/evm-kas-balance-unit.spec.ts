@@ -20,6 +20,8 @@ type Stubs = {
     };
     /** While set, a storage read waits for it, then reads what is stored by then. */
     storageRead?: Promise<void>;
+    /** While set, a storage write rejects. */
+    storageFull?: boolean;
   };
   store: Map<string, unknown>;
 };
@@ -38,7 +40,9 @@ let openPage: () => Promise<Bundle>;
 
 const KASPLEX = "0x28c64"; // 167012
 const IGRA = "0x97b4"; // 38836
+const IGRA_MAINNET = "0x97b1"; // 38833
 const HOSTS: Record<string, string> = {
+  "rpc.igralabs.com:8545": IGRA_MAINNET,
   "rpc.kasplextest.xyz": KASPLEX,
   "galleon-testnet.igralabs.com:8545": IGRA,
 };
@@ -77,7 +81,10 @@ const STUBS: [RegExp, string][] = [
          if (h.storageRead) await h.storageRead;
          return keys.map((key) => ({ key, value: store.get(key) ?? null }));
        },
-       setItem: async (k, v) => void store.set(k, v),
+       setItem: async (k, v) => {
+         if (h.storageFull) throw new Error("QuotaExceededError");
+         store.set(k, v);
+       },
        removeItems: async (keys) => keys.forEach((k) => store.delete(k)),
      };`,
   ],
@@ -167,6 +174,7 @@ test.beforeEach(() => {
   b.store.clear();
   b.h.settings = { networkId: "testnet-10", hideBalances: false };
   b.h.storageRead = undefined;
+  b.h.storageFull = false;
   // The SWR cache and the balance mirror outlive a test: one address each.
   b.h.address = nextAddress();
   console.error = (...args) => void logged.push(args.map(String).join(" "));
@@ -439,6 +447,31 @@ test.describe("useEvmKasBalances", () => {
     expect([...b.store.values()]).toEqual([]);
   });
 
+  test("a cache write that fails is logged: the balances are still published", async () => {
+    b.h.storageFull = true;
+    rpc = { [KASPLEX]: "2", [IGRA]: "9.916" };
+    const r = await renderBalances();
+    await until(() => Object.keys(r.balances() ?? {}).length === 2);
+    await until(() => !r.current().isValidating);
+    await r.unmount();
+
+    expect(r.balances()).toEqual({
+      [KASPLEX]: ["2", "2000000000000000000"],
+      [IGRA]: ["9.916", "9916000000000000000"],
+    });
+    expect(String(r.current().error)).toBe("undefined");
+    // A rejection nobody handled would fail the test on its own.
+    expect([...logged].sort()).toEqual(
+      [KASPLEX, IGRA]
+        .map(
+          (id) =>
+            `Error caching balance for chain ${id}: Error: QuotaExceededError`,
+        )
+        .sort(),
+    );
+    expect(b.store.size).toBe(0);
+  });
+
   test("(c) a real 0 is a balance: returned and cached over the old value", async () => {
     seed({ [IGRA]: "9.916" });
     rpc = { [KASPLEX]: "down", [IGRA]: "0" };
@@ -500,16 +533,130 @@ test.describe("useEvmKasBalances", () => {
 });
 
 test.describe("useEvmKasBalanceByAddress (single chain)", () => {
-  const renderOne = () =>
-    renderHook(() => b.useEvmKasBalanceByAddress(b.h.address, IGRA));
+  const renderOne = (chainId: `0x${string}` = IGRA) =>
+    renderHook(() => b.useEvmKasBalanceByAddress(b.h.address, chainId));
+  /** The extension opened again: nothing in memory, the same storage. */
+  const reopen = async () => {
+    const { settings, address } = b.h;
+    b = await openPage();
+    Object.assign(b.h, { settings, address });
+  };
 
-  test("returns the live balance and never writes the shared cache", async () => {
+  test("returns the live balance, fresh, and stores it beside the other chain's", async () => {
+    seed({ [KASPLEX]: "1.5" });
     rpc = { [IGRA]: "9.916" };
     const r = await renderOne();
     await until(() => r.current().data !== undefined);
     await r.unmount();
     expect(plain(r.current().data)).toEqual(["9.916", "9916000000000000000"]);
-    expect(b.store.size).toBe(0);
+    expect(r.current().isFresh).toBe(true);
+    expect(stored()).toEqual({ [KASPLEX]: "1.5", [IGRA]: "9.916" });
+  });
+
+  test("a later view whose read fails shows what the last one stored, not fresh", async () => {
+    rpc = { [IGRA]: "9.916" };
+    const first = await renderOne();
+    await until(() => first.current().data !== undefined);
+    await first.unmount();
+
+    await reopen();
+    rpc = { [IGRA]: "down" };
+    const r = await renderOne();
+    await until(() => r.current().error !== undefined);
+    expect(plain(r.current().data)).toEqual(["9.916", "9916000000000000000"]);
+    expect(r.current().isFresh).toBe(false);
+    await r.unmount();
+  });
+
+  test("fresh follows the latest read: not after a failure, again after an answer", async () => {
+    rpc = { [IGRA]: "9.916" };
+    const r = await renderOne();
+    const refetch = () =>
+      b.React.act(async () => void (await r.current().mutate()));
+    await until(() => r.current().isFresh);
+
+    rpc = { [IGRA]: "down" };
+    await refetch();
+    await until(() => r.current().error !== undefined);
+    expect(plain(r.current().data)).toEqual(["9.916", "9916000000000000000"]);
+    expect(r.current().isFresh).toBe(false);
+
+    rpc = { [IGRA]: "3" };
+    await refetch();
+    await until(() => r.current().isFresh);
+    expect(plain(r.current().data)).toEqual(["3", "3000000000000000000"]);
+    await r.unmount();
+  });
+
+  test("a cache write that fails is logged: the balance is still fresh", async () => {
+    b.h.storageFull = true;
+    rpc = { [IGRA]: "9.916" };
+    const r = await renderOne();
+    await until(() => r.current().isFresh);
+    await r.unmount();
+    expect(plain(r.current().data)).toEqual(["9.916", "9916000000000000000"]);
+    expect(logged).toEqual([
+      `Error caching balance for chain ${IGRA}: Error: QuotaExceededError`,
+    ]);
+  });
+
+  test("a mainnet chain read on testnet stays out of the testnet balances", async () => {
+    // INS reads Igra mainnet whichever network is selected.
+    rpc = { [KASPLEX]: "2", [IGRA]: "3", [IGRA_MAINNET]: "9.916" };
+    const one = await renderOne(IGRA_MAINNET);
+    await until(() => one.current().isFresh);
+    await one.unmount();
+    expect(
+      b.store.get(
+        `local:cache:evmKasBalance:v2:mainnet:${b.h.address}:${IGRA_MAINNET}`,
+      ),
+    ).toBe("9.916");
+
+    // Its consumers sum every chain they are given.
+    const all = await renderBalances();
+    await until(() => Object.keys(all.balances() ?? {}).length >= 2);
+    await until(() => !all.current().isValidating);
+    await all.unmount();
+    expect(Object.keys(all.balances()!).sort()).toEqual([KASPLEX, IGRA].sort());
+  });
+
+  test.describe("the address changes while its RPC hangs", () => {
+    const CACHED = ["3", "3000000000000000000"];
+
+    test("the new address's cached balance shows once it has loaded", async () => {
+      seed({ [IGRA]: "9.916" });
+      rpc = { [IGRA]: "hangs" };
+      const r = await renderOne();
+      await until(() => r.current().data !== undefined);
+
+      const next = nextAddress();
+      seed({ [IGRA]: "3" }, next);
+      b.h.address = next;
+      await r.rerender();
+      await until(() => r.current().data !== undefined);
+      expect(plain(r.current().data)).toEqual(CACHED);
+      expect(r.current().isFresh).toBe(false);
+      await r.unmount();
+    });
+
+    test("the old address's load landing last does not hide it", async () => {
+      seed({ [IGRA]: "9.916" });
+      rpc = { [IGRA]: "hangs" };
+      let finishRead!: () => void;
+      b.h.storageRead = new Promise((r) => (finishRead = r));
+      const r = await renderOne();
+
+      const next = nextAddress();
+      seed({ [IGRA]: "3" }, next);
+      b.h.storageRead = undefined;
+      b.h.address = next;
+      await r.rerender();
+      await until(() => r.current().data !== undefined);
+      finishRead();
+      await pause(50);
+      expect(plain(r.current().data)).toEqual(CACHED);
+      await r.unmount();
+    });
   });
 
   test("another address's balance never stands in for this one's", async () => {

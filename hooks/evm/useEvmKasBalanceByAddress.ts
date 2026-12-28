@@ -1,34 +1,56 @@
-import { ALL_SUPPORTED_EVM_L2_CHAINS } from "@/lib/layer2";
-import { http, createPublicClient, numberToHex, formatUnits } from "viem";
+import {
+  ALL_SUPPORTED_EVM_L2_CHAINS,
+  MAINNET_SUPPORTED_EVM_L2_CHAINS,
+} from "@/lib/layer2";
+import {
+  http,
+  createPublicClient,
+  numberToHex,
+  formatEther,
+  formatUnits,
+} from "viem";
 import useSWR from "swr";
 import { useEffect, useState } from "react";
-import { useSettings } from "@/hooks/useSettings";
 import { evmKasBalanceCache } from "@/lib/cache/evmKasBalanceCache";
 
 const REFRESH_MS = 10_000;
 
-/** One chain's balance, on either network. `data` is undefined while unknown. */
+/**
+ * One chain's balance, on either network. `data` is undefined while unknown, and
+ * may be the last known balance: `isFresh` is true only while it is what the
+ * chain answered to the latest read, never for a cached one or after a failure.
+ */
 export default function useEvmKasBalanceByAddress(
   address: `0x${string}` | undefined,
   chainId: `0x${string}`,
   decimals = 18,
 ) {
-  const [settings] = useSettings();
-  const [cacheReady, setCacheReady] = useState(false);
+  const [loadedKey, setLoadedKey] = useState<string>();
 
-  // This hook reads the same multi-chain cache entry written by useEvmKasBalances
-  // but never writes it.
-  const cacheKey = address
-    ? `${settings?.networkId ?? "mainnet"}:${address}`
-    : null;
+  // This hook shares its cache entries with useEvmKasBalances, whose consumers
+  // sum every chain of an entry. So the entry is the chain's own network's, not
+  // the selected one's: INS reads Igra mainnet on testnet too.
+  const network = MAINNET_SUPPORTED_EVM_L2_CHAINS.some(
+    (c) => numberToHex(c.id) === chainId,
+  )
+    ? "mainnet"
+    : "testnet-10";
+  const cacheKey = address ? `${network}:${address}` : null;
 
   useEffect(() => {
     if (!cacheKey) return;
-    evmKasBalanceCache.load(cacheKey).then(() => setCacheReady(true));
+    // A load that lands after the key changed must not replace the new key's.
+    let stale = false;
+    evmKasBalanceCache.load(cacheKey).then(() => {
+      if (!stale) setLoadedKey(cacheKey);
+    });
+    return () => {
+      stale = true;
+    };
   }, [cacheKey]);
 
   const fallbackData =
-    cacheReady && cacheKey
+    cacheKey && loadedKey === cacheKey
       ? evmKasBalanceCache.read(cacheKey)?.[chainId]
       : undefined;
 
@@ -48,13 +70,19 @@ export default function useEvmKasBalanceByAddress(
     const rawBalance = await client.getBalance({
       address,
     });
+    // Not awaited: the balance does not wait for storage, nor fail with it.
+    evmKasBalanceCache
+      .write(`${network}:${address}`, chainId, formatEther(rawBalance))
+      .catch((error) =>
+        console.error(`Error caching balance for chain ${chainId}:`, error),
+      );
     return {
       rawBalance,
       balance: formatUnits(rawBalance, decimals),
     };
   };
 
-  return useSWR(
+  const swr = useSWR(
     address ? `kasBalance:${chainId}-${address}` : null,
     address ? () => fetcher(address) : null,
     {
@@ -71,4 +99,12 @@ export default function useEvmKasBalanceByAddress(
       revalidateOnReconnect: false,
     },
   );
+
+  return {
+    ...swr,
+    // To SWR, fallbackData is not loaded data: isLoading stays true under it
+    // until the first read settles. A failed read leaves its error until one
+    // succeeds.
+    isFresh: swr.data !== undefined && !swr.isLoading && !swr.error,
+  };
 }

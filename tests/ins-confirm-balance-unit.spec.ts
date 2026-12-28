@@ -7,8 +7,8 @@ import { numberToHex, parseEther, toFunctionSelector } from "viem";
 // balance hooks, useFeeEstimate and SWR. Every RPC call is answered by the viem
 // stub below: eth_getBalance on Igra mainnet with window.__balance (it fails on
 // every other chain), and gas so that each transaction costs exactly 1 KAS, once
-// window.__gas settles if a test sets it. The signer only records what it would
-// have sent.
+// window.__gas settles if a test sets it. Browser storage is window.__stored. The
+// signer only records what it would have sent.
 
 const NAME = "alice.igra";
 const OWNER = "0x1111111111111111111111111111111111111111";
@@ -33,6 +33,7 @@ const STUBS: Record<string, string> = {
       },
       estimateFeesPerGas: async () => ({ maxFeePerGas: 10n ** 13n }),
       estimateGas: async () => {
+        window.__estimates++;
         await window.__gas;
         return 100000n;
       },
@@ -40,8 +41,9 @@ const STUBS: Record<string, string> = {
       waitForTransactionReceipt: async () => ({ status: "success" }),
     });`,
   "wxt/storage": `export const storage = {
-    getItems: async (keys) => keys.map((key) => ({ key, value: null })),
-    setItem: async () => {},
+    getItems: async (keys) =>
+      keys.map((key) => ({ key, value: window.__stored[key] ?? null })),
+    setItem: async (key, value) => void (window.__stored[key] = value),
   };`,
   "lib/ins/insRegistry": `export * from "@/lib/ins/insRegistry";
     export const lookupInsNameOnChain = async () => ({
@@ -137,29 +139,37 @@ type Win = {
   __network: string;
   __sent: string[];
   __asked: number[];
+  __estimates: number;
+  __stored: Stored;
   __balance: string | Promise<string>;
   __answer: (balance: string) => void;
   __gas?: Promise<void>;
   __releaseGas: () => void;
 };
 
-type Screen = { path: string; network: string; fee: string };
+type Stored = Record<string, string>;
+type Screen = { path: string; network: string; fee: string; stored?: Stored };
 
 /** Mounts the screen on its address step, eth_getBalance unanswered. */
-async function mount(page: Page, { path, network }: Omit<Screen, "fee">) {
+async function mount(
+  page: Page,
+  { path, network, stored = {} }: Omit<Screen, "fee">,
+) {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setContent('<div id="root"></div>');
   await page.evaluate(
-    ([path, network]) => {
+    ({ path, network, stored }) => {
       const w = window as unknown as Win;
       w.__path = path;
       w.__network = network;
       w.__sent = [];
       w.__asked = [];
+      w.__estimates = 0;
+      w.__stored = stored;
       w.__balance = new Promise((resolve) => (w.__answer = resolve));
     },
-    [path, network],
+    { path, network, stored },
   );
   await page.addScriptTag({ content: bundle });
   return errors;
@@ -281,6 +291,102 @@ for (const { name, short, txs, ...screen } of [
     });
   });
 }
+
+/** The owner's last known Igra mainnet balance, as another view stored it. */
+const cachedBalance = (kas: string): Stored => ({
+  [`local:cache:evmKasBalance:v2:mainnet:${OWNER}:${numberToHex(IGRA_MAINNET)}`]:
+    kas,
+});
+
+// INS transfer signs two transactions, and the first alone routes the name's
+// funds to the recipient: a balance that may be spent by now is not enough.
+for (const network of ["mainnet", "testnet-10"]) {
+  test.describe(`a cached balance that covers the fee, on ${network}`, () => {
+    test("INS transfer waits for a read that succeeds", async ({ page }) => {
+      await page.clock.install();
+      const errors = await openConfirm(page, {
+        network,
+        ...INS_TRANSFER,
+        stored: cachedBalance("5"),
+      });
+      await expect.poll(() => reads(page)).toBe(1);
+      await expect(confirm(page)).toBeDisabled();
+      await answerBalance(page, "down");
+      await expect(confirm(page)).toBeDisabled();
+      // The last known balance covers the fee, so nothing claims it is short.
+      await expect(page.getByText(/Insufficient funds/)).toHaveCount(0);
+
+      await answerBalance(page, "2");
+      await page.clock.runFor(10_000);
+      await expect(confirm(page)).toBeEnabled();
+
+      // The next refresh fails: what the last one answered is not fresh.
+      await answerBalance(page, "down");
+      await page.clock.runFor(10_000);
+      await expect(confirm(page)).toBeDisabled();
+      expect(await sent(page)).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+
+    test("INS set-target can be confirmed while the read fails", async ({
+      page,
+    }) => {
+      const errors = await openConfirm(page, {
+        network,
+        ...INS_SET_TARGET,
+        stored: cachedBalance("5"),
+      });
+      await expect.poll(() => reads(page)).toBe(1);
+      await answerBalance(page, "down");
+      await expect(confirm(page)).toBeEnabled();
+      await confirm(page).click();
+      await expect.poll(() => sent(page)).toEqual(INS_SET_TARGET.txs);
+      expect(errors).toEqual([]);
+    });
+  });
+}
+
+test("on testnet, the balance INS transfer read lets a later view repair the target", async ({
+  page,
+}) => {
+  const network = "testnet-10";
+  await openConfirm(page, { network, ...INS_TRANSFER });
+  await answerBalance(page, "2");
+  await expect(confirm(page)).toBeEnabled();
+  const stored = await page.evaluate(() => (window as unknown as Win).__stored);
+
+  // A new document each time: only what was stored carries over.
+  await page.goto("about:blank");
+  await openConfirm(page, { network, ...INS_SET_TARGET, stored });
+  await expect.poll(() => reads(page)).toBe(1);
+  await answerBalance(page, "down");
+  await expect(confirm(page)).toBeEnabled();
+
+  await page.goto("about:blank");
+  const errors = await openConfirm(page, { network, ...INS_TRANSFER, stored });
+  await expect.poll(() => reads(page)).toBe(1);
+  await answerBalance(page, "down");
+  await expect(confirm(page)).toBeDisabled();
+  expect(errors).toEqual([]);
+});
+
+test("an insufficient balance that arrives after the ERC-721 recipient stops Next", async ({
+  page,
+}) => {
+  const errors = await mount(page, { network: "mainnet", ...ERC721 });
+  await recipient(page).fill(RECIPIENT);
+  await expect(page.getByText("1 KAS", { exact: true })).toBeVisible();
+  await expect(next(page)).toBeEnabled();
+
+  await answerBalance(page, ERC721.short);
+  await expect(page.getByText(/have enough funds/)).toBeVisible();
+  await expect(next(page)).toBeDisabled();
+  // Validating again wrote the same address: the fee was not estimated again.
+  expect(
+    await page.evaluate(() => (window as unknown as Win).__estimates),
+  ).toBe(1);
+  expect(errors).toEqual([]);
+});
 
 test("ERC-721 Confirm waits for the fee estimate when the balance is known", async ({
   page,

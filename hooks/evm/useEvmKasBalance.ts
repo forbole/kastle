@@ -97,7 +97,12 @@ export function useEvmKasBalancesByAddress(evmAddress?: Address) {
           return;
         }
 
-        evmKasBalanceCache.write(cacheKey, chainId, fresh[chainId].balance);
+        // Not awaited: the balance does not wait for storage, nor fail with it.
+        evmKasBalanceCache
+          .write(cacheKey, chainId, fresh[chainId].balance)
+          .catch((error) =>
+            console.error(`Error caching balance for chain ${chainId}:`, error),
+          );
         // Published as each chain answers, so a hanging one holds nobody back.
         // SWR then drops this fetch's return value (and its onSuccess): that
         // one only counts when no chain answered.
