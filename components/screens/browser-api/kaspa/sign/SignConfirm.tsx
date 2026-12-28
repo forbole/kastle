@@ -1,7 +1,11 @@
 import { SignTxPayload } from "@/api/background/handlers/kaspa/utils";
 import { NetworkType } from "@/contexts/SettingsContext.tsx";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
-import { Address, payToAddressScript } from "@/wasm/core/kaspa";
+import {
+  Address,
+  addressFromScriptPublicKey,
+  payToAddressScript,
+} from "@/wasm/core/kaspa";
 import { useState } from "react";
 import Header from "@/components/GeneralHeader";
 import signImage from "@/assets/images/sign.png";
@@ -62,6 +66,8 @@ type SignConfirmProps = {
   warning?: string;
   // The request came from signPskt (the popup URL's background-set `method`).
   psktRequest?: boolean;
+  // The request came from sendKaspaMany: list every recipient.
+  showOutputs?: boolean;
 };
 
 export default function SignConfirm({
@@ -70,6 +76,7 @@ export default function SignConfirm({
   cancel,
   warning,
   psktRequest = false,
+  showOutputs = false,
 }: SignConfirmProps) {
   const kaspaPrice = useKaspaPrice();
   const { account, wallet } = useWalletManager();
@@ -495,6 +502,40 @@ export default function SignConfirm({
                 </div>
               </li>
             </ul>
+            {showOutputs && (
+              <section
+                className="mt-3 space-y-3"
+                aria-label="Transaction outputs"
+              >
+                <h3 className="font-semibold">Transaction outputs</h3>
+                {transaction.outputs.map((output, index) => {
+                  const address = addressFromScriptPublicKey(
+                    output.scriptPublicKey,
+                    payload.networkId ?? settings?.networkId ?? "mainnet",
+                  )?.toString();
+                  return (
+                    <div
+                      key={index}
+                      className="rounded-lg border border-daintree-700 p-3 text-sm"
+                    >
+                      <div className="flex justify-between gap-2">
+                        <span>
+                          Output {index + 1}
+                          {address === account?.address
+                            ? " (your address)"
+                            : ""}
+                        </span>
+                        <span>{formatKas(output.value)}</span>
+                      </div>
+                      <p className="mt-2 break-all">
+                        {address ??
+                          `Script: ${output.scriptPublicKey.toString()}`}
+                      </p>
+                    </div>
+                  );
+                })}
+              </section>
+            )}
             <div className="space-y-4 py-4">
               <span
                 className="inline-flex cursor-pointer items-center gap-2 font-semibold text-[#00B1D0]"

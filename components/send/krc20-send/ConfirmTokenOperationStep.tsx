@@ -117,6 +117,8 @@ export const TokenConfirmView = ({
   feeTooltip,
   isConfirming = false,
   chipLabel = "Kaspa",
+  sender,
+  lockWhileConfirming = false,
   onNext,
   onBack,
 }: {
@@ -135,6 +137,11 @@ export const TokenConfirmView = ({
   isConfirming?: boolean;
   // The chip on both address rows: the network, or the token standard.
   chipLabel?: string;
+  // The sending address; defaults to the selected Kaspa account's.
+  sender?: string;
+  // While confirming, hide Close and ask to keep the window open: the outcome
+  // shows only here (a ZKAS payment is prepared and sent in this step).
+  lockWhileConfirming?: boolean;
   onNext?: () => void;
   onBack?: () => void;
 }) => {
@@ -152,6 +159,7 @@ export const TokenConfirmView = ({
         onClose={onClose}
         onBack={onBack}
         showPrevious={!!onBack}
+        showClose={!(lockWhileConfirming && isConfirming)}
       />
 
       <div className="flex min-h-0 flex-col gap-2">
@@ -172,7 +180,7 @@ export const TokenConfirmView = ({
                 </span>
               </div>
               <span className="break-all text-xs text-daintree-400">
-                {account?.address}
+                {sender ?? account?.address}
               </span>
             </div>
           )}
@@ -269,6 +277,11 @@ export const TokenConfirmView = ({
           "Confirm"
         )}
       </button>
+      {lockWhileConfirming && isConfirming && (
+        <p role="status" className="mt-2 text-center text-sm text-daintree-400">
+          Sending… Keep this window open.
+        </p>
+      )}
     </>
   );
 };

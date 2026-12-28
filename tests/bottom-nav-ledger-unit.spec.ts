@@ -70,6 +70,11 @@ function loadNav(walletType: string, navigate: (p: string) => void) {
       default: () => ({ wallet: { type: walletType } }),
     },
     "@/components/HoverTooltip": HoverTooltip,
+    // The real seed copy.
+    "@/hooks/wallet/useKaspaAccount": loadModule(
+      "hooks/wallet/useKaspaAccount.ts",
+      {},
+    ),
   };
   const mod = loadModule("components/BottomNav.tsx", stubs);
   return mod.default ?? mod.BottomNav;
@@ -149,6 +154,34 @@ test("ledger wallet: Swap and Bridge are aria-disabled with tooltip", () => {
   }
   const home = html.match(/<button[^>]*aria-label="Home"[^>]*>/);
   expect(home?.[0]).not.toContain("aria-disabled");
+});
+
+test("spending-seed wallet: Swap and Bridge are gated like Ledger, with the seed copy", async () => {
+  const html = renderNav("zkasSeed", () => {});
+  for (const label of ["Swap", "Bridge"]) {
+    const tip = `This wallet holds ZKAS only. ${label} needs a Kaspa wallet.`;
+    expect(html).toContain(`data-tooltip-content="${tip}"`);
+    expect(html).toContain(`data-tooltip-id="seed-${label.toLowerCase()}"`);
+    const btn = html.match(
+      new RegExp(`<button[^>]*aria-label="${label}\\. [^"]*"[^>]*>`),
+    );
+    expect(btn?.[0]).toContain(`aria-label="${label}. ${tip}"`);
+    expect(btn?.[0]).toContain('aria-disabled="true"');
+    expect(btn?.[0]).toContain("opacity-20");
+  }
+  expect(html).not.toContain("Ledger");
+  const home = html.match(/<button[^>]*aria-label="Home"[^>]*>/);
+  expect(home?.[0]).not.toContain("aria-disabled");
+
+  const calls: string[] = [];
+  const nav = await mountNav("zkasSeed", (p) => calls.push(p));
+  for (const label of ["Swap", "Bridge"]) {
+    await nav.act(async () => nav.button(label).click());
+  }
+  expect(calls).toEqual([]);
+  await nav.act(async () => nav.button("Home").click());
+  expect(calls).toEqual(["/dashboard"]);
+  await nav.unmount();
 });
 
 test("non-ledger wallet: no gating", () => {

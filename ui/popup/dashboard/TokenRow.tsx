@@ -5,6 +5,8 @@ import Layer2AssetImage from "@/components/Layer2AssetImage";
 /** The dashboard row's body: KAS, KRC-20 and both KCC-20 families. */
 export type TokenRowProps = {
   logo?: string;
+  /** The chain badge; Kaspa unless the row is on another chain. */
+  chainLogo?: string;
   ticker: React.ReactNode;
   /** Unit price; omitted when no market prices the token. */
   price?: string;
@@ -18,6 +20,7 @@ export type TokenRowProps = {
 // As mobile: ticker over unit price, balance over fiat. Nothing more on a list row.
 export default function TokenRow({
   logo,
+  chainLogo = kasIcon,
   ticker,
   price,
   balance,
@@ -64,7 +67,7 @@ export default function TokenRow({
   return (
     <>
       <div className="shrink-0">
-        <Layer2AssetImage tokenImage={logo} chainImage={kasIcon} />
+        <Layer2AssetImage tokenImage={logo} chainImage={chainLogo} />
       </div>
       <div className="flex min-w-0 flex-grow items-center justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">

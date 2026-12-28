@@ -217,6 +217,8 @@ export interface HistoryDetailExtras {
    * status pill; the list passes them through from the row's extras.
    */
   hashSteps?: HistoryHashStep[];
+  /** More label / value lines after TX ID, for what only this source reports. */
+  rows?: { label: string; value: string }[];
 }
 
 const PILL: Record<
@@ -356,6 +358,7 @@ function DesignedDetail({
   status,
   fiatText,
   hashSteps = [],
+  rows = [],
 }: {
   record: HistoryRecord;
   onClose: () => void;
@@ -439,6 +442,17 @@ function DesignedDetail({
             </div>
           </div>
         )}
+        {rows.map(({ label, value }, index) => (
+          <div
+            key={`${index}-${label}`}
+            className="flex items-start justify-between gap-4 text-sm"
+          >
+            <span className="shrink-0 text-daintree-400">{label}</span>
+            <span className="min-w-0 whitespace-pre-wrap break-words text-right text-white">
+              {value}
+            </span>
+          </div>
+        ))}
         {explorer && (
           <div className="mt-2">
             <Button

@@ -12,20 +12,33 @@ import { NetworkType } from "@/contexts/SettingsContext.tsx"; // Types for props
 
 // Types for props
 interface FailProps {
+  // A chain with no explorer here (ZKAS): null hides "View in explorer".
+  explorerTxLink?: string | null;
   transactionIds?: string[] | undefined;
   // Replaces the generic copy when the caller knows why the send failed.
   reason?: string;
   // built from the thrown value; null when scrubbing failed: no copy control
   report?: DiagnosticReport | null;
+  // The reason carries an unbroken token (a 64-hex txid): let it wrap anywhere.
+  wrapReason?: boolean;
 }
 
-export const FailStatus = ({ transactionIds, reason, report }: FailProps) => {
+export const FailStatus = ({
+  transactionIds,
+  reason,
+  report,
+  explorerTxLink: explorerOverride,
+  wrapReason = false,
+}: FailProps) => {
   const navigate = useNavigate();
   const { watch } = useFormContext<KasSendForm | TokenOperationFormData>();
   const { networkId } = useRpcClientStateful();
   const formFields = watch();
 
-  const explorerTxLink = explorerTxLinks[networkId ?? NetworkType.Mainnet];
+  const explorerTxLink =
+    explorerOverride === undefined
+      ? explorerTxLinks[networkId ?? NetworkType.Mainnet]
+      : explorerOverride;
 
   const onClose = () => {
     navigate("/dashboard");
@@ -57,7 +70,15 @@ export const FailStatus = ({ transactionIds, reason, report }: FailProps) => {
               Sorry, Your Majesty.
             </span>
             {reason ? (
-              <span className="px-2 text-sm text-gray-500">{reason}</span>
+              <span
+                className={
+                  wrapReason
+                    ? "px-2 text-sm text-gray-500 [overflow-wrap:anywhere]"
+                    : "px-2 text-sm text-gray-500"
+                }
+              >
+                {reason}
+              </span>
             ) : isKrc20Operation ? (
               <span className="px-2 text-sm text-gray-500">
                 {
@@ -74,7 +95,7 @@ export const FailStatus = ({ transactionIds, reason, report }: FailProps) => {
               </span>
             )}
           </div>
-          {transactionIds?.length !== 0 && (
+          {explorerTxLink !== null && transactionIds?.length !== 0 && (
             <button
               type="button"
               onClick={openTransactions}

@@ -4,6 +4,14 @@ import Header from "@/components/GeneralHeader";
 import { useSettings } from "@/hooks/useSettings";
 import { sentryScrubHooks } from "@/lib/sentry-scrub.ts";
 import { useNavigate } from "react-router-dom";
+import { ZKAS_EXPERIMENTAL_KEY } from "@/lib/wallet-network";
+import useStorageState from "@/hooks/useStorageState";
+import {
+  initialSettings,
+  SETTINGS_KEY,
+  type Settings,
+} from "@/contexts/SettingsContext";
+import { withSettingsLock } from "@/lib/settings-storage";
 
 /**
  * Dev-only Sentry canary.
@@ -93,7 +101,28 @@ async function emitCanaryEnvelope(kind: "canary" | "control") {
 
 export default function DevMode() {
   const navigate = useNavigate();
-  const [settings, setSettings] = useSettings();
+  const [settings, , isSettingsLoading] = useSettings();
+  const [zkasEnabled, , isZKasGateLoading] = useStorageState<boolean | null>(
+    ZKAS_EXPERIMENTAL_KEY,
+    null,
+  );
+
+  const updateExperimental = async (enabled: boolean) => {
+    await withSettingsLock(async () => {
+      // A fresh install has no stored settings yet: the provider shows
+      // initialSettings as a read fallback without writing them. This is
+      // the fallback the provider hands updateSettingsLocked.
+      const current =
+        (await storage.getItem<Settings>(SETTINGS_KEY)) ?? initialSettings;
+      await storage.setItem(SETTINGS_KEY, {
+        ...current,
+        preview: enabled,
+        activeChain: "kaspa",
+      });
+      await storage.setItem(ZKAS_EXPERIMENTAL_KEY, enabled);
+    });
+  };
+  const experimentalOn = Boolean(settings?.preview && zkasEnabled !== false);
 
   return (
     <div className="flex h-full flex-col gap-4 p-6">
@@ -120,15 +149,21 @@ export default function DevMode() {
         </div>
         <div className="flex items-center text-base">
           <input
-            checked={settings?.preview ?? false}
-            onChange={(e) =>
-              setSettings((prev) => ({ ...prev, preview: e.target.checked }))
-            }
+            checked={experimentalOn}
+            disabled={isSettingsLoading || isZKasGateLoading}
+            onChange={(e) => {
+              void updateExperimental(e.target.checked);
+            }}
             type="checkbox"
             className="relative h-6 w-11 cursor-pointer rounded-full border-neutral-700 border-transparent bg-daintree-700 p-px text-transparent transition-colors duration-200 ease-in-out before:inline-block before:size-5 before:translate-x-0 before:transform before:rounded-full before:bg-white before:shadow before:ring-0 before:transition before:duration-200 before:ease-in-out checked:border-icy-blue-400 checked:bg-icy-blue-400 checked:bg-none checked:text-icy-blue-400 checked:before:translate-x-full checked:before:bg-white focus:ring-transparent focus:ring-offset-transparent focus:checked:border-transparent disabled:pointer-events-none disabled:opacity-50"
           />
         </div>
       </div>
+      {experimentalOn && (
+        <p role="status" className="text-sm text-daintree-200">
+          ZKas Mainnet is available in Settings → Network.
+        </p>
+      )}
 
       {import.meta.env.DEV && (
         <div className="flex flex-col gap-2 rounded-xl border border-gray-700 bg-[#1E343D] p-5">

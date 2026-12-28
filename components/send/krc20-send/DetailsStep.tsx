@@ -61,6 +61,18 @@ export interface TokenSendAsset {
   onNext: (form: KRC20SendForm) => void | Promise<void>;
   // A failure not tied to one field (e.g. the build); Next stays enabled to retry.
   nextError?: string;
+  // A chain with its own addresses (ZKAS): this check replaces the Kaspa
+  // address and name lookup, and no recent addresses are offered.
+  recipient?: {
+    placeholder: string;
+    validate: (value: string) => string | true;
+  };
+  // The badge on the asset button; defaults to the Kaspa mark.
+  chainLogo?: string;
+  // false: the asset button does not open the Kaspa asset picker.
+  assetPicker?: boolean;
+  // The Fee row's value when it is neither estimated nor built (a ceiling).
+  feeText?: string;
 }
 
 function useKrc20SendAsset(): TokenSendAsset {
@@ -269,6 +281,17 @@ export const TokenSendDetails = ({
     const seq = ++resolutionSeq.current;
     if (!value) return undefined;
 
+    if (asset.recipient) {
+      const verdict = asset.recipient.validate(value);
+      setValue("domain", undefined);
+      if (verdict !== true) {
+        setValue("address", undefined);
+        return verdict;
+      }
+      setValue("address", value.trim());
+      return true;
+    }
+
     if (value === account?.address) {
       return selfSendMessage;
     }
@@ -404,7 +427,10 @@ export const TokenSendDetails = ({
               errors.userInput &&
                 "ring ring-red-500/25 focus:ring focus:ring-red-500/25",
             )}
-            placeholder="Enter Kaspa address, dotK or KNS domain name"
+            placeholder={
+              asset.recipient?.placeholder ??
+              "Enter Kaspa address, dotK or KNS domain name"
+            }
           />
 
           <div className="pointer-events-none absolute end-0 top-10 flex h-16 items-center pe-3">
@@ -426,10 +452,12 @@ export const TokenSendDetails = ({
               {errors.userInput.message}
             </span>
           )}
-          <RecentAddresses
-            isShown={isRecentAddressShown}
-            hideAddressSelect={hideRecentAddress}
-          />
+          {!asset.recipient && (
+            <RecentAddresses
+              isShown={isRecentAddressShown}
+              hideAddressSelect={hideRecentAddress}
+            />
+          )}
         </div>
 
         {/* Amount panel */}
@@ -457,14 +485,17 @@ export const TokenSendDetails = ({
                   errors.amount
                     ? "border-e-0 border-[#EF4444] ring-[#EF4444] focus:border-[#EF4444] focus:ring-[#EF4444]"
                     : "border-daintree-700",
+                  asset.assetPicker === false && "cursor-default",
                 )}
-                onClick={toAssetSelectPage}
+                onClick={
+                  asset.assetPicker === false ? undefined : toAssetSelectPage
+                }
               >
                 <Layer2AssetImage
                   tokenImage={asset.logo ?? kasIcon}
                   tokenImageSize={24}
                   chainImageSize={14}
-                  chainImage={kasIcon}
+                  chainImage={asset.chainLogo ?? kasIcon}
                   chainImageBottomPosition={-2}
                   chainImageRightPosition={-12}
                 />
@@ -617,7 +648,7 @@ export const TokenSendDetails = ({
               <span>{formatToken(asset.fee / 1e8, 3)} KAS</span>
             </div>
           ) : (
-            <span>Calculated on confirm</span>
+            <span>{asset.feeText ?? "Calculated on confirm"}</span>
           )}
         </div>
 

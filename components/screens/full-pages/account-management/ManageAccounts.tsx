@@ -9,7 +9,6 @@ import { useLocation } from "react-router";
 import AdvancedSettingsModal from "./AdvancedSettingsModal";
 import { WalletInfo } from "@/contexts/WalletManagerContext";
 import useAccountManager from "@/hooks/wallet/useAccountManager";
-import useWalletEditor from "@/hooks/wallet/useWalletEditor";
 import { PublicKey } from "@/wasm/core/kaspa";
 import { useSettings } from "@/hooks/useSettings";
 import { twMerge } from "tailwind-merge";
@@ -74,7 +73,6 @@ export default function ManageAccounts({
   const [accountList, setAccountList] = useState<
     { publicKeys: string[]; evmPublicKey?: `0x${string}` }[]
   >([]);
-  const { setLegacyWalletEnabled } = useWalletEditor();
   const { updateSelectedAccounts } = useAccountManager();
 
   const selectedAccountIds = wallet?.accounts.reduce<
@@ -127,12 +125,12 @@ export default function ManageAccounts({
         return acc;
       }, {} as AccountsFormValues);
 
+      // One write for the accounts and the legacy flag.
       await updateSelectedAccounts({
         walletId: wallet.id,
         accounts,
+        isLegacyWalletEnabled,
       });
-
-      await setLegacyWalletEnabled(wallet.id, isLegacyWalletEnabled);
 
       // Emit account_created for newly added accounts
       const originalIndexes = new Set(
@@ -198,6 +196,7 @@ export default function ManageAccounts({
     ledger:
       "These accounts are generated from your Ledger device. They support both Kaspa and EVM Networks (such as Kasplex and Igra).",
     privateKey: "", // Not used in this context
+    zkasSeed: "ZKas spending seed wallets support only account 0.",
   }[wallet.type];
 
   return (

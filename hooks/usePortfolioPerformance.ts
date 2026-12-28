@@ -8,6 +8,7 @@ import {
 } from "./kasplex/useKrc20Prices";
 import { useEvmKasBalancesByAddress } from "./evm/useEvmKasBalance";
 import { publicKeyToAddress } from "viem/utils";
+import { performanceOf } from "@/lib/performance";
 
 export default function usePortfolioPerformance() {
   const { account } = useWalletManager();
@@ -40,14 +41,5 @@ export default function usePortfolioPerformance() {
   const totalBalance = tokensUsd + kaspaUsd;
   const totalLastDayBalance = tokensUsdLastDay + kaspaLastDayUsd;
 
-  const performance = totalBalance - totalLastDayBalance;
-  const performanceInPercent =
-    totalBalance === 0
-      ? "0.00"
-      : ((performance / totalBalance) * 100).toFixed(2);
-
-  return {
-    performance,
-    performanceInPercent,
-  };
+  return performanceOf(totalBalance, totalLastDayBalance);
 }

@@ -7,6 +7,7 @@ import homeFilledIcon from "@/assets/images/home-filled.svg";
 import { useFeatureFlags } from "@/hooks/useFeatureFlags";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
 import HoverTooltip from "@/components/HoverTooltip";
+import { needsKaspaWallet } from "@/hooks/wallet/useKaspaAccount";
 
 // Icon Park outline "bridge-two": the shape Figma renders for its
 // `icon-park-outline:bridge-one` layer (Iconify's bridge-one is an arch).
@@ -69,6 +70,8 @@ export default function BottomNav() {
   const { isSwapEnabled, isBridgeEnabled } = useFeatureFlags();
   const { wallet } = useWalletManager();
   const isLedger = wallet?.type === "ledger";
+  // A spending seed has no Kaspa keys: gated as on Ledger, with its own copy.
+  const seedOnly = wallet?.type === "zkasSeed";
 
   const tabs = TABS.filter(
     ([path]) =>
@@ -81,9 +84,12 @@ export default function BottomNav() {
       <div className="flex h-[54px] justify-between border-t border-daintree-800 px-2 shadow-[0_3px_20px_-4px_rgba(10,10,10,0.1)]">
         {tabs.map(([path, label, icon]) => {
           const active = pathname === path;
-          const gated = isLedger && (path === "/swap" || path === "/bridge");
+          const gated =
+            (isLedger || seedOnly) && (path === "/swap" || path === "/bridge");
           // Figma's Swap frame reads "Bridge" (copy-paste leftover); use the tab's own label.
-          const message = `Ledger doesn't support ${label} function currently.`;
+          const message = seedOnly
+            ? needsKaspaWallet(label)
+            : `Ledger doesn't support ${label} function currently.`;
           const button = (
             <button
               key={path}
@@ -105,7 +111,7 @@ export default function BottomNav() {
           return gated ? (
             <HoverTooltip
               key={path}
-              id={`ledger-${label.toLowerCase()}`}
+              id={`${seedOnly ? "seed" : "ledger"}-${label.toLowerCase()}`}
               place="top"
               openOnFocus
               text={message}

@@ -22,7 +22,8 @@ export type HistoryFamily =
   | "dotk"
   | "evm-native"
   | "erc20"
-  | "erc721";
+  | "erc721"
+  | "zkas";
 
 export type HistoryKind =
   | "send"

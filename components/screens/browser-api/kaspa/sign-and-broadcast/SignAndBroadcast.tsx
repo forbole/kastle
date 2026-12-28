@@ -1,3 +1,4 @@
+import { SEND_KASPA_MANY_METHOD } from "@/lib/kaspa-send-request";
 import {
   SignTxPayload,
   admissionRefusal,
@@ -135,6 +136,10 @@ export default function SignAndBroadcast({
       payload={displayPayload}
       cancel={handleCancel}
       confirm={handleConfirm}
+      showOutputs={
+        new URLSearchParams(window.location.search).get("method") ===
+        SEND_KASPA_MANY_METHOD
+      }
       warning={
         [
           hasPartialOutputCommitment(payload.scripts)

@@ -1,418 +1,342 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { SideMenu } from "@/components/side-menu/SideMenu.tsx";
 import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
   Copy,
-  Eye,
-  EyeOff,
   Gavel,
-  Lock,
   Pencil,
   Search,
-  Settings,
 } from "lucide-react";
 import BottomNav from "@/components/BottomNav";
-import {
-  formatCurrency,
-  formatHoldingUsd,
-  symbolForCurrencyCode,
-} from "@/lib/utils.ts";
 import { twMerge } from "tailwind-merge";
-import useBackupWarning from "@/hooks/useBackupWarning.ts";
-import useKeyring from "@/hooks/useKeyring.ts";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
 import { NetworkType } from "@/contexts/SettingsContext.tsx";
 import { Tooltip } from "react-tooltip";
 import Assets from "@/components/dashboard/Assets";
 import Names from "@/components/dashboard/Names";
 import NftList from "@/components/dashboard/NftList";
-import useTotalBalance from "@/hooks/kasplex/useTotalBalance";
-import useCurrencyValue from "@/hooks/useCurrencyValue.ts";
-import usePortfolioPerformance from "@/hooks/usePortfolioPerformance";
-import HoverTooltip from "../HoverTooltip";
 import KNSText from "@/components/dashboard/KNSText.tsx";
 import AddressesMenu from "../dashboard/AddressesMenu";
 import ManageAssetsMenu from "@/ui/popup/dashboard/ManageAssetsMenu";
+import DashboardFrame, {
+  DashboardAction,
+} from "@/components/dashboard/DashboardFrame";
+import KaspaBalance, {
+  KaspaBalancePending,
+} from "@/components/dashboard/KaspaBalance";
+import ZKasBalance from "@/components/dashboard/ZKasBalance";
+import ZKasAssetRow from "@/components/dashboard/ZKasAssetRow";
+import useZKasAccountState from "@/hooks/useZKasAccountState";
+import useKaspaAccount, {
+  needsKaspaWallet,
+  ZKAS_ONLY,
+} from "@/hooks/wallet/useKaspaAccount";
 
-export default function Dashboard() {
-  const { keyringLock } = useKeyring();
+// The one network banner style: testnet and ZKas Mainnet.
+const BANNER = "-mx-3 bg-[#854D0E4D] px-4 py-1.5 text-center text-[#EAB308]";
+
+/**
+ * The wallet dashboard, on Kaspa and on ZKas Mainnet (`zkas`). Both share the
+ * chrome; ZKas swaps the balance, the Send and Receive targets and adds the
+ * ZKAS row. Kaspa data hooks mount only for a Kaspa account: a spending-seed
+ * wallet's `zkas:` address never reaches a Kaspa indexer.
+ */
+export default function Dashboard({ zkas = false }: { zkas?: boolean }) {
   const navigate = useNavigate();
   const { networkId, isConnected } = useRpcClientStateful();
-  const [settings, setSettings] = useSettings();
-  const totalBalance = useTotalBalance();
-  const { amount: totalBalanceCurrency, code: currencyCode } =
-    useCurrencyValue(totalBalance);
-  const { showWarning } = useBackupWarning();
-  const { account, wallet } = useWalletManager();
-  const [dismissWarning, setDismissWarning] = useState(false);
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [settings] = useSettings();
+  const { wallet } = useWalletManager();
+  const kaspaAccount = useKaspaAccount();
+  const {
+    address: zkasAddress,
+    balance: zkasBalance,
+    balanceSompi: zkasBalanceSompi,
+    message: zkasMessage,
+    ready: zkasReady,
+    paymentRecord,
+    paymentError,
+    loading: zkasLoading,
+  } = useZKasAccountState({ history: false, enabled: zkas });
   const [isAddressesMenuOpen, setIsAddressesMenuOpen] = useState(false);
 
   const tabs = ["Assets", "NFT", "Names", "Text"] as const;
   const [activeTab, setActiveTab] = useState<(typeof tabs)[number]>("Assets");
-  const segmenter = new Intl.Segmenter("en", { granularity: "grapheme" });
-  const segments = Array.from(segmenter.segment(account?.name ?? ""));
-  const shortAccountName =
-    segments.length > 1
-      ? `${segments[0]?.segment}${segments[segments.length - 1]?.segment}`
-      : segments[0]?.segment;
 
   const showBalance = !settings?.hideBalances;
-  const totalBalanceFormatted = formatHoldingUsd(
-    totalBalanceCurrency,
-    currencyCode,
-  );
-
-  const { performance, performanceInPercent } = usePortfolioPerformance();
-
-  const toggleBalance = () =>
-    setSettings((prevSettings) => ({
-      ...prevSettings,
-      hideBalances: !prevSettings.hideBalances,
-    }));
 
   const network = networkId ?? NetworkType.Mainnet;
   const isMainnet = network === NetworkType.Mainnet;
 
   const isLedger = wallet?.type === "ledger";
+  // A spending-seed wallet holds ZKAS only: no Kaspa keys. On Kaspa the
+  // context wallet is a seed one only in the commit after leaving
+  // ChooseKaspaWallet, when the wallet picked is not: no seed copy then.
+  const seedOnly = zkas && wallet?.type === "zkasSeed";
+  // Deploy and Mint: off for Ledger and for a spending seed, each with its own tooltip.
+  const kaspaOnlyGated = isLedger || seedOnly;
   const [deployHovered, setDeployHovered] = useState(false);
   const [mintHovered, setMintHovered] = useState(false);
+  const deployTip = seedOnly
+    ? { id: "seed-deploy", content: needsKaspaWallet("Deploy") }
+    : {
+        id: "deploy",
+        content: "Ledger doesn’t support deploy function currently.",
+      };
+  const mintTip = seedOnly
+    ? { id: "seed-mint", content: needsKaspaWallet("Mint") }
+    : {
+        id: "mint",
+        content: "Ledger doesn’t support mint function currently.",
+      };
+
+  // A payment that may have been broadcast blocks another send until reviewed.
+  const unresolvedPayment =
+    paymentRecord !== undefined &&
+    paymentRecord !== null &&
+    paymentRecord.status !== "success";
+  const canSendZKas =
+    zkasReady && paymentRecord !== undefined && !unresolvedPayment;
+  const zkasNotice = unresolvedPayment
+    ? "A previous ZKas payment needs review before another send."
+    : paymentError && !paymentRecord
+      ? paymentError
+      : "";
+
+  // A Kaspa-only tab: its content for a Kaspa account, one line for a spending seed.
+  const kaspaTab = (content: React.ReactNode) =>
+    kaspaAccount ? (
+      content
+    ) : seedOnly ? (
+      <div className="flex w-full justify-center py-6 text-sm text-daintree-400">
+        {ZKAS_ONLY}
+      </div>
+    ) : null;
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="no-scrollbar relative flex w-full flex-1 flex-col overflow-y-scroll px-3">
-        {/* Warning popup */}
-        {showWarning && !dismissWarning && (
+    <DashboardFrame
+      addresses={
+        <>
           <div
-            className="absolute bottom-0 left-0 z-10 m-3 flex flex-col gap-2 rounded-xl border border-[#713F12] bg-[#281704] p-4 text-base"
-            role="alert"
+            className="flex cursor-pointer items-center rounded-r-lg border border-gray-500 hover:border-white"
+            onClick={() => setIsAddressesMenuOpen(!isAddressesMenuOpen)}
           >
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-daintree-200">
-                ✋ Hold on, Your Majesty! 👑
-              </span>
-              <button type="button" onClick={() => setDismissWarning(true)}>
-                <i className="hn hn-times text-[16px] text-[#854D0E]"></i>
-              </button>
-            </div>
-
-            <span className="text-sm text-daintree-400">
-              Please back up your recovery phrase 📜. It’s the 🗝️ key to
-              accessing your Kastle if you lose your password or reinstall your
-              browser or extension 🌐
-            </span>
-            <button
-              onClick={() => {
-                const url = new URL(browser.runtime.getURL("/popup.html"));
-                url.hash = `/show-wallet-secret/${wallet?.id}/mnemonic`;
-                browser.tabs.create({ url: url.toString() });
-              }}
-              type="button"
-              className="inline-flex items-center gap-x-2 self-start rounded-lg border border-transparent bg-[#854D0E]/30 px-4 py-3 text-sm font-medium text-[#EAB308] hover:bg-[#854D0E]/20 focus:bg-[#854D0E4D] focus:outline-none disabled:pointer-events-none disabled:opacity-50"
-            >
-              Back up now
-              <i className="hn hn-angle-right"></i>
-            </button>
+            <Copy size={16} className="mx-2 text-white" />
+            <ChevronDown
+              size={8}
+              absoluteStrokeWidth
+              strokeWidth={1.5}
+              className="mr-2 text-daintree-400"
+            />
           </div>
-        )}
 
-        {/* Side Menu */}
-        <SideMenu isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} />
-
-        {/* Header */}
-        <div className="flex w-full items-center justify-between gap-4 py-4">
-          <div className="relative flex cursor-pointer rounded-lg font-semibold">
-            <div
-              className="flex flex-1 items-center space-x-2 rounded-l-lg border border-gray-500 p-2 hover:border-white"
-              onClick={() => setIsMenuOpen(true)}
-            >
-              <span className="flex size-6 items-center justify-center rounded-lg bg-daintree-400 text-white">
-                {shortAccountName}
-              </span>
-              <span className="text-base text-white">{account?.name}</span>
-            </div>
-            <div
-              className="flex cursor-pointer items-center rounded-r-lg border border-gray-500 hover:border-white"
-              onClick={() => setIsAddressesMenuOpen(!isAddressesMenuOpen)}
-            >
-              <Copy size={16} className="mx-2 text-white" />
-              <ChevronDown
-                size={8}
-                absoluteStrokeWidth
-                strokeWidth={1.5}
-                className="mr-2 text-daintree-400"
+          {isAddressesMenuOpen && (
+            <AddressesMenu onClose={() => setIsAddressesMenuOpen(false)} />
+          )}
+        </>
+      }
+      search={
+        <button
+          type="button"
+          aria-label="Search assets"
+          className="flex size-[46px] items-center justify-center text-white"
+          onClick={() =>
+            zkas
+              ? navigate("/asset-search", { state: { zkas: true } })
+              : navigate("/asset-search")
+          }
+        >
+          <Search size={20} />
+        </button>
+      }
+      banner={
+        zkas ? (
+          <div className={BANNER}>ZKas Mainnet · Experimental</div>
+        ) : (
+          !isMainnet && <div className={BANNER}>You’re in testnet mode</div>
+        )
+      }
+      balance={
+        zkas ? (
+          <ZKasBalance
+            hidden={!showBalance}
+            balanceSompi={zkasBalanceSompi}
+            message={zkasMessage}
+            ready={zkasReady}
+            loading={zkasLoading}
+            notice={zkasNotice}
+          />
+        ) : kaspaAccount ? (
+          <KaspaBalance />
+        ) : (
+          <KaspaBalancePending />
+        )
+      }
+      actions={
+        <>
+          {zkas ? (
+            <>
+              <DashboardAction
+                icon={ArrowUp}
+                label="Send"
+                onClick={() => navigate("/zkas/send")}
+                disabled={!canSendZKas}
+                pending={zkasLoading}
               />
-            </div>
 
-            {isAddressesMenuOpen && (
-              <AddressesMenu onClose={() => setIsAddressesMenuOpen(false)} />
-            )}
-          </div>
+              <DashboardAction
+                icon={ArrowDown}
+                label="Receive"
+                onClick={() => navigate("/receive/zkas")}
+                disabled={!zkasAddress}
+                pending={zkasLoading}
+              />
+            </>
+          ) : (
+            <>
+              <DashboardAction
+                icon={ArrowUp}
+                label="Send"
+                onClick={() => navigate("/asset-select")}
+                disabled={!isConnected}
+                pending={!isConnected}
+              />
 
-          <div className="flex">
-            <button
-              type="button"
-              aria-label="Search assets"
-              className="flex size-[46px] items-center justify-center text-white"
-              onClick={() => navigate("/asset-search")}
-            >
-              <Search size={20} />
-            </button>
-            <button
-              className="flex size-[46px] items-center justify-center text-white"
-              onClick={() => navigate("/settings")}
-            >
-              <Settings size={20} />
-            </button>
-            <button
-              className="flex size-[46px] items-center justify-center text-white"
-              onClick={async () => {
-                await keyringLock();
-                navigate("/unlock");
+              <DashboardAction
+                icon={ArrowDown}
+                label="Receive"
+                onClick={() => navigate("/receive/select-address")}
+                disabled={!isConnected}
+                pending={!isConnected}
+              />
+            </>
+          )}
+
+          {/* Deploy */}
+          {kaspaOnlyGated && (
+            <Tooltip
+              id={deployTip.id}
+              style={{
+                backgroundColor: "#203C49",
+                fontSize: "12px",
+                fontWeight: 600,
+                padding: "8px",
               }}
-            >
-              <Lock size={20} />
-            </button>
+              isOpen={deployHovered}
+              place="bottom"
+            />
+          )}
+          <div
+            className={twMerge(
+              "flex cursor-pointer flex-col items-center gap-2",
+              kaspaOnlyGated && "opacity-40",
+            )}
+            onClick={() => {
+              if (kaspaOnlyGated) {
+                return;
+              }
+
+              const url = new URL(browser.runtime.getURL("/popup.html"));
+              url.hash = `/deploy-token`;
+
+              browser.tabs.create({ url: url.toString() });
+            }}
+            onMouseEnter={() => {
+              if (kaspaOnlyGated) setDeployHovered(true);
+            }}
+            onMouseLeave={() => {
+              if (kaspaOnlyGated) setDeployHovered(false);
+            }}
+            data-tooltip-id={deployTip.id}
+            data-tooltip-content={deployTip.content}
+          >
+            <div className="flex h-[46px] w-[46px] items-center justify-center rounded-full bg-white/10">
+              <Pencil size={20} className="text-white" />
+            </div>
+            <span className="text-daintree-400">Deploy</span>
           </div>
+
+          {/* Mint */}
+          {kaspaOnlyGated && (
+            <Tooltip
+              id={mintTip.id}
+              style={{
+                backgroundColor: "#203C49",
+                fontSize: "12px",
+                fontWeight: 600,
+                padding: "8px",
+              }}
+              isOpen={mintHovered}
+              place="bottom-start"
+            />
+          )}
+          <div
+            className={twMerge(
+              "flex cursor-pointer flex-col items-center gap-2",
+              kaspaOnlyGated && "opacity-40",
+            )}
+            onClick={() => {
+              if (kaspaOnlyGated) {
+                return;
+              }
+
+              const url = new URL(browser.runtime.getURL("/popup.html"));
+              url.hash = `/mint-token`;
+
+              browser.tabs.create({ url: url.toString() });
+            }}
+            onMouseEnter={() => {
+              if (kaspaOnlyGated) setMintHovered(true);
+            }}
+            onMouseLeave={() => {
+              if (kaspaOnlyGated) setMintHovered(false);
+            }}
+            data-tooltip-id={mintTip.id}
+            data-tooltip-content={mintTip.content}
+          >
+            <div className="flex h-[46px] w-[46px] items-center justify-center rounded-full bg-white/10">
+              <Gavel size={20} className="text-white" />
+            </div>
+            <span className="text-daintree-400">Mint</span>
+          </div>
+        </>
+      }
+      tabs={tabs}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      tabsAside={
+        <div className="ml-auto">
+          <ManageAssetsMenu
+            isVisible={activeTab === "Assets" && !seedOnly}
+            onManageAssets={() => navigate("/manage-assets")}
+          />
         </div>
-        {!isMainnet && (
-          <div className="-mx-3 bg-[#854D0E4D] px-4 py-1.5 text-center text-[#EAB308]">
-            You’re in testnet mode
-          </div>
-        )}
-
-        {/* Content */}
-        <div className="flex flex-col items-center gap-3">
-          {/* Balance Display */}
-          <div className="flex flex-col items-center py-3">
-            <button onClick={() => toggleBalance()} className="mx-auto p-4">
-              {showBalance ? <EyeOff size={16} /> : <Eye size={16} />}
-            </button>
-
-            {totalBalanceFormatted === undefined ? (
-              <div className="mx-auto h-[54px] w-[160px] animate-pulse self-center rounded-xl bg-daintree-700" />
-            ) : (
-              <div className="relative flex items-center">
-                <span className="text-center text-4xl font-semibold text-white">
-                  {showBalance
-                    ? totalBalanceFormatted
-                    : `${symbolForCurrencyCode(currencyCode)}*****`}
-                </span>
-              </div>
+      }
+      bottomNav={<BottomNav />}
+    >
+      {activeTab === "Assets" &&
+        (zkas ? (
+          <div
+            className={twMerge(
+              "flex flex-col items-stretch gap-2",
+              !kaspaAccount && "mb-4",
             )}
-
-            {/* Performance */}
-            <div className="min-h-[44px] pt-2">
-              {showBalance && (
-                <HoverTooltip
-                  id="performance"
-                  text={
-                    "Your wallet’s total value change over the past 24 hours."
-                  }
-                  tooltipWidth="292px"
-                  place="bottom"
-                  style={{
-                    fontSize: "14px",
-                    lineBreak: "normal",
-                    textAlign: "center",
-                  }}
-                >
-                  <div
-                    className={twMerge(
-                      "flex items-center gap-2 text-sm font-medium",
-                      performance < 0 ? "text-[#EF4444]" : "text-[#14B8A6]",
-                    )}
-                  >
-                    <span className="min-w-[60px] text-right">
-                      {performance >= 0 ? "+" : "-"}{" "}
-                      {formatCurrency(Math.abs(performance), currencyCode)}{" "}
-                    </span>
-                    <span
-                      className={twMerge(
-                        "min-w-[60px] rounded-md px-1.5 py-1",
-                        performance < 0
-                          ? "bg-[#991B1B4D]/30"
-                          : "bg-[#115E594D]/30",
-                      )}
-                    >
-                      {performance >= 0 && "+"}
-                      {performanceInPercent}%
-                    </span>
-                  </div>
-                </HoverTooltip>
-              )}
-            </div>
+          >
+            <ZKasAssetRow
+              noAccount={!zkasAddress && !zkasLoading}
+              hidden={!showBalance}
+              balance={zkasBalance}
+              balanceSompi={zkasBalanceSompi}
+            />
+            {kaspaAccount && <Assets />}
           </div>
-
-          {/* Action Buttons */}
-          <div className="flex w-full justify-center gap-5 text-sm text-daintree-400">
-            <button
-              type="button"
-              className="flex flex-col items-center gap-2"
-              onClick={() => navigate("/asset-select")}
-              disabled={!isConnected}
-            >
-              <div
-                className={twMerge(
-                  "flex h-[46px] w-[46px] items-center justify-center rounded-full bg-white/10",
-                  !isConnected && "animate-pulse",
-                )}
-              >
-                <ArrowUp
-                  size={20}
-                  className={isConnected ? "text-white" : "text-daintree-600"}
-                />
-              </div>
-              <span className="text-daintree-400">Send</span>
-            </button>
-
-            <button
-              type="button"
-              className="flex flex-col items-center gap-2"
-              onClick={() => navigate("/receive/select-address")}
-              disabled={!isConnected}
-            >
-              <div
-                className={twMerge(
-                  "flex h-[46px] w-[46px] items-center justify-center rounded-full bg-white/10",
-                  !isConnected && "animate-pulse",
-                )}
-              >
-                <ArrowDown
-                  size={20}
-                  className={isConnected ? "text-white" : "text-daintree-600"}
-                />
-              </div>
-              <span className="text-daintree-400">Receive</span>
-            </button>
-
-            {/* Deploy */}
-            {isLedger && (
-              <Tooltip
-                id="deploy"
-                style={{
-                  backgroundColor: "#203C49",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  padding: "8px",
-                }}
-                isOpen={deployHovered}
-                place="bottom"
-              />
-            )}
-            <div
-              className={twMerge(
-                "flex cursor-pointer flex-col items-center gap-2",
-                isLedger && "opacity-40",
-              )}
-              onClick={() => {
-                if (isLedger) {
-                  return;
-                }
-
-                const url = new URL(browser.runtime.getURL("/popup.html"));
-                url.hash = `/deploy-token`;
-
-                browser.tabs.create({ url: url.toString() });
-              }}
-              onMouseEnter={() => {
-                if (isLedger) setDeployHovered(true);
-              }}
-              onMouseLeave={() => {
-                if (isLedger) setDeployHovered(false);
-              }}
-              data-tooltip-id="deploy"
-              data-tooltip-content="Ledger doesn’t support deploy function currently."
-            >
-              <div className="flex h-[46px] w-[46px] items-center justify-center rounded-full bg-white/10">
-                <Pencil size={20} className="text-white" />
-              </div>
-              <span className="text-daintree-400">Deploy</span>
-            </div>
-
-            {/* Mint */}
-            {isLedger && (
-              <Tooltip
-                id="mint"
-                style={{
-                  backgroundColor: "#203C49",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  padding: "8px",
-                }}
-                isOpen={mintHovered}
-                place="bottom-start"
-              />
-            )}
-            <div
-              className={twMerge(
-                "flex cursor-pointer flex-col items-center gap-2",
-                isLedger && "opacity-40",
-              )}
-              onClick={() => {
-                if (isLedger) {
-                  return;
-                }
-
-                const url = new URL(browser.runtime.getURL("/popup.html"));
-                url.hash = `/mint-token`;
-
-                browser.tabs.create({ url: url.toString() });
-              }}
-              onMouseEnter={() => {
-                if (isLedger) setMintHovered(true);
-              }}
-              onMouseLeave={() => {
-                if (isLedger) setMintHovered(false);
-              }}
-              data-tooltip-id="mint"
-              data-tooltip-content="Ledger doesn’t support mint function currently."
-            >
-              <div className="flex h-[46px] w-[46px] items-center justify-center rounded-full bg-white/10">
-                <Gavel size={20} className="text-white" />
-              </div>
-              <span className="text-daintree-400">Mint</span>
-            </div>
-          </div>
-
-          {/* Tabs */}
-          <div className="flex w-full flex-col gap-2 text-lg">
-            <div className="flex items-center font-semibold">
-              {tabs.map((tab, index) => (
-                <span
-                  key={index}
-                  className={twMerge(
-                    "cursor-pointer border-b-2 px-3 py-2",
-                    activeTab === tab
-                      ? "border-cyan-500 text-cyan-500"
-                      : "border-[#203C49]",
-                  )}
-                  onClick={() => setActiveTab(tab)}
-                >
-                  {tab}
-                </span>
-              ))}
-              {/* Right end of the tab row: the dropdown anchors to this edge */}
-              <div className="ml-auto">
-                <ManageAssetsMenu
-                  isVisible={activeTab === "Assets"}
-                  onManageAssets={() => navigate("/manage-assets")}
-                />
-              </div>
-            </div>
-
-            {/* Tab Content */}
-            {activeTab === "Assets" && <Assets />}
-            {activeTab === "NFT" && <NftList />}
-            {activeTab === "Names" && <Names />}
-            {activeTab === "Text" && <KNSText />}
-          </div>
-        </div>
-      </div>
-      <BottomNav />
-    </div>
+        ) : (
+          kaspaTab(<Assets />)
+        ))}
+      {activeTab === "NFT" && kaspaTab(<NftList />)}
+      {activeTab === "Names" && kaspaTab(<Names />)}
+      {activeTab === "Text" && kaspaTab(<KNSText />)}
+    </DashboardFrame>
   );
 }
