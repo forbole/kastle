@@ -24,7 +24,8 @@ import UtxoReviewPage from "@/ui/full-page/utxo/UtxoReviewPage";
 const ESTIMATE_DELAY_MS = 300;
 
 type View =
-  | { kind: "list" }
+  // isRefused: a review was asked for and there is nothing to review
+  | { kind: "list"; isRefused?: boolean }
   // opened for the review of the small UTXOs: waits for the first read
   | { kind: "opening" }
   // the chosen UTXOs are read again and planned
@@ -127,8 +128,12 @@ export default function UtxoPage() {
     if (result.kind === "failed") {
       return setView({ kind: "error", logs: result.logs });
     }
-    // too few left, or the fee is above the amount: the list says so itself
-    if (result.kind !== "ready") return setView({ kind: "list" });
+    if (result.kind !== "ready") {
+      // too few, or worth less than their fee: the list says it of its ticks,
+      // which are the ones that were planned, not the ones of an earlier read
+      if (ids === "small") setSelectedIds(result.selectedIds);
+      return setView({ kind: "list", isRefused: true });
+    }
     // what the review shows is what Back shows ticked, and what a retry plans
     setSelectedIds(result.inputIds);
     setView({ kind: "review" });
@@ -305,6 +310,7 @@ export default function UtxoPage() {
         }
         isReviewHintError={isTooHigh}
         isBusy={isPlanning}
+        keepFooter={view.kind === "list" && view.isRefused}
         onClose={() => window.close()}
         onSelectionChange={setSelectedIds}
         onSortChange={setSort}

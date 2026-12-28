@@ -6,7 +6,7 @@ export async function openUtxoPage({
   select,
   raw = false,
 }: {
-  /** Goes straight to the review of the small UTXOs. */
+  /** Goes straight to the review of the small UTXOs, or says why there is none. */
   select?: "small";
   /** With Raw Details open. */
   raw?: boolean;

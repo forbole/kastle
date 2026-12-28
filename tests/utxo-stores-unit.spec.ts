@@ -141,6 +141,12 @@ test.describe("computeUtxoOverview", () => {
   });
 });
 
+/** What the node listed when it was asked at `askedAt`. */
+const listing = (keys: readonly string[], askedAt: number) => ({
+  keys: new Set(keys),
+  askedAt,
+});
+
 /** Outpoint keys of `address`'s stored inputs that are still in flight. */
 const keptOut = (networkId: string, address: string, now: number) =>
   m
@@ -173,7 +179,7 @@ test.describe("in-flight inputs", () => {
     await m.addInFlight(NET, ME, ["a:0", "b:0"], "submitted", 1_000);
     await m.addInFlight(NET, "kaspa:other", ["c:0"], "submitted", 1_000);
     expect(
-      await m.settleInFlight(NET, ME, new Set(["b:0", "x:0"]), 2_000),
+      await m.settleInFlight(NET, ME, listing(["b:0", "x:0"], 2_000), 2_000),
     ).toEqual(["b:0"]);
     expect(keptOut(NET, ME, 2_000)).toEqual(["b:0"]);
     // the list was this account's: it says nothing about another's inputs
@@ -184,9 +190,37 @@ test.describe("in-flight inputs", () => {
     await m.addInFlight(NET, ME, ["a:0"], "unconfirmed", 1_000);
     expect(keptOut(NET, ME, 600_999)).toEqual(["a:0"]);
     expect(keptOut(NET, ME, 601_000)).toEqual([]);
-    expect(await m.settleInFlight(NET, ME, new Set(["a:0"]), 601_000)).toEqual(
-      [],
-    );
+    expect(
+      await m.settleInFlight(NET, ME, listing(["a:0"], 601_000), 601_000),
+    ).toEqual([]);
+    expect(m.store.get("session:utxo-in-flight")).toEqual([]);
+  });
+
+  test("a read settles only what was stored before it asked the node", async () => {
+    await m.addInFlight(NET, ME, ["gone:0", "listed:0"], "submitted", 1_000);
+    // the read asks at 2,000; these are sent while it waits for its answer
+    await m.addInFlight(NET, ME, ["new:0"], "submitted", 2_001);
+    await m.addInFlight(NET, ME, ["newListed:0"], "unconfirmed", 2_001);
+    const late = listing(["listed:0", "newListed:0"], 2_000);
+    // what is in flight among the UTXOs of that answer: new:0 is not one
+    expect(await m.settleInFlight(NET, ME, late, 9_000)).toEqual([
+      "listed:0",
+      "newListed:0",
+    ]);
+    expect(keptOut(NET, ME, 9_000)).toEqual([
+      "listed:0",
+      "new:0",
+      "newListed:0",
+    ]);
+
+    // a read that asked after it was stored does settle it
+    await m.settleInFlight(NET, ME, listing(["listed:0"], 9_000), 9_000);
+    expect(keptOut(NET, ME, 9_000)).toEqual(["listed:0"]);
+  });
+
+  test("an input newer than the read is still dropped when its time is up", async () => {
+    await m.addInFlight(NET, ME, ["new:0"], "submitted", 2_001);
+    await m.settleInFlight(NET, ME, listing([], 2_000), 122_001);
     expect(m.store.get("session:utxo-in-flight")).toEqual([]);
   });
 
@@ -236,7 +270,7 @@ test.describe("in-flight inputs", () => {
     await m.settleInFlight(
       NET,
       ME,
-      new Set([...batch("lost", 80), ...old]),
+      listing([...batch("lost", 80), ...old], 3_000),
       3_000,
     );
     await m.addInFlight(NET, ME, batch("new", 80), "submitted", 4_000);
@@ -358,7 +392,7 @@ test.describe("two documents at once", () => {
     await Promise.all([
       m.addInFlight(NET, ME, ["a:0"], "submitted", 1_000),
       tab.addInFlight(NET, ME, ["b:0"], "unconfirmed", 1_000),
-      tab.settleInFlight(NET, "kaspa:other", new Set(), 1_000),
+      tab.settleInFlight(NET, "kaspa:other", listing([], 1_000), 1_000),
     ]);
     expect(log).toEqual(turns("utxo-in-flight", 3));
     expect(keptOut(NET, ME, 1_000).sort()).toEqual(["a:0", "b:0"]);

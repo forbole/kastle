@@ -98,6 +98,8 @@ export function useAccountUtxos({
       throw new Error("The wallet is not connected to a node");
     }
     const order = ++readsStarted;
+    // before the request: its answer may not know what is sent from here on
+    const askedAt = Date.now();
     const [{ entries }, virtualDaaScore] = await Promise.all([
       rpcClient.getUtxosByAddresses(addresses),
       readDaaScore(rpcClient),
@@ -105,12 +107,15 @@ export function useAccountUtxos({
     if (!Array.isArray(entries)) {
       throw new Error("The node answered without a UTXO list");
     }
-    const listed = new Set(entries.map((e) => outpointKey(e.outpoint)));
+    const keys = new Set(entries.map((e) => outpointKey(e.outpoint)));
     // one moment for both: what is in use now has an end that is still to come
     const now = Date.now();
-    const inUse = await settleInFlight(networkId, address, listed, now).catch(
-      () => [],
-    );
+    const inUse = await settleInFlight(
+      networkId,
+      address,
+      { keys, askedAt },
+      now,
+    ).catch(() => []);
     const inUseUntil =
       inUse.length > 0
         ? await nextInFlightExpiry(networkId, address, now).catch(

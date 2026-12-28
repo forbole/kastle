@@ -66,6 +66,11 @@ export interface UtxoListPageProps {
    * not change under the plan. Close keeps working.
    */
   isBusy?: boolean;
+  /**
+   * The footer stays with nothing ticked too, and says what is missing. Set it
+   * when a review was asked for and could not be made.
+   */
+  keepFooter?: boolean;
   onClose?: () => void;
   /** Reports the ticked ids on load and after every change, so the parent can estimate the fee. */
   onSelectionChange?: (selectedIds: string[]) => void;
@@ -128,6 +133,7 @@ export default function UtxoListPage({
   reviewDisabledHint,
   isReviewHintError = false,
   isBusy = false,
+  keepFooter = false,
   onClose,
   onSelectionChange,
   onReview,
@@ -419,7 +425,7 @@ export default function UtxoListPage({
 
       {/* Invisible while "Select small UTXOs" is open: its result would show next to the old selection.
           It keeps its space, so the list does not move under the cursor when the popover closes. */}
-      {selected.length > 0 && (
+      {(selected.length > 0 || (keepFooter && !isEmpty)) && (
         <div
           className={`flex items-center gap-4 px-10 py-6 ${isAmountOpen ? "invisible" : ""}`}
         >
@@ -438,9 +444,11 @@ export default function UtxoListPage({
             >
               {isReviewDisabled && reviewDisabledHint
                 ? reviewDisabledHint
-                : selected.length === 1
-                  ? "Select at least 2 UTXOs"
-                  : `${formatKas(selectedKas)} KAS · ${formatFiat(selectedKas)}`}
+                : !canSelect
+                  ? "Nothing to combine"
+                  : selected.length < 2
+                    ? "Select at least 2 UTXOs"
+                    : `${formatKas(selectedKas)} KAS · ${formatFiat(selectedKas)}`}
             </p>
           </div>
           <div className="w-[220px] shrink-0">

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   createMemoryRouter,
@@ -11,6 +12,7 @@ import wasmUrl from "@/assets/kaspa_bg.wasm?url";
 import UtxoPage from "@/components/screens/full-pages/UtxoPage";
 import UtxoCombine from "@/components/screens/UtxoCombine";
 import UtxoHomeBanner from "@/components/dashboard/UtxoHomeBanner";
+import UtxoSheet from "@/components/dashboard/UtxoSheet";
 import UtxoTab from "@/components/dashboard/UtxoTab";
 import useKaspaHotWalletSigner from "@/hooks/wallet/useKaspaHotWalletSigner";
 import { useAccountUtxos } from "@/hooks/utxo/useAccountUtxos";
@@ -44,12 +46,19 @@ declare global {
 function Home() {
   const navigate = useNavigate();
   const overview = useUtxoOverview();
+  const [isSheetOpen, setIsSheetOpen] = useState(false);
   return (
     <>
       <h1>Home</h1>
       <button onClick={() => navigate("/utxo-combine")}>Combine small</button>
+      <button onClick={() => setIsSheetOpen(true)}>Learn more</button>
       <UtxoHomeBanner overview={overview} onInfo={() => {}} />
       <UtxoTab overview={overview} />
+      <UtxoSheet
+        isOpen={isSheetOpen}
+        onClose={() => setIsSheetOpen(false)}
+        overview={overview}
+      />
     </>
   );
 }

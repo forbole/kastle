@@ -184,7 +184,7 @@ test("the sheet's Combine now: the popup's review, or the full tab with fewer th
   });
   await button(page, "What is a UTXO?").click();
   await button(page, "Combine now").click();
-  expect(await openedFullTabs(page)).toEqual([{}]);
+  expect(await openedFullTabs(page)).toEqual([{ select: "small" }]);
 });
 
 test("the sheet's Combine now with small UTXOs worth less than their fee: the full tab, not the popup's review", async ({
@@ -196,7 +196,7 @@ test("the sheet's Combine now with small UTXOs worth less than their fee: the fu
   });
   await button(page, "What is a UTXO?").click();
   await button(page, "Combine now").click();
-  await expect.poll(() => openedFullTabs(page)).toEqual([{}]);
+  await expect.poll(() => openedFullTabs(page)).toEqual([{ select: "small" }]);
   await expect(landed(page)).toHaveCount(0);
 });
 

@@ -754,6 +754,83 @@ test.describe("full tab", () => {
     expect(errors).toEqual([]);
   });
 
+  const DUST = { count: 3, sompi: 50_000 };
+  const LARGE = { count: 3, sompi: 2 * KAS };
+  const TOO_FEW = "Select at least 2 UTXOs";
+  const TOO_HIGH = "Fee is higher than the amount";
+  const reasons: [string, HarnessConfig, string, string][] = [
+    [
+      "small ones worth less than their fee",
+      { utxos: [DUST, LARGE] },
+      "3 UTXOs selected",
+      TOO_HIGH,
+    ],
+    [
+      // the ticks are the planned ones, not those of the page's first read
+      "the same, most of them listed only by the second read",
+      { utxos: [DUST], node: { firstReadLists: 1 } },
+      "3 UTXOs selected",
+      TOO_HIGH,
+    ],
+    [
+      "one small UTXO",
+      { utxos: [{ count: 1, sompi: 0.4 * KAS }, LARGE] },
+      "1 UTXO selected",
+      TOO_FEW,
+    ],
+    ["no small UTXO", { utxos: [LARGE] }, "0 UTXOs selected", TOO_FEW],
+    [
+      "a single UTXO",
+      { utxos: [{ count: 1, sompi: 0.4 * KAS }] },
+      "0 UTXOs selected",
+      "Nothing to combine",
+    ],
+    [
+      "one available, the others pending",
+      {
+        utxos: [
+          { count: 1, sompi: 0.4 * KAS },
+          { count: 3, sompi: 0.4 * KAS, daa: 9_999_995 },
+        ],
+      },
+      "0 UTXOs selected",
+      "Nothing to combine",
+    ],
+  ];
+  for (const [name, config, selected, reason] of reasons) {
+    test(`?select=small without a combine says why, nothing clicked: ${name}`, async ({
+      page,
+    }) => {
+      const errors = await open(page, config, "/utxo?select=small");
+      await expect(page.getByText(reason, { exact: true })).toBeVisible();
+      await expect(page.getByText(selected, { exact: true })).toBeVisible();
+      await expect(button(page, "Review")).toBeDisabled();
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test("?select=small of an empty wallet: no UTXOs yet, and no footer", async ({
+    page,
+  }) => {
+    await open(page, { utxos: [] }, "/utxo?select=small");
+    await expect(page.getByText("No UTXOs yet")).toBeVisible();
+    await expect(button(page, "Review")).toHaveCount(0);
+  });
+
+  test("after the reason the list works as ever; opened by itself it has no footer", async ({
+    page,
+  }) => {
+    await open(page, { utxos: [LARGE] }, "/utxo?select=small");
+    await expect(page.getByText(TOO_FEW)).toBeVisible();
+    await reviewAll(page);
+    await expect(page.getByText("3 UTXOs into 1")).toBeVisible();
+
+    const list = await page.context().newPage();
+    await open(list, { utxos: [LARGE] });
+    await expect(rows(list, "2.00 KAS")).toHaveCount(3);
+    await expect(button(list, "Review")).toHaveCount(0);
+  });
+
   test("Back and Try again keep what the review showed, UTXOs that arrived before it included", async ({
     page,
   }) => {
@@ -886,6 +963,39 @@ test.describe("fresh reads that overlap", () => {
   });
 });
 
+test("a read that answers late keeps the inputs sent while it waited, and settles the older ones", async ({
+  page,
+}) => {
+  await open(
+    page,
+    { utxos: [{ count: 3, sompi: 1 * KAS }], node: { holdReadAt: 1 } },
+    "/reads",
+  );
+  /** Stores an input the held answer does not have. */
+  const send = (key: string) =>
+    page.evaluate((k) => {
+      const name = "session:utxo-in-flight";
+      const entry = {
+        key: k,
+        networkId: "mainnet",
+        address: window.__utxo.addresses[0],
+        at: Date.now(),
+        state: "submitted",
+      };
+      const all = JSON.parse(localStorage.getItem(name) ?? "[]");
+      localStorage.setItem(name, JSON.stringify([...all, entry]));
+    }, key);
+  await send("before:0");
+  await page.waitForTimeout(5);
+  const late = page.evaluate(() => window.__utxo.readFresh!());
+  await expect.poll(async () => (await state(page)).calls.utxos).toBe(1);
+  await page.waitForTimeout(5);
+  await send("after:0");
+  await update(page, { node: { holdReadAt: undefined } });
+  expect(await late).toBe(3);
+  expect((await inFlight(page)).map(({ key }) => key)).toEqual(["after:0"]);
+});
+
 test.describe("popup", () => {
   const SMALL = { count: 12, sompi: 0.25 * KAS };
   const NOT_COMBINED = "UTXOs not combined";
@@ -936,6 +1046,32 @@ test.describe("popup", () => {
     await expect(page.getByText("Send fees lowered")).toHaveCount(0);
     await expect(page.getByText("Lower your send fees")).toHaveCount(0);
     expect(errors).toEqual([]);
+  });
+
+  test("the sheet's Combine now: the review here, or the full tab that says why there is none", async ({
+    page,
+  }) => {
+    const combineNow = async (on: Page) => {
+      // Home knows the UTXOs
+      await expect(on.getByText(/^\d+ UTXOs · /)).toBeVisible();
+      await button(on, "Learn more").click();
+      await button(on, "Combine now").click();
+    };
+    await open(page, { utxos: [SMALL] }, "/dashboard");
+    await combineNow(page);
+    await expect(page.getByText("12 small UTXOs into 1")).toBeVisible();
+    expect((await state(page)).openedUtxoPages).toEqual([]);
+
+    const dust = { utxos: [{ count: 3, sompi: 50_000 }] };
+    const other = await page.context().newPage();
+    await open(other, dust, "/dashboard");
+    await combineNow(other);
+    const [options] = (await state(other)).openedUtxoPages;
+    const tab = await page.context().newPage();
+    // what openUtxoPage makes of its options
+    const query = new URLSearchParams(options as Record<string, string>);
+    await open(tab, dust, `/utxo?${query}`);
+    await expect(tab.getByText("Fee is higher than the amount")).toBeVisible();
   });
 
   test("Home reads the node again only when the balance changes", async ({

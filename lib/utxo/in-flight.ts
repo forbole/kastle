@@ -45,14 +45,22 @@ export class QuarantineError extends Error {
   }
 }
 
-/** Drops what is too old and, given `listed`, what the node no longer lists. */
+/** What the node listed, by outpoint key, and when it was asked. */
+export type NodeListing = { keys: ReadonlySet<string>; askedAt: number };
+
+/**
+ * Drops what is too old and, given a `listing`, what the node no longer lists.
+ * An input stored after the node was asked stays: that answer can be older than
+ * the input, so its absence says nothing.
+ */
 export function pruneInFlight(
   entries: readonly InFlightEntry[],
-  { now, listed }: { now: number; listed?: ReadonlySet<string> },
+  { now, listing }: { now: number; listing?: NodeListing },
 ): InFlightEntry[] {
   return entries.filter(
     ({ at, key, state }) =>
-      now - at < IN_FLIGHT_TTL_MS[state] && (!listed || listed.has(key)),
+      now - at < IN_FLIGHT_TTL_MS[state] &&
+      (!listing || listing.keys.has(key) || at > listing.askedAt),
   );
 }
 
@@ -123,18 +131,20 @@ export function addInFlight(
 
 /**
  * Forgets the inputs the node no longer lists for this account: their spend was
- * accepted. Returns the keys still in flight.
+ * accepted. Returns the keys still in flight that `listing` has. One kept only
+ * because it is newer than the listing is not among them: there is no UTXO in
+ * that listing to keep out of a combine.
  */
 export function settleInFlight(
   networkId: string,
   address: string,
-  listed: ReadonlySet<string>,
+  listing: NodeListing,
   now = Date.now(),
 ): Promise<string[]> {
   return update(async () => {
     const all = await readAll();
     const mine = isOf(networkId, address);
-    const own = pruneInFlight(all.filter(mine), { now, listed });
+    const own = pruneInFlight(all.filter(mine), { now, listing });
     const others = pruneInFlight(
       all.filter((entry) => !mine(entry)),
       { now },
@@ -142,6 +152,6 @@ export function settleInFlight(
     if (own.length + others.length !== all.length) {
       await storage.setItem(KEY, [...others, ...own]);
     }
-    return own.map(({ key }) => key);
+    return own.map(({ key }) => key).filter((key) => listing.keys.has(key));
   });
 }

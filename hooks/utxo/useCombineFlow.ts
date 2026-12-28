@@ -24,9 +24,9 @@ import { sompiToKaspaString, version } from "@/wasm/core/kaspa";
 export type PrepareResult =
   // inputIds: the UTXOs the plan spends
   | { kind: "ready"; inputIds: string[] }
-  // fewer than 2 of the selected UTXOs are left to combine
-  | { kind: "too-few" }
-  | { kind: "fee-exceeds" }
+  // fewer than 2 of the selected UTXOs are left to combine, or they are worth
+  // less than their fee. selectedIds: what was asked for, "small" as its UTXOs
+  | { kind: "too-few" | "fee-exceeds"; selectedIds: string[] }
   | { kind: "failed"; logs: string }
   // the account or network changed, or reset() was called: nothing to show
   | { kind: "stale" };
@@ -133,6 +133,7 @@ export function useCombineFlow(
       utxoQuery: "not-run",
     };
     setPlanned(undefined);
+    let selectedIds: string[] = [];
     try {
       if (!address || !networkId) throw new Error("The wallet is not loaded");
       if (signer) {
@@ -141,21 +142,21 @@ export function useCombineFlow(
         log.stage = "plan:utxo-query";
       }
       const fresh = await readFresh(log);
-      const ids =
+      selectedIds =
         selected === "small"
           ? smallAvailable(fresh.rows, address).map(({ id }) => id)
-          : selected;
+          : [...selected];
       Object.assign(log, {
         stage: "plan:build",
         fetchedCount: fresh.entries.length,
         spentOutpointsCount: fresh.inUse.length,
         liveCount: fresh.rows.length,
         unsupportedCount: fresh.unsupportedCount,
-        selectedCount: ids.length,
+        selectedCount: selectedIds.length,
       } satisfies OptimizeRunLog);
       const plan = await planCombine({
         entries: fresh.entries,
-        selected: ids,
+        selected: selectedIds,
         accountAddresses: addresses,
         changeAddress: address,
         networkId,
@@ -183,8 +184,10 @@ export function useCombineFlow(
     } catch (error) {
       if (isStale()) return { kind: "stale" };
       const code = error instanceof ConsolidationError ? error.code : undefined;
-      if (code === "too-few-selected") return { kind: "too-few" };
-      if (code === "fee-exceeds-amount") return { kind: "fee-exceeds" };
+      if (code === "too-few-selected") return { kind: "too-few", selectedIds };
+      if (code === "fee-exceeds-amount") {
+        return { kind: "fee-exceeds", selectedIds };
+      }
       return { kind: "failed", logs: planFailure(error, log) };
     }
   };
