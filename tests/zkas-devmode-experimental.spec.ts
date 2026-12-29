@@ -354,6 +354,45 @@ test("turning ZKas on asks to switch and leaves the network alone; backing out o
   }
 });
 
+test("Experimental features already on with no ZKas choice stored shows ZKas on only with a daemon set", async () => {
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.KASTLE_TEST_CHROMIUM_EXECUTABLE,
+  });
+  try {
+    const stored = {
+      networkId: "mainnet",
+      currency: "USD",
+      lockTimeout: 5,
+      preview: false,
+      activeChain: "kaspa",
+    };
+    for (const daemon of [undefined, { mainnet: "https://daemon.example" }]) {
+      const page = await browser.newPage();
+      const { errors, toggle } = await openDevMode(page, {
+        "local:settings": stored,
+      });
+      // As an older version left it: Experimental on, no ZKas choice.
+      await page.evaluate(
+        (value) =>
+          (
+            window as unknown as {
+              storage: { setItem: (k: string, v: unknown) => Promise<void> };
+            }
+          ).storage.setItem("local:settings", value),
+        { ...stored, preview: true, zkasDaemonUrls: daemon },
+      );
+      await expect(toggle).toBeChecked();
+      if (daemon) await expect(zkasToggle(page)).toBeChecked();
+      else await expect(zkasToggle(page)).not.toBeChecked();
+      expect(errors).toEqual([]);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test("Switch now with no daemon opens the consent sheet; Cancel turns ZKas off, finishing goes to the dashboard", async () => {
   const browser = await chromium.launch({
     headless: true,

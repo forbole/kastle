@@ -179,11 +179,13 @@ export default function DevMode() {
 
   const loading = isSettingsLoading || isZKasGateLoading;
   const experimentalOn = settings?.preview === true;
-  // No stored choice counts as on, as in lib/wallet-network.
-  const zkasOn = experimentalOn && zkasEnabled !== false;
+  // Experimental features used to turn ZKas on with no choice stored. Show that
+  // as on only once a daemon is set, which means the terms were accepted.
+  const zkasOn =
+    experimentalOn && (zkasEnabled ?? hasConfiguredZKasDaemon(settings));
 
-  // Turning on only asks: ZKas is saved as on once the terms are accepted, so
-  // leaving partway never shows it on.
+  // Turning on only asks: it is saved once the terms are accepted, so leaving
+  // before that never shows ZKas on.
   const updateZKas = (enabled: boolean) => {
     if (enabled) setSwitchPromptOpen(true);
     else void save(true, false);

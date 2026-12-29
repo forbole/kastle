@@ -633,7 +633,7 @@ test("a denied permission keeps the sheet open, saves nothing, and Continue retr
     await confirmButton(page).click();
 
     await expect(sheet(page).getByRole("alert")).toHaveText(
-      "Kastle needs browser permission to connect. Nothing changed. Press Continue to try again.",
+      "Kastle needs browser permission to connect. Press Continue to try again.",
     );
     await expect(sheet(page)).toBeVisible();
     const denied = await state(page);
@@ -1178,7 +1178,7 @@ test("Chrome: Deny, reopen: one error, nothing saved, and the next ZKas pick sho
     await expect
       .poll(async () => (await state(page)).toasts)
       .toEqual([
-        "error:ZKas wasn't turned on: Kastle didn't get browser permission. Choose ZKas Mainnet in Settings to try again.",
+        "error:ZKas setup not finished: Kastle didn't get browser permission. Choose ZKas Mainnet in Settings to try again.",
       ]);
     const denied = await state(page);
     expect(denied.store[PENDING]).toBeUndefined();
@@ -1257,7 +1257,7 @@ test("a record older than 30 minutes is dropped on reopen, with no permission ch
     await expect
       .poll(async () => (await state(page)).toasts)
       .toEqual([
-        "error:ZKas wasn't turned on: the setup expired. Nothing was saved. Choose ZKas Mainnet in Settings to try again.",
+        "error:ZKas setup not finished: the setup expired. Nothing was saved. Choose ZKas Mainnet in Settings to try again.",
       ]);
     const after = await state(page);
     expect(after.store[PENDING]).toBeUndefined();
@@ -1293,7 +1293,7 @@ test("an account changed before reopen aborts the setup: nothing saved, record c
       .poll(async () => (await state(page)).toasts)
       .toEqual([
         "info:Finishing ZKas setup…",
-        "error:ZKas wasn't turned on: Selected ZKas account changed. Review and retry. Nothing was saved.",
+        "error:ZKas setup not finished: Selected ZKas account changed. Review and retry. Nothing was saved.",
       ]);
     const after = await state(page);
     expect(after.store[PENDING]).toBeUndefined();

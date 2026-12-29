@@ -72,7 +72,7 @@ export default function ZKasDaemonConsent({
     } catch (cause) {
       setError(
         cause instanceof Error && cause.name === "ZKasPermissionDenied"
-          ? "Kastle needs browser permission to connect. Nothing changed. Press Continue to try again."
+          ? "Kastle needs browser permission to connect. Press Continue to try again."
           : `ZKas wallet service not connected: ${reason(cause)}. Nothing was saved.`,
       );
       setBusy(false);
