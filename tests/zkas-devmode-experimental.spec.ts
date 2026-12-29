@@ -124,6 +124,13 @@ async function openDevMode(page: Page, initial: Store) {
   const toggle = page.getByRole("checkbox");
   await expect(toggle).toBeEnabled();
   await expect(toggle).not.toBeChecked();
+  // The ZKas card shows before opting in, with its button off.
+  await expect(
+    page.getByText("A shielded network. Payments use real funds."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Set up ZKas" }),
+  ).toBeDisabled();
   return { errors, toggle };
 }
 
@@ -146,13 +153,13 @@ test("a fresh install (no stored settings) can enable Experimental features", as
     const { errors, toggle } = await openDevMode(page, {});
     expect((await read(page)).store).toEqual({});
 
-    // Controlled input: it shows checked, with the hint, once the write lands.
-    // The screen stays put: ZKas Mainnet is picked in Settings → Network.
+    // Controlled input: it shows checked, and the ZKas button enables, once the
+    // write lands. The screen stays put.
     await toggle.click();
     await expect(toggle).toBeChecked();
     await expect(
-      page.getByText("ZKas Mainnet is available in Settings → Network."),
-    ).toBeVisible();
+      page.getByRole("button", { name: "Set up ZKas" }),
+    ).toBeEnabled();
     await expect(page.getByText("ZKas settings")).toHaveCount(0);
 
     const { store, rejections } = await read(page);
@@ -210,13 +217,13 @@ test("stored settings still win over a stale loaded snapshot", async () => {
       later,
     );
 
-    // Controlled input: it shows checked, with the hint, once the write lands.
-    // The screen stays put: ZKas Mainnet is picked in Settings → Network.
+    // Controlled input: it shows checked, and the ZKas button enables, once the
+    // write lands. The screen stays put.
     await toggle.click();
     await expect(toggle).toBeChecked();
     await expect(
-      page.getByText("ZKas Mainnet is available in Settings → Network."),
-    ).toBeVisible();
+      page.getByRole("button", { name: "Set up ZKas" }),
+    ).toBeEnabled();
     await expect(page.getByText("ZKas settings")).toHaveCount(0);
 
     const { store, rejections } = await read(page);

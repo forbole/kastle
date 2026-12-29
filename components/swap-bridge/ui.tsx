@@ -652,6 +652,8 @@ const TERMS_SHEET_LAYOUT = {
  * The T&C sheet (Figma "Dropdown Menu/bottom sheet"): title, an optional
  * scrolling block, an agree checkbox, then Cancel / Confirm. Confirm stays
  * disabled until the box is checked; while busy, nothing can be pressed.
+ * A later step of the same sheet omits `agreement` (no checkbox row) and may
+ * pass `onBack`; the box stays ticked because the sheet stays mounted.
  */
 export function TermsSheet({
   title,
@@ -662,23 +664,28 @@ export function TermsSheet({
   busy,
   busyLabel,
   compact,
+  confirmLabel = "Confirm",
   onCancel,
+  onBack,
   onConfirm,
 }: {
   title: string;
-  /** The text beside the checkbox. */
-  agreement: ReactNode;
+  /** The text beside the checkbox. Omit for no checkbox. */
+  agreement?: ReactNode;
   /** The checkbox's accessible name. */
-  checkboxLabel: string;
+  checkboxLabel?: string;
   /** Scrolls above the checkbox row. */
   children?: ReactNode;
   error?: string;
   busy?: boolean;
-  /** Replaces "Confirm" while busy. */
+  /** Replaces the action's label while busy. */
   busyLabel?: string;
   /** Tighter spacing, for terms that must fit the popup unscrolled. */
   compact?: boolean;
+  confirmLabel?: string;
   onCancel: () => void;
+  /** When set, the left button reads "Back". Escape is still Cancel. */
+  onBack?: () => void;
   onConfirm: () => void;
 }) {
   const [checked, setChecked] = useState(false);
@@ -709,25 +716,27 @@ export function TermsSheet({
         <div className="h-px w-full bg-daintree-700" />
       </div>
       {children && <div className={layout.body}>{children}</div>}
-      <div className={layout.agreement}>
-        <span>{agreement}</span>
-        <button
-          type="button"
-          role="checkbox"
-          aria-checked={checked}
-          aria-label={checkboxLabel}
-          disabled={busy}
-          onClick={() => setChecked(!checked)}
-          className={twMerge(
-            "flex size-4 flex-none items-center justify-center rounded border",
-            checked
-              ? "border-icy-blue-400 bg-icy-blue-400"
-              : "border-daintree-400",
-          )}
-        >
-          {checked && <Check size={14} className="text-white" />}
-        </button>
-      </div>
+      {agreement !== undefined && (
+        <div className={layout.agreement}>
+          <span>{agreement}</span>
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={checked}
+            aria-label={checkboxLabel}
+            disabled={busy}
+            onClick={() => setChecked(!checked)}
+            className={twMerge(
+              "flex size-4 flex-none items-center justify-center rounded border",
+              checked
+                ? "border-icy-blue-400 bg-icy-blue-400"
+                : "border-daintree-400",
+            )}
+          >
+            {checked && <Check size={14} className="text-white" />}
+          </button>
+        </div>
+      )}
       {error && (
         <p role="alert" className={layout.error}>
           <AlertCircle size={16} className="flex-none" />
@@ -739,17 +748,17 @@ export function TermsSheet({
           type="button"
           disabled={busy}
           className={layout.cancel}
-          onClick={onCancel}
+          onClick={onBack ?? onCancel}
         >
-          Cancel
+          {onBack ? "Back" : "Cancel"}
         </button>
         <button
           type="button"
-          disabled={!checked || busy}
+          disabled={(agreement !== undefined && !checked) || busy}
           onClick={onConfirm}
           className="flex-1 rounded-full bg-icy-blue-400 px-4 py-3.5 text-[15px] font-semibold text-white disabled:bg-icy-blue-700/30 disabled:text-white/20"
         >
-          {busy && busyLabel ? busyLabel : "Confirm"}
+          {busy && busyLabel ? busyLabel : confirmLabel}
         </button>
       </div>
     </Modal>

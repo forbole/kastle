@@ -123,6 +123,9 @@ export default function DevMode() {
     });
   };
   const experimentalOn = Boolean(settings?.preview && zkasEnabled !== false);
+  // TODO: not wired. "Set up ZKas" does nothing until this opens the consent
+  // sheet; do not release it like this.
+  const onSetUpZKas = () => {};
 
   return (
     <div className="flex h-full flex-col gap-4 p-6">
@@ -159,11 +162,22 @@ export default function DevMode() {
           />
         </div>
       </div>
-      {experimentalOn && (
-        <p role="status" className="text-sm text-daintree-200">
-          ZKas Mainnet is available in Settings → Network.
-        </p>
-      )}
+      <div className="flex flex-col gap-3 rounded-xl border border-gray-700 bg-[#1E343D] p-5">
+        <div className="flex flex-col gap-1">
+          <span className="text-base font-semibold">ZKas Mainnet</span>
+          <span className="text-sm text-daintree-200">
+            A shielded network. Payments use real funds.
+          </span>
+        </div>
+        <button
+          type="button"
+          disabled={!experimentalOn || isSettingsLoading || isZKasGateLoading}
+          onClick={onSetUpZKas}
+          className="rounded-full bg-icy-blue-400 px-4 py-3.5 text-[15px] font-semibold text-white disabled:bg-icy-blue-700/30 disabled:text-white/20"
+        >
+          Set up ZKas
+        </button>
+      </div>
 
       {import.meta.env.DEV && (
         <div className="flex flex-col gap-2 rounded-xl border border-gray-700 bg-[#1E343D] p-5">
