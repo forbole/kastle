@@ -261,9 +261,9 @@ export default function DevMode() {
             and is made for more private payments.
           </p>
           <p>
-            To use it, switch your wallet to ZKas Mainnet. You will see only
-            ZKAS there. Your KAS is still in your wallet. To see it again,
-            switch back to Mainnet in Settings.
+            To use it, switch your wallet to ZKas Mainnet. Send and Receive on
+            your home screen will then use ZKAS. Your KAS is still there, listed
+            below ZKAS. You can switch back to Mainnet in Settings anytime.
           </p>
         </div>
         <div className="flex items-center gap-3 px-1">
