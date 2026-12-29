@@ -106,6 +106,7 @@ export default function ZKasDaemonConsent({
       busy={busy}
       busyLabel="Connecting…"
       compact
+      cancelOnOutsideClick
       onCancel={onCancel}
       onBack={
         asking

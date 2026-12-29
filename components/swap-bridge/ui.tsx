@@ -669,6 +669,7 @@ export function TermsSheet({
   compact,
   confirmLabel = "Confirm",
   confirmDisabled,
+  cancelOnOutsideClick,
   onCancel,
   onBack,
   onConfirm,
@@ -689,6 +690,8 @@ export function TermsSheet({
   confirmLabel?: string;
   /** Keeps the action off for a reason other than the checkbox or busy. */
   confirmDisabled?: boolean;
+  /** Clicking above the sheet is Cancel too. Not while busy. */
+  cancelOnOutsideClick?: boolean;
   onCancel: () => void;
   /** When set, the left button reads "Back". Escape is still Cancel. */
   onBack?: () => void;
@@ -712,6 +715,7 @@ export function TermsSheet({
         dialog.showModal();
         dialog.focus();
       }}
+      onBackdropClick={cancelOnOutsideClick && !busy ? onCancel : undefined}
       focusDialog
       className={layout.dialog}
     >
