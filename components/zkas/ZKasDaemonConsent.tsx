@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { TermsSheet } from "@/components/swap-bridge/ui";
 import toast from "@/components/Toast";
 import { HostedDaemonConsentTerms } from "@/components/zkas/HostedDaemonTerms";
@@ -28,13 +27,15 @@ const reason = (cause: unknown) =>
  * open with the reason; once saved, it closes and reports what is pending.
  */
 export default function ZKasDaemonConsent({
+  onAccept,
   onCancel,
   onDone,
 }: {
+  /** The terms were accepted; connecting is still to come. */
+  onAccept?: () => void;
   onCancel: () => void;
   onDone: () => void;
 }) {
-  const navigate = useNavigate();
   const { connect } = useZKasDaemonSetup();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -51,6 +52,11 @@ export default function ZKasDaemonConsent({
     const timer = setTimeout(() => setReady(true), 500);
     return () => clearTimeout(timer);
   }, [asking]);
+
+  const accept = () => {
+    onAccept?.();
+    setAsking(true);
+  };
 
   const confirm = async () => {
     setError("");
@@ -110,7 +116,7 @@ export default function ZKasDaemonConsent({
           : undefined
       }
       // confirm() must run straight from this click: no await on the way.
-      onConfirm={asking ? () => void confirm() : () => setAsking(true)}
+      onConfirm={asking ? () => void confirm() : accept}
     >
       {asking ? (
         <div className="flex flex-col gap-4 pb-4 text-sm text-daintree-300">
@@ -129,10 +135,10 @@ export default function ZKasDaemonConsent({
               </li>
             ))}
           </ul>
-          <div className="flex flex-col gap-1">
-            <p>Choose Allow in the browser window.</p>
-            <p>If Kastle closes, open it again to finish.</p>
-          </div>
+          <p>
+            Choose Allow in the browser window. If Kastle closes, open it again
+            to finish.
+          </p>
         </div>
       ) : (
         <div className="flex flex-col gap-4 pb-1 text-sm text-daintree-400">
@@ -143,17 +149,7 @@ export default function ZKasDaemonConsent({
           </p>
           <HostedDaemonConsentTerms />
           <p className="text-xs">
-            To use your own service, open{" "}
-            {/* Leaves without onCancel: from Experimental features that turns
-                ZKas off, which also hides this Settings page. */}
-            <button
-              type="button"
-              className="text-icy-blue-400 underline"
-              onClick={() => navigate("/zkas/settings")}
-            >
-              Settings → ZKas daemon
-            </button>
-            .
+            You can change to your own service later in Settings → ZKas daemon.
           </p>
         </div>
       )}

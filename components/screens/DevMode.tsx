@@ -182,13 +182,15 @@ export default function DevMode() {
   // No stored choice counts as on, as in lib/wallet-network.
   const zkasOn = experimentalOn && zkasEnabled !== false;
 
-  const updateZKas = async (enabled: boolean) => {
-    await save(true, enabled);
-    setSwitchPromptOpen(enabled);
+  // Turning on only asks: ZKas is saved as on once the terms are accepted, so
+  // leaving partway never shows it on.
+  const updateZKas = (enabled: boolean) => {
+    if (enabled) setSwitchPromptOpen(true);
+    else void save(true, false);
   };
 
-  // Backing out of either sheet undoes the toggle that opened it, unless the
-  // switch was already saved and only its address refresh failed.
+  // Backing out of either sheet leaves ZKas off, unless the switch was already
+  // saved and only its address refresh failed.
   const cancelZKas = () => {
     setSwitchPromptOpen(false);
     setZKasConsentOpen(false);
@@ -205,6 +207,8 @@ export default function DevMode() {
     }
     setSwitching(true);
     try {
+      // A daemon is set, so its terms were accepted before.
+      await save(true, true);
       await switchZKasNetwork();
       navigate("/dashboard");
     } catch {
@@ -240,10 +244,10 @@ export default function DevMode() {
           />
           <FeatureToggle
             title="ZKas Mainnet"
-            description="Use ZKAS, a separate coin from KAS. Uses real funds."
+            description="ZKAS is a separate coin from KAS and has real value."
             checked={zkasOn}
             disabled={!experimentalOn}
-            onChange={(enabled) => void updateZKas(enabled)}
+            onChange={updateZKas}
           />
         </div>
       )}
@@ -287,6 +291,7 @@ export default function DevMode() {
       </BottomSheet>
       {zkasConsentOpen && (
         <ZKasDaemonConsent
+          onAccept={() => void save(true, true)}
           onCancel={cancelZKas}
           onDone={() => navigate("/dashboard")}
         />

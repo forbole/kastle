@@ -24,8 +24,9 @@ const mocks: Record<string, string> = {
       }};
     }`,
   "@/components/zkas/ZKasDaemonConsent": `
-    export default function ZKasDaemonConsent({onCancel, onDone}) {
+    export default function ZKasDaemonConsent({onAccept, onCancel, onDone}) {
       return <div role="dialog" aria-label="Consent">
+        <button onClick={onAccept}>Accept</button>
         <button onClick={onCancel}>Cancel</button>
         <button onClick={onDone}>Finish</button></div>;
     }`,
@@ -283,16 +284,16 @@ test("turning ZKas on asks to switch and leaves the network alone; backing out o
     await toggle.click();
     await zkasToggle(page).click();
     await expect(prompt(page)).toBeVisible();
-    // Asking changes nothing but the toggle: the wallet stays on Kaspa.
-    await expect(zkasToggle(page)).toBeChecked();
+    // Asking saves nothing: ZKas stays off and the wallet stays on Kaspa.
+    await expect(zkasToggle(page)).not.toBeChecked();
     let { store } = await read(page);
-    expect(store["local:zkas-experimental-enabled"]).toBe(true);
+    expect(store["local:zkas-experimental-enabled"]).toBe(false);
     expect(store["local:settings"]).toMatchObject({
       preview: true,
       activeChain: "kaspa",
     });
 
-    // Cancel, or closing the sheet, undoes the toggle.
+    // Cancel, or closing the sheet, leaves it off.
     for (const name of ["Cancel", "Dismiss"]) {
       if (name === "Dismiss") await zkasToggle(page).click();
       await prompt(page).getByRole("button", { name }).click();
@@ -367,6 +368,10 @@ test("Switch now with no daemon opens the consent sheet; Cancel turns ZKas off, 
     await switchNow(page).click();
     await expect(consent).toBeVisible();
     await expect(prompt(page)).toHaveCount(0);
+    // On only once the terms are accepted; Cancel after that turns it off.
+    await expect(zkasToggle(page)).not.toBeChecked();
+    await consent.getByRole("button", { name: "Accept" }).click();
+    await expect(zkasToggle(page)).toBeChecked();
     await consent.getByRole("button", { name: "Cancel" }).click();
     await expect(consent).toHaveCount(0);
     await expect(zkasToggle(page)).not.toBeChecked();

@@ -413,7 +413,7 @@ test("picking ZKas with no daemon opens the terms sheet and changes nothing", as
       "Kastle shares each ZKas wallet’s viewing key with wallet.zkas.info.",
     );
     await expect(sheet(page)).toContainText(
-      "To use your own service, open Settings → ZKas daemon.",
+      "You can change to your own service later in Settings → ZKas daemon.",
     );
     await expect(sheet(page)).not.toContainText("Your browser will ask");
     await expect(sheet(page)).toContainText(
@@ -1377,7 +1377,7 @@ test("the permission request runs before any await in the click path", () => {
   expect(confirm).not.toMatch(/\bawait\b/);
   // The sheet hands its click to confirm() synchronously.
   expect(code(consent)).toContain(
-    "onConfirm={asking ? () => void confirm() : () => setAsking(true)}",
+    "onConfirm={asking ? () => void confirm() : accept}",
   );
 
   // The shared sheet's Confirm calls onConfirm itself, not a wrapper.
