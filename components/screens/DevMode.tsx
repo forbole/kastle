@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import * as Sentry from "@sentry/react";
 import Header from "@/components/GeneralHeader";
 import { useSettings } from "@/hooks/useSettings";
@@ -118,6 +118,7 @@ function FeatureToggle({
   disabled: boolean;
   onChange: (enabled: boolean) => void;
 }) {
+  const descriptionId = useId();
   return (
     <label
       className={twMerge(
@@ -129,10 +130,13 @@ function FeatureToggle({
         className={twMerge("flex flex-col gap-1", disabled && "opacity-50")}
       >
         <span className="text-base font-semibold">{title}</span>
-        <span className="text-sm text-daintree-300">{description}</span>
+        <span id={descriptionId} className="text-sm text-daintree-300">
+          {description}
+        </span>
       </span>
       <input
         aria-label={title}
+        aria-describedby={descriptionId}
         checked={checked}
         disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
@@ -164,12 +168,13 @@ export default function DevMode() {
       // the fallback the provider hands updateSettingsLocked.
       const current =
         (await storage.getItem<Settings>(SETTINGS_KEY)) ?? initialSettings;
+      // First, so turning Experimental on never shows ZKas on for a moment.
+      await storage.setItem(ZKAS_EXPERIMENTAL_KEY, zkas);
       await storage.setItem(SETTINGS_KEY, {
         ...current,
         preview,
         activeChain: "kaspa",
       });
-      await storage.setItem(ZKAS_EXPERIMENTAL_KEY, zkas);
     });
 
   const loading = isSettingsLoading || isZKasGateLoading;
@@ -214,7 +219,7 @@ export default function DevMode() {
         These features are still being tested and may not work as expected.
       </p>
 
-      <div className="divide-y divide-daintree-700 rounded-xl border border-gray-700 bg-[#1E343D] px-4">
+      <div className="divide-y divide-white/10 rounded-xl border border-gray-700 bg-[#1E343D] px-4">
         <FeatureToggle
           title="Experimental features"
           description="Choose which new features to try."
