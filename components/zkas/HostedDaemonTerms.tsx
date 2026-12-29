@@ -50,13 +50,14 @@ const CONSENT_TERMS = [
 /**
  * The same terms in plainer words, for the consent sheet. The registration
  * limit is left to ZKas settings and to the notice shown when it is reached.
+ * When the service changes, update both lists and the T&C on kastle.cc.
  */
 export function HostedDaemonConsentTerms() {
   return (
     <ul aria-label="Hosted service terms" className="space-y-3">
       {CONSENT_TERMS.map(([label, value]) => (
         <li key={label}>
-          <p className="font-semibold text-white">{label}</p>
+          <p className="font-semibold text-daintree-300">{label}</p>
           <p>{value}</p>
         </li>
       ))}

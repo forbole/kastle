@@ -133,14 +133,14 @@ export default function ZKasDaemonConsent({
           </div>
         </div>
       ) : (
-        <div className="flex flex-col gap-4 pb-1 text-sm text-daintree-300">
+        <div className="flex flex-col gap-4 pb-1 text-sm text-daintree-400">
           <p>
             ZKas is a privacy (shielded) network. To show your balance and
             prepare payments, Kastle shares each ZKas wallet’s viewing key with{" "}
             {daemonHost}.
           </p>
           <HostedDaemonConsentTerms />
-          <p className="text-xs text-daintree-400">
+          <p className="text-xs">
             To use your own service, open Settings → ZKas daemon.
           </p>
         </div>
