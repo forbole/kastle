@@ -35,6 +35,8 @@ const DECIMALS = 8;
 const FEE_CEILING = "0.03";
 const FEE_CEILING_SOMPI = 3_000_000n;
 const FEE_INFO = "ZKAS fees are handled automatically by Kastle.";
+const CONFIRM_FEE_INFO =
+  "Fee up to 0.03 ZKAS. The actual fee may be lower. If it exceeds this limit, the payment won’t be signed.";
 const ZKAS_ADDRESS = /^zkas:[a-z0-9]{1,115}$/;
 
 /**
@@ -246,7 +248,7 @@ export default function ZKasSend() {
             amountFiat={formatUsdAmount(amountCurrency, amountCurrencyCode)}
             fee={`Max ${FEE_CEILING} ${SYMBOL}`}
             feeFiat={formatUsdAmount(feesCurrency, feesCurrencyCode)}
-            feeTooltip={FEE_INFO}
+            feeTooltip={CONFIRM_FEE_INFO}
             isConfirming={isConfirming}
             lockWhileConfirming
             onNext={onConfirm}

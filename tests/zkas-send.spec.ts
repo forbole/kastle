@@ -294,6 +294,12 @@ test("confirm shows the ZKas sender and recipient; Confirm sends with the fee ce
   await expect(page.getByText("ZKAS", { exact: true })).toBeVisible();
   await expect(page.getByText("1.5", { exact: true })).toBeVisible();
   await expect(page.getByText("Max 0.03 ZKAS", { exact: true })).toBeVisible();
+  await expect(
+    page.locator('[data-tooltip-id="info-tooltip"]'),
+  ).toHaveAttribute(
+    "data-tooltip-content",
+    "Fee up to 0.03 ZKAS. The actual fee may be lower. If it exceeds this limit, the payment won’t be signed.",
+  );
   // Fiat at the KAS price (stub $0.1): 1.5 ZKAS and the 0.03 ZKAS ceiling.
   await expect(page.getByText("$0.15", { exact: true })).toBeVisible();
   await expect(page.getByText("$0.003", { exact: true })).toBeVisible();
