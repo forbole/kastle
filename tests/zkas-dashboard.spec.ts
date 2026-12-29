@@ -559,6 +559,10 @@ test("ZKas history uses the shared rows and detail sheet", async ({ page }) => {
   await expect(sheet).toContainText("lunch");
   // The same rows as every other coin; only the memo is extra.
   await expect(sheet.getByText("TX ID", { exact: true })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "Copy TX ID" })).toBeVisible();
+  await expect(
+    sheet.getByText("zkas:qrec…0000", { exact: true }),
+  ).toBeVisible();
   for (const label of [
     "Transaction ID",
     "Amount reported as",
