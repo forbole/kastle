@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { TermsSheet } from "@/components/swap-bridge/ui";
 import toast from "@/components/Toast";
-import HostedDaemonTerms from "@/components/zkas/HostedDaemonTerms";
+import { HostedDaemonConsentTerms } from "@/components/zkas/HostedDaemonTerms";
 import useZKasDaemonSetup, {
   type ZKasDaemonSetupFailure,
 } from "@/hooks/useZKasDaemonSetup";
@@ -64,8 +64,8 @@ export default function ZKasDaemonConsent({
     } catch (cause) {
       setError(
         cause instanceof Error && cause.name === "ZKasPermissionDenied"
-          ? "Kastle needs browser permission to reach the ZKas wallet service. Nothing was changed — press Continue to try again."
-          : `Couldn't connect to the ZKas wallet service: ${reason(cause)}. Nothing was saved.`,
+          ? "Kastle needs browser permission to connect. Nothing changed. Press Continue to try again."
+          : `ZKas wallet service not connected: ${reason(cause)}. Nothing was saved.`,
       );
       setBusy(false);
       return;
@@ -89,9 +89,7 @@ export default function ZKasDaemonConsent({
 
   return (
     <TermsSheet
-      title={
-        asking ? "Allow access in your browser" : "ZKas Terms & Conditions"
-      }
+      title={asking ? "Allow Kastle to connect" : "ZKas Terms & Conditions"}
       agreement={asking ? undefined : "I have read and agree to these terms."}
       checkboxLabel="Agree to the ZKas terms"
       confirmLabel="Continue"
@@ -113,37 +111,37 @@ export default function ZKasDaemonConsent({
       onConfirm={asking ? () => void confirm() : () => setAsking(true)}
     >
       {asking ? (
-        <div className="flex flex-col gap-2 pb-3 text-sm text-daintree-300">
-          <p>Your browser will ask to let Kastle reach two sites.</p>
-          <ul aria-label="Sites Kastle will reach" className="space-y-2">
+        <div className="flex flex-col gap-4 pb-4 text-sm text-daintree-300">
+          <p>Your browser will ask to let Kastle connect to these two sites.</p>
+          <ul
+            aria-label="Sites Kastle will reach"
+            className="divide-y divide-daintree-700 rounded-xl border border-daintree-700"
+          >
             {[
               [daemonHost, "Shows your balance and prepares payments"],
-              [indexHost, "Transaction history"],
+              [indexHost, "Shows your past transactions"],
             ].map(([host, purpose]) => (
-              <li
-                key={host}
-                className="rounded-lg border border-daintree-700 p-3"
-              >
+              <li key={host} className="px-4 py-3">
                 <p className="break-all font-semibold text-white">{host}</p>
-                <p className="text-xs text-daintree-400">{purpose}</p>
+                <p className="mt-0.5 text-daintree-400">{purpose}</p>
               </li>
             ))}
           </ul>
-          <ol className="list-inside list-decimal text-xs">
-            <li>Choose Allow in the browser window.</li>
-            <li>If Kastle closes, open it again to finish.</li>
-          </ol>
+          <div className="flex flex-col gap-1">
+            <p>Choose Allow in the browser window.</p>
+            <p>If Kastle closes, open it again to finish.</p>
+          </div>
         </div>
       ) : (
-        <div className="flex flex-col gap-1 text-sm text-daintree-300">
+        <div className="flex flex-col gap-4 pb-1 text-sm text-daintree-300">
           <p>
-            ZKas is a shielded network. To show your balance and prepare
-            payments, Kastle shares each ZKas wallet’s viewing key with the
-            wallet service at {daemonHost}. Your spending key stays in Kastle.
+            ZKas is a privacy (shielded) network. To show your balance and
+            prepare payments, Kastle shares each ZKas wallet’s viewing key with{" "}
+            {daemonHost}.
           </p>
-          <HostedDaemonTerms className="ml-4 list-disc text-xs" />
+          <HostedDaemonConsentTerms />
           <p className="text-xs text-daintree-400">
-            To use your own service, cancel and open Settings → ZKas daemon.
+            Prefer your own service? Cancel, then open Settings → ZKas daemon.
           </p>
         </div>
       )}
