@@ -105,6 +105,18 @@ async function emitCanaryEnvelope(kind: "canary" | "control") {
   await Sentry.close(2000);
 }
 
+const SWITCH_NOTES = [
+  ["What changes", "Balance, Send and Receive switch to ZKAS."],
+  [
+    "Your KAS",
+    "Stays in your wallet and is not converted. Switch back anytime in Settings → Network.",
+  ],
+  [
+    "Getting ZKAS",
+    "Receive it at your ZKas address. Kastle has no KAS to ZKAS swap.",
+  ],
+];
+
 function FeatureToggle({
   title,
   description,
@@ -187,6 +199,13 @@ export default function DevMode() {
     setSwitchPromptOpen(enabled);
   };
 
+  // Backing out of either sheet undoes the toggle that opened it.
+  const cancelZKas = () => {
+    setSwitchPromptOpen(false);
+    setZKasConsentOpen(false);
+    void save(true, false);
+  };
+
   // Same rule as picking ZKas Mainnet in Settings → Network: consent to the
   // hosted service on first use, switch straight away once a daemon is set.
   const switchNow = async () => {
@@ -216,20 +235,22 @@ export default function DevMode() {
         className="rounded-xl border border-[#7F1D1D] bg-[#381825] px-4 py-3 text-sm text-daintree-200"
         role="alert"
       >
-        These features are still being tested and may not work as expected.
+        Experimental features will enable experimental features. Features that
+        may not be completed nor stable. Only activate if you know what you are
+        doing.
       </p>
 
       <div className="divide-y divide-white/10 rounded-xl border border-gray-700 bg-[#1E343D] px-4">
         <FeatureToggle
           title="Experimental features"
-          description="Choose which new features to try."
+          description="Turn on to try ZKas."
           checked={experimentalOn}
           disabled={loading}
           onChange={(enabled) => void save(enabled, false)}
         />
         <FeatureToggle
           title="ZKas Mainnet"
-          description="A separate network with its own coin, ZKAS. Uses real funds."
+          description="Use ZKAS, a separate coin from KAS. Uses real funds."
           checked={zkasOn}
           disabled={loading || !experimentalOn}
           onChange={(enabled) => void updateZKas(enabled)}
@@ -240,25 +261,46 @@ export default function DevMode() {
         title="Switch to ZKas Mainnet"
         open={switchPromptOpen}
         onClose={() => {
-          if (!switching) setSwitchPromptOpen(false);
+          if (!switching) cancelZKas();
         }}
       >
-        <p className="px-3 py-2 text-sm text-white">
-          To use ZKas, switch to ZKas Mainnet. You can switch back anytime in
-          Settings → Network.
-        </p>
-        <button
-          type="button"
-          disabled={switching}
-          className="mt-4 w-full rounded-full bg-icy-blue-400 py-3 text-base font-semibold text-white disabled:bg-icy-blue-700/30 disabled:text-white/20"
-          onClick={() => void switchNow()}
-        >
-          Switch now
-        </button>
+        <div className="flex flex-col gap-4 px-1 pb-2 text-sm text-daintree-300">
+          <p>
+            ZKas is a separate network from Kaspa, with its own coin, ZKAS. It
+            is built to hide payments from the public, but the wallet service
+            can still see your balance and history.
+          </p>
+          <ul aria-label="Before you switch" className="space-y-3">
+            {SWITCH_NOTES.map(([label, value]) => (
+              <li key={label}>
+                <p className="font-semibold text-white">{label}</p>
+                <p>{value}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="flex items-center gap-3 px-1">
+          <button
+            type="button"
+            disabled={switching}
+            className="rounded-lg px-5 py-3.5 text-[15px] font-semibold text-daintree-400"
+            onClick={cancelZKas}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={switching}
+            className="flex-1 rounded-full bg-icy-blue-400 px-4 py-3.5 text-[15px] font-semibold text-white disabled:bg-icy-blue-700/30 disabled:text-white/20"
+            onClick={() => void switchNow()}
+          >
+            Switch now
+          </button>
+        </div>
       </BottomSheet>
       {zkasConsentOpen && (
         <ZKasDaemonConsent
-          onCancel={() => setZKasConsentOpen(false)}
+          onCancel={cancelZKas}
           onDone={() => navigate("/dashboard")}
         />
       )}
