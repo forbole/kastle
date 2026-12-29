@@ -204,8 +204,8 @@ test("experimental setup, wallet creation, and imports wire daemon registration"
     path.join(root, "contexts/WalletManagerContext.tsx"),
     "utf8",
   );
-  // Enabling Experimental features no longer opens ZKas settings: ZKas
-  // Mainnet is picked in Settings → Network, which asks for consent.
+  // Experimental features never opens ZKas settings: its ZKas switch and
+  // Settings → Network both ask for consent in place.
   expect(devMode).not.toContain('navigate("/zkas/settings")');
   expect(settingsPage).toContain("useZKasDaemonSetup");
   expect(setupHook).toContain("registerSelectedZKasWallet");
