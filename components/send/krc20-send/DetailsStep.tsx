@@ -626,6 +626,7 @@ export const TokenSendDetails = ({
                 padding: "2px 8px",
                 // Long text wraps inside the 375px popup.
                 maxWidth: "calc(100vw - 32px)",
+                textAlign: "center",
               }}
             />
           </button>
