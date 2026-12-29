@@ -32,17 +32,17 @@ export default function HostedDaemonTerms() {
 }
 
 const CONSENT_TERMS = [
-  ["What a viewing key shows", "This wallet’s balance and history."],
+  ["What the service can see", "This wallet’s balance and history."],
   [
     "Can the service spend your money?",
     "No. The key that pays (your spending key) never leaves Kastle.",
   ],
   [
-    "How long the key is kept",
-    "Until you remove the wallet from Kastle. Removing it deletes the key from wallet.zkas.info.",
+    "How long the viewing key is kept",
+    "Until you remove the wallet from Kastle. Removing it deletes the viewing key from wallet.zkas.info.",
   ],
   [
-    "Service records",
+    "Service logs",
     "Kept for 5 days. No IP address, wallet address, amount or memo in them.",
   ],
 ];

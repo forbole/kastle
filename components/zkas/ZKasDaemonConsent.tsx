@@ -141,7 +141,7 @@ export default function ZKasDaemonConsent({
           </p>
           <HostedDaemonConsentTerms />
           <p className="text-xs text-daintree-400">
-            Prefer your own service? Cancel, then open Settings → ZKas daemon.
+            To use your own service, open Settings → ZKas daemon.
           </p>
         </div>
       )}

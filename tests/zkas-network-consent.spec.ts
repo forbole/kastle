@@ -199,10 +199,10 @@ const WALLET_SETTINGS = {
 };
 
 const TERMS = [
-  "What a viewing key showsThis wallet’s balance and history.",
+  "What the service can seeThis wallet’s balance and history.",
   "Can the service spend your money?No. The key that pays (your spending key) never leaves Kastle.",
-  "How long the key is keptUntil you remove the wallet from Kastle. Removing it deletes the key from wallet.zkas.info.",
-  "Service recordsKept for 5 days. No IP address, wallet address, amount or memo in them.",
+  "How long the viewing key is keptUntil you remove the wallet from Kastle. Removing it deletes the viewing key from wallet.zkas.info.",
+  "Service logsKept for 5 days. No IP address, wallet address, amount or memo in them.",
 ];
 
 async function open(
@@ -413,7 +413,7 @@ test("picking ZKas with no daemon opens the terms sheet and changes nothing", as
       "Kastle shares each ZKas wallet’s viewing key with wallet.zkas.info.",
     );
     await expect(sheet(page)).toContainText(
-      "Prefer your own service? Cancel, then open Settings → ZKas daemon.",
+      "To use your own service, open Settings → ZKas daemon.",
     );
     await expect(sheet(page)).not.toContainText("Your browser will ask");
     await expect(sheet(page)).toContainText(
