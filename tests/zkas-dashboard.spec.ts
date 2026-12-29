@@ -571,6 +571,9 @@ test("ZKas history uses the shared rows and detail sheet", async ({ page }) => {
   await expect(
     sheet.getByText("zkas:qrec…0000", { exact: true }),
   ).toBeVisible();
+  await expect(
+    sheet.getByRole("button", { name: "Copy Received at address" }),
+  ).toBeVisible();
   expect(errors).toEqual([]);
 });
 
