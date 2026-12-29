@@ -1,11 +1,9 @@
 // ZKas adapter: the daemon's history rows, its pending spends and Kastle's
-// own unresolved payment → the shared HistoryRecord, plus the lines only ZKas
-// reports for the detail sheet.
+// own unresolved payment → the shared HistoryRecord. The detail sheet shows the
+// same rows as every other coin, plus a memo or a warning when there is one.
 import type { HistoryRecord } from "@/lib/history/types";
 import type { ZKasHistory } from "@/lib/zkas/client";
 import type { ZKasPaymentRecord } from "@/lib/zkas/payment-journal";
-import { formatZkasAmount } from "@/lib/zkas/amount";
-import { historyDetailLabels } from "@/lib/zkas/history-detail";
 import { approxFiat } from "@/lib/history/fiat";
 
 type Row = ZKasHistory["rows"][number];
@@ -19,10 +17,6 @@ export type ZKasHistoryEntry = {
 
 const NONE = { value: null, quality: "unavailable" } as const;
 
-// The sheet's TX ID line is shortened (with a copy button); this one is whole,
-// so the ID can be read without an explorer.
-const txidRow = (txid: string | null | undefined) =>
-  txid ? [{ label: "Transaction ID", value: txid }] : [];
 const SYMBOL = "ZKAS";
 const DECIMALS = 8;
 
@@ -68,32 +62,11 @@ const base = (
 export function fromZKasRow(row: Row, opts: Opts): ZKasHistoryEntry {
   const { hidden } = opts;
   const sent = row.kind === "sent";
-  const labels = historyDetailLabels(row);
   const feeKnown = !(
     row.feeKnown === false ||
     (row.feeKnown === undefined && row.feeSompiExact === "0")
   );
-  const rows: ZKasHistoryEntry["rows"] = [...txidRow(row.txid)];
-  if (row.kind === "coinbase") rows.push({ label: "Type", value: "Coinbase" });
-  if (sent && labels.amount !== "Amount")
-    rows.push({ label: "Amount reported as", value: labels.amount });
-  if (sent && feeKnown && !hidden)
-    rows.push({
-      label: "Fee",
-      value: `${formatZkasAmount(BigInt(row.feeSompiExact))} ${SYMBOL}`,
-    });
-  // A received row's recipient is this wallet's own address, not a sender.
-  if (!sent && row.recipient)
-    rows.push({ label: labels.recipient, value: row.recipient });
-  if (labels.firstRecipientOnly)
-    rows.push({
-      label: "Note",
-      value:
-        "A payment with multiple outputs may show only its first recipient.",
-    });
-  if (row.daaScore !== undefined)
-    rows.push({ label: "DAA score", value: String(row.daaScore) });
-  if (row.memo) rows.push({ label: "Memo", value: row.memo });
+  const rows = row.memo ? [{ label: "Memo", value: row.memo }] : [];
   return {
     record: base({
       id: `${row.kind}-${row.txid}`,
@@ -106,6 +79,7 @@ export function fromZKasRow(row: Row, opts: Opts): ZKasHistoryEntry {
         row.timestamp > 0 && Number.isFinite(row.timestamp)
           ? { value: row.timestamp, quality: "exact" }
           : NONE,
+      // A received row's recipient is this wallet's own address, not a sender.
       counterparty:
         sent && row.recipient
           ? { value: { address: row.recipient }, quality: "exact" }
@@ -143,7 +117,6 @@ export function fromZKasPendingSpend(
       status: "pending",
     }),
     rows: [
-      ...txidRow(spend.txid),
       {
         label: "Note",
         value: "The input note value may differ from the payment amount.",
@@ -179,10 +152,7 @@ export function fromZKasPayment(
           : NONE,
       status: "pending",
     }),
-    rows: [
-      ...txidRow(payment.txid),
-      { label: "Payment", value: PAYMENT_STATE[payment.status] },
-    ],
+    rows: [{ label: "Payment", value: PAYMENT_STATE[payment.status] }],
   };
 }
 

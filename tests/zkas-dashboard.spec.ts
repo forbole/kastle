@@ -556,27 +556,18 @@ test("ZKas history uses the shared rows and detail sheet", async ({ page }) => {
   const sheet = page.getByRole("dialog");
   await expect(sheet).toBeVisible();
   await expect(sheet).toContainText("≈ $0.150 USD");
-  await expect(sheet).toContainText("Amount reported as");
-  await expect(sheet).toContainText("Total paid");
-  await expect(sheet).toContainText("0.0001 ZKAS");
-  await expect(sheet).toContainText("DAA score");
-  await expect(sheet).toContainText("123456");
   await expect(sheet).toContainText("lunch");
-  // The whole transaction ID, wrapped inside the popup (the TX ID line above
-  // it is shortened).
-  const txid = sheet.getByText(TX_SENT, { exact: true });
-  await expect(txid).toBeVisible();
-  await expect(txid.locator("xpath=preceding-sibling::span[1]")).toHaveText(
+  // The same rows as every other coin; only the memo is extra.
+  await expect(sheet.getByText("TX ID", { exact: true })).toBeVisible();
+  for (const label of [
     "Transaction ID",
-  );
-  const box = await txid.evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    return {
-      right: r.left >= 0 && r.right <= window.innerWidth,
-      overflow: el.scrollWidth - el.clientWidth,
-    };
-  });
-  expect(box).toEqual({ right: true, overflow: 0 });
+    "Amount reported as",
+    "Fee",
+    "DAA score",
+    "Received at",
+    "Note",
+  ])
+    await expect(sheet.getByText(label, { exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -593,7 +584,7 @@ test("with balances hidden, ZKas history amounts and fees are unavailable", asyn
   await expect(panel).not.toContainText("USD");
   await panel.locator("button").nth(1).click();
   const sheet = page.getByRole("dialog");
-  await expect(sheet).toContainText("DAA score");
+  await expect(sheet).toContainText("TX ID");
   await expect(sheet).not.toContainText("$");
   await expect(sheet).not.toContainText("0.0001");
   await expect(sheet).not.toContainText("1.5");

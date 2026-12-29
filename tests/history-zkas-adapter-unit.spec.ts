@@ -28,7 +28,7 @@ const row = (over: Partial<Row>): Row =>
 
 const OPEN = { hidden: false };
 
-test("a coinbase row is money in: receive / in, its amount, and a Coinbase type line", () => {
+test("a coinbase row is money in: receive / in, its amount, and no extra line", () => {
   const { record, rows } = fromZKasRow(
     row({ kind: "coinbase", txid: TX("c0") }),
     OPEN,
@@ -48,10 +48,7 @@ test("a coinbase row is money in: receive / in, its amount, and a Coinbase type 
     counterparty: { value: null, quality: "unavailable" },
     fee: { value: null, quality: "unavailable" },
   });
-  expect(rows).toEqual([
-    { label: "Transaction ID", value: TX("c0") },
-    { label: "Type", value: "Coinbase" },
-  ]);
+  expect(rows).toEqual([]);
 });
 
 test("a received row is in, a sent row is out", () => {
@@ -88,14 +85,28 @@ test("the daemon's timestamp is already milliseconds: kept as is, never scaled",
   expect(payment?.record.time).toEqual({ value: NOV_12, quality: "exact" });
 });
 
-test("every entry with a transaction ID lists it whole in the sheet", () => {
+test("the sheet's extra lines are only a memo or a warning", () => {
+  expect(
+    fromZKasRow(
+      row({ kind: "sent", recipient: "zkas:qto", daaScore: 1, memo: "lunch" }),
+      OPEN,
+    ).rows,
+  ).toEqual([{ label: "Memo", value: "lunch" }]);
+  expect(
+    fromZKasRow(row({ kind: "received", recipient: "zkas:qown" }), OPEN).rows,
+  ).toEqual([]);
   expect(
     fromZKasPendingSpend(
       { txid: TX("cc"), amountSompi: 5, amountSompiExact: "5" },
       0,
       OPEN,
-    ).rows[0],
-  ).toEqual({ label: "Transaction ID", value: TX("cc") });
+    ).rows,
+  ).toEqual([
+    {
+      label: "Note",
+      value: "The input note value may differ from the payment amount.",
+    },
+  ]);
   expect(
     fromZKasPayment({
       id: "p1",
@@ -103,11 +114,7 @@ test("every entry with a transaction ID lists it whole in the sheet", () => {
       txid: TX("ab"),
       updatedAt: NOV_12,
     } as ZKasPaymentRecord)?.rows,
-  ).toEqual([
-    { label: "Transaction ID", value: TX("ab") },
-    { label: "Payment", value: "Unresolved" },
-  ]);
-  // Still preparing: no ID yet, so no line.
+  ).toEqual([{ label: "Payment", value: "Unresolved" }]);
   expect(
     fromZKasPayment({
       id: "p2",
