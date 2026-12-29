@@ -513,6 +513,29 @@ test("step 2 says what the browser will ask; Back keeps the box ticked and asks 
   }
 });
 
+test("a double-click on step 1's Continue stops at step 2 and asks for nothing", async () => {
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    const errors = await open(page);
+    await pickNetwork(page, ZKAS);
+    await agree(page).click();
+    await confirmButton(page).dblclick();
+    await expect(
+      sheet(page).getByRole("heading", {
+        name: "Allow access in your browser",
+      }),
+    ).toBeVisible();
+    await expect(confirmButton(page)).toBeEnabled();
+    const after = await state(page);
+    expect(after.permissions).toEqual([]);
+    expect(after.calls).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
 test("Continue on step 2 asks for both hosts, registers, saves the hosted sources and switches; later switches skip the sheet", async () => {
   const browser = await launch();
   try {

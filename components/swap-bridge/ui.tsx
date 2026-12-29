@@ -665,6 +665,7 @@ export function TermsSheet({
   busyLabel,
   compact,
   confirmLabel = "Confirm",
+  confirmDisabled,
   onCancel,
   onBack,
   onConfirm,
@@ -683,6 +684,8 @@ export function TermsSheet({
   /** Tighter spacing, for terms that must fit the popup unscrolled. */
   compact?: boolean;
   confirmLabel?: string;
+  /** Keeps the action off for a reason other than the checkbox or busy. */
+  confirmDisabled?: boolean;
   onCancel: () => void;
   /** When set, the left button reads "Back". Escape is still Cancel. */
   onBack?: () => void;
@@ -753,8 +756,12 @@ export function TermsSheet({
           {onBack ? "Back" : "Cancel"}
         </button>
         <button
+          // A new title is a new step: a held Enter must not carry over.
+          key={title}
           type="button"
-          disabled={(agreement !== undefined && !checked) || busy}
+          disabled={
+            (agreement !== undefined && !checked) || busy || confirmDisabled
+          }
           onClick={onConfirm}
           className="flex-1 rounded-full bg-icy-blue-400 px-4 py-3.5 text-[15px] font-semibold text-white disabled:bg-icy-blue-700/30 disabled:text-white/20"
         >

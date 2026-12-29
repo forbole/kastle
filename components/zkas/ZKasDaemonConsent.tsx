@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { TermsSheet } from "@/components/swap-bridge/ui";
 import toast from "@/components/Toast";
 import HostedDaemonTerms from "@/components/zkas/HostedDaemonTerms";
@@ -37,6 +37,18 @@ export default function ZKasDaemonConsent({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [ready, setReady] = useState(false);
+
+  // Step 2's Continue sits where step 1's was. Keep it off briefly, so a
+  // double-click cannot open the browser prompt before step 2 is read.
+  useEffect(() => {
+    if (!asking) {
+      setReady(false);
+      return;
+    }
+    const timer = setTimeout(() => setReady(true), 500);
+    return () => clearTimeout(timer);
+  }, [asking]);
 
   const confirm = async () => {
     setError("");
@@ -83,6 +95,7 @@ export default function ZKasDaemonConsent({
       agreement={asking ? undefined : "I have read and agree to these terms."}
       checkboxLabel="Agree to the ZKas terms"
       confirmLabel="Continue"
+      confirmDisabled={asking && !ready}
       error={error}
       busy={busy}
       busyLabel="Connecting…"
