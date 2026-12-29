@@ -260,8 +260,7 @@ test("stored settings still win over a stale loaded snapshot", async () => {
   }
 });
 
-const prompt = (page: Page) =>
-  page.getByRole("dialog", { name: "Switch to ZKas Mainnet" });
+const prompt = (page: Page) => page.getByRole("dialog", { name: "Try ZKas" });
 const switchNow = (page: Page) =>
   prompt(page).getByRole("button", { name: "Switch now" });
 const probe = (page: Page) =>

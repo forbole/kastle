@@ -105,18 +105,6 @@ async function emitCanaryEnvelope(kind: "canary" | "control") {
   await Sentry.close(2000);
 }
 
-const SWITCH_NOTES = [
-  ["What changes", "Balance, Send and Receive switch to ZKAS."],
-  [
-    "Your KAS",
-    "Stays in your wallet and is not converted. Switch back anytime in Settings → Network.",
-  ],
-  [
-    "Getting ZKAS",
-    "Receive it at your ZKas address. Kastle has no KAS to ZKAS swap.",
-  ],
-];
-
 function FeatureToggle({
   title,
   description,
@@ -199,11 +187,12 @@ export default function DevMode() {
     setSwitchPromptOpen(enabled);
   };
 
-  // Backing out of either sheet undoes the toggle that opened it.
+  // Backing out of either sheet undoes the toggle that opened it, unless the
+  // switch was already saved and only its address refresh failed.
   const cancelZKas = () => {
     setSwitchPromptOpen(false);
     setZKasConsentOpen(false);
-    void save(true, false);
+    if (settings?.activeChain !== "zkas") void save(true, false);
   };
 
   // Same rule as picking ZKas Mainnet in Settings → Network: consent to the
@@ -258,32 +247,27 @@ export default function DevMode() {
       </div>
 
       <BottomSheet
-        title="Switch to ZKas Mainnet"
+        title="Try ZKas"
         open={switchPromptOpen}
         onClose={() => {
           if (!switching) cancelZKas();
         }}
       >
-        <div className="flex flex-col gap-4 px-1 pb-2 text-sm text-daintree-300">
+        <div className="flex flex-col gap-3 px-1 pb-4 text-sm text-daintree-200">
           <p>
-            ZKas is a separate network from Kaspa, with its own coin, ZKAS. It
-            is built to hide payments from the public, but the wallet service
-            can still see your balance and history.
+            ZKas is a separate network from Kaspa. It has its own coin, ZKAS,
+            and is made for more private payments.
           </p>
-          <ul aria-label="Before you switch" className="space-y-3">
-            {SWITCH_NOTES.map(([label, value]) => (
-              <li key={label}>
-                <p className="font-semibold text-white">{label}</p>
-                <p>{value}</p>
-              </li>
-            ))}
-          </ul>
+          <p>
+            To use it, switch your wallet to ZKas Mainnet. Your KAS stays where
+            it is, and you can switch back anytime in Settings.
+          </p>
         </div>
         <div className="flex items-center gap-3 px-1">
           <button
             type="button"
             disabled={switching}
-            className="rounded-lg px-5 py-3.5 text-[15px] font-semibold text-daintree-400"
+            className="rounded-lg px-5 py-3.5 text-[15px] font-semibold text-daintree-400 disabled:opacity-50"
             onClick={cancelZKas}
           >
             Cancel
