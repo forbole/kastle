@@ -1,12 +1,12 @@
 # Experimental ZKas support
 
-Kastle can manage ZKas shielded accounts alongside its existing Kaspa wallets. The feature is available on **ZKas Mainnet** only after **Experimental features** is enabled. ZKas has its own `zkas:` address format, balance, wallet daemon, and payment flow. Kaspa Mainnet and Testnet continue to use the existing Kaspa wallet flow.
+Kastle can manage ZKas shielded accounts alongside its existing Kaspa wallets. The feature is available on **ZKas Mainnet** only after **Experimental features** and its **ZKas Mainnet** toggle are on. ZKas has its own `zkas:` address format, balance, wallet daemon, and payment flow. Kaspa Mainnet and Testnet continue to use the existing Kaspa wallet flow.
 
 ## Choose a network and wallet
 
-1. Unlock Kastle and turn on **Settings → Experimental features**. Kastle immediately opens the required wallet-daemon setup.
-2. Review the prefilled wallet daemon and history index, then choose **Share viewing key and connect** and approve access to both hosts. Custom origins and an optional private daemon credential are under **Advanced settings**. The setup page explains that Kastle shares the selected wallet's full viewing key, allowing the daemon to see its addresses, balance, and transaction history. The spending key remains inside Kastle.
-3. After the daemon is connected, Kastle selects **ZKas Mainnet · Experimental**. Open the wallet switcher and select a recovery-phrase account or imported ZKas spending-seed wallet.
+1. Unlock Kastle, open **Settings → Experimental features**, and turn on **Experimental features**, then **ZKas Mainnet**. The **Try ZKas** sheet explains the network. Choose **Switch now**, or **Cancel** to turn ZKas back off.
+2. On first use, read and accept the hosted service terms, then choose **Continue** on **Allow Kastle to connect** and approve access to both hosts in the browser. Kastle shares the selected wallet's full viewing key, allowing the daemon to see its addresses, balance, and transaction history. The spending key remains inside Kastle. Custom origins and an optional private daemon credential are under **Settings → ZKas daemon → Advanced settings**.
+3. Kastle then selects **ZKas Mainnet · Experimental**. Open the wallet switcher and select a recovery-phrase account or imported ZKas spending-seed wallet.
 4. To return to Kaspa, select **Mainnet** or **Testnet T10** in the network picker. Turning off Experimental features returns the dashboard to Kaspa Mainnet and blocks ZKas requests.
 
 The wallet switcher follows the selected network. Switching wallets does not silently change networks.
