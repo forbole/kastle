@@ -109,13 +109,13 @@ function FeatureToggle({
   title,
   description,
   checked,
-  disabled,
+  disabled = false,
   onChange,
 }: {
   title: string;
   description: string;
   checked: boolean;
-  disabled: boolean;
+  disabled?: boolean;
   onChange: (enabled: boolean) => void;
 }) {
   const descriptionId = useId();
@@ -229,22 +229,24 @@ export default function DevMode() {
         doing.
       </p>
 
-      <div className="divide-y divide-white/10 rounded-xl border border-gray-700 bg-[#1E343D] px-4">
-        <FeatureToggle
-          title="Experimental features"
-          description="Turn on to try ZKas."
-          checked={experimentalOn}
-          disabled={loading}
-          onChange={(enabled) => void save(enabled, false)}
-        />
-        <FeatureToggle
-          title="ZKas Mainnet"
-          description="Use ZKAS, a separate coin from KAS. Uses real funds."
-          checked={zkasOn}
-          disabled={loading || !experimentalOn}
-          onChange={(enabled) => void updateZKas(enabled)}
-        />
-      </div>
+      {/* Waits for the saved choices, or the toggles would animate to them. */}
+      {!loading && (
+        <div className="divide-y divide-white/10 rounded-xl border border-gray-700 bg-[#1E343D] px-4">
+          <FeatureToggle
+            title="Experimental features"
+            description="Turn on to try ZKas."
+            checked={experimentalOn}
+            onChange={(enabled) => void save(enabled, false)}
+          />
+          <FeatureToggle
+            title="ZKas Mainnet"
+            description="Use ZKAS, a separate coin from KAS. Uses real funds."
+            checked={zkasOn}
+            disabled={!experimentalOn}
+            onChange={(enabled) => void updateZKas(enabled)}
+          />
+        </div>
+      )}
 
       <BottomSheet
         title="Try ZKas"
@@ -259,8 +261,9 @@ export default function DevMode() {
             and is made for more private payments.
           </p>
           <p>
-            To use it, switch your wallet to ZKas Mainnet. Your KAS stays where
-            it is, and you can switch back anytime in Settings.
+            To use it, switch your wallet to ZKas Mainnet. You will see only
+            ZKAS there. Your KAS is still in your wallet. To see it again,
+            switch back to Mainnet in Settings.
           </p>
         </div>
         <div className="flex items-center gap-3 px-1">
