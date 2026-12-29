@@ -556,22 +556,21 @@ test("ZKas history uses the shared rows and detail sheet", async ({ page }) => {
   const sheet = page.getByRole("dialog");
   await expect(sheet).toBeVisible();
   await expect(sheet).toContainText("≈ $0.150 USD");
+  await expect(sheet).toContainText("Amount reported as");
+  await expect(sheet).toContainText("Total paid");
+  await expect(sheet).toContainText("0.0001 ZKAS");
+  await expect(sheet).toContainText("DAA score");
+  await expect(sheet).toContainText("123456");
   await expect(sheet).toContainText("lunch");
-  // The same rows as every other coin; only the memo is extra.
+  // The shared TX ID row says it once, with its copy button.
   await expect(sheet.getByText("TX ID", { exact: true })).toBeVisible();
   await expect(sheet.getByRole("button", { name: "Copy TX ID" })).toBeVisible();
+  await expect(sheet.getByText("Transaction ID", { exact: true })).toHaveCount(
+    0,
+  );
   await expect(
     sheet.getByText("zkas:qrec…0000", { exact: true }),
   ).toBeVisible();
-  for (const label of [
-    "Transaction ID",
-    "Amount reported as",
-    "Fee",
-    "DAA score",
-    "Received at",
-    "Note",
-  ])
-    await expect(sheet.getByText(label, { exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -588,7 +587,7 @@ test("with balances hidden, ZKas history amounts and fees are unavailable", asyn
   await expect(panel).not.toContainText("USD");
   await panel.locator("button").nth(1).click();
   const sheet = page.getByRole("dialog");
-  await expect(sheet).toContainText("TX ID");
+  await expect(sheet).toContainText("DAA score");
   await expect(sheet).not.toContainText("$");
   await expect(sheet).not.toContainText("0.0001");
   await expect(sheet).not.toContainText("1.5");

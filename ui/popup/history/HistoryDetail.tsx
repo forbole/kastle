@@ -22,6 +22,7 @@ import {
   historyNamesCounterparty,
   historyStatusLabel,
   historyTimeText,
+  shortAddress,
 } from "@/ui/popup/history/format";
 
 const FOCUSABLE =
@@ -217,8 +218,11 @@ export interface HistoryDetailExtras {
    * status pill; the list passes them through from the row's extras.
    */
   hashSteps?: HistoryHashStep[];
-  /** More label / value lines after TX ID, for what only this source reports. */
-  rows?: { label: string; value: string }[];
+  /**
+   * More label / value lines after TX ID, for what only this source reports.
+   * An address is shortened like To / From, with the whole of it in a tooltip.
+   */
+  rows?: { label: string; value: string; isAddress?: boolean }[];
 }
 
 const PILL: Record<
@@ -442,15 +446,19 @@ function DesignedDetail({
             </div>
           </div>
         )}
-        {rows.map(({ label, value }, index) => (
+        {rows.map(({ label, value, isAddress }, index) => (
           <div
             key={`${index}-${label}`}
             className="flex items-start justify-between gap-4 text-sm"
           >
             <span className="shrink-0 text-daintree-400">{label}</span>
-            <span className="min-w-0 whitespace-pre-wrap break-words text-right text-white">
-              {value}
-            </span>
+            {isAddress ? (
+              <AddressValue text={shortAddress(value)} full={value} />
+            ) : (
+              <span className="min-w-0 whitespace-pre-wrap break-words text-right text-white">
+                {value}
+              </span>
+            )}
           </div>
         ))}
         {explorer && (

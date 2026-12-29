@@ -28,7 +28,7 @@ const row = (over: Partial<Row>): Row =>
 
 const OPEN = { hidden: false };
 
-test("a coinbase row is money in: receive / in, its amount, and no extra line", () => {
+test("a coinbase row is money in: receive / in, its amount, and a Coinbase type line", () => {
   const { record, rows } = fromZKasRow(
     row({ kind: "coinbase", txid: TX("c0") }),
     OPEN,
@@ -48,7 +48,7 @@ test("a coinbase row is money in: receive / in, its amount, and no extra line", 
     counterparty: { value: null, quality: "unavailable" },
     fee: { value: null, quality: "unavailable" },
   });
-  expect(rows).toEqual([]);
+  expect(rows).toEqual([{ label: "Type", value: "Coinbase" }]);
 });
 
 test("a received row is in, a sent row is out", () => {
@@ -85,16 +85,16 @@ test("the daemon's timestamp is already milliseconds: kept as is, never scaled",
   expect(payment?.record.time).toEqual({ value: NOV_12, quality: "exact" });
 });
 
-test("the sheet's extra lines are only a memo or a warning", () => {
-  expect(
-    fromZKasRow(
-      row({ kind: "sent", recipient: "zkas:qto", daaScore: 1, memo: "lunch" }),
-      OPEN,
-    ).rows,
-  ).toEqual([{ label: "Memo", value: "lunch" }]);
-  expect(
-    fromZKasRow(row({ kind: "received", recipient: "zkas:qown" }), OPEN).rows,
-  ).toEqual([]);
+test("the shared TX ID row carries the ID: no entry repeats it", () => {
+  const received = fromZKasRow(
+    row({ kind: "received", recipient: "zkas:qown", daaScore: 7 }),
+    OPEN,
+  );
+  expect(received.record.txid).toBe(TX("aa"));
+  expect(received.rows).toEqual([
+    { label: "Received at", value: "zkas:qown", isAddress: true },
+    { label: "DAA score", value: "7" },
+  ]);
   expect(
     fromZKasPendingSpend(
       { txid: TX("cc"), amountSompi: 5, amountSompiExact: "5" },
