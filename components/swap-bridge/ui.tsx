@@ -189,13 +189,16 @@ function Modal({
     const dialog = ref.current!;
     unmounting.current = false;
     dialog.showModal();
-    // showModal() focuses the first focusable child (a link, in the T&C gate).
-    if (focusDialog) dialog.focus();
     return () => {
       unmounting.current = true;
       dialog.close();
     };
-  }, [focusDialog]);
+  }, []);
+  // showModal() focuses the first focusable child (a link, in the T&C gate).
+  // A new label is a new step of the same sheet: bring focus back to it.
+  useLayoutEffect(() => {
+    if (focusDialog) ref.current!.focus();
+  }, [focusDialog, label]);
   return (
     <dialog
       ref={ref}

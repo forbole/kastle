@@ -5,11 +5,26 @@ import { resolve } from "node:path";
 
 // DevMode's Experimental toggle under the real SettingsProvider,
 // useStorageState and settings lock. Only the WXT `storage` global (an
-// in-memory store with WXT's fallback/watch semantics) and the header are
-// stubbed.
+// in-memory store with WXT's fallback/watch semantics), the header, the network
+// switch and the consent sheet (see zkas-network-consent.spec.ts) are stubbed.
 const mocks: Record<string, string> = {
   "@/components/GeneralHeader":
     "export default function Header({title}){return <h1>{title}</h1>;}",
+  "@/hooks/useSwitchNetwork": `
+    export default function useSwitchNetwork() {
+      return {switchZKasNetwork: async () => {
+        window.__switches = (window.__switches ?? 0) + 1;
+        if (window.__switchFailure) throw new Error(window.__switchFailure);
+      }};
+    }`,
+  "@/components/zkas/ZKasDaemonConsent": `
+    export default function ZKasDaemonConsent({onCancel, onDone}) {
+      return <div role="dialog" aria-label="Consent">
+        <button onClick={onCancel}>Cancel</button>
+        <button onClick={onDone}>Finish</button></div>;
+    }`,
+  "@/components/Toast":
+    "export default {error: (message) => (window.__toasts ??= []).push(message)};",
 };
 
 const entry = `
@@ -234,6 +249,87 @@ test("stored settings still win over a stale loaded snapshot", async () => {
     });
     expect(store["local:zkas-experimental-enabled"]).toBe(true);
     expect(rejections).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+const setUp = (page: Page) => page.getByRole("button", { name: "Set up ZKas" });
+const probe = (page: Page) =>
+  page.evaluate(() => {
+    const self = window as unknown as {
+      __switches?: number;
+      __toasts?: string[];
+    };
+    return { switches: self.__switches ?? 0, toasts: self.__toasts ?? [] };
+  });
+
+test("Set up ZKas with no daemon opens the consent sheet; Cancel stays, finishing goes to the dashboard", async () => {
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.KASTLE_TEST_CHROMIUM_EXECUTABLE,
+  });
+  try {
+    const page = await browser.newPage();
+    const { errors, toggle } = await openDevMode(page, {});
+    const consent = page.getByRole("dialog", { name: "Consent" });
+    await toggle.click();
+    await expect(consent).toHaveCount(0);
+
+    await setUp(page).click();
+    await expect(consent).toBeVisible();
+    await consent.getByRole("button", { name: "Cancel" }).click();
+    await expect(consent).toHaveCount(0);
+    await expect(setUp(page)).toBeEnabled();
+
+    await setUp(page).click();
+    await consent.getByRole("button", { name: "Finish" }).click();
+    await expect(page.getByText("Dashboard")).toBeVisible();
+    // The sheet does the switch itself.
+    expect(await probe(page)).toEqual({ switches: 0, toasts: [] });
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Set up ZKas with a daemon already set switches with no sheet; a failed switch stays and says why", async () => {
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.KASTLE_TEST_CHROMIUM_EXECUTABLE,
+  });
+  try {
+    const page = await browser.newPage();
+    const { errors, toggle } = await openDevMode(page, {
+      "local:settings": {
+        networkId: "mainnet",
+        currency: "USD",
+        lockTimeout: 5,
+        preview: false,
+        activeChain: "kaspa",
+        zkasDaemonUrls: { mainnet: "https://daemon.example" },
+      },
+    });
+    await toggle.click();
+    await page.evaluate(() => {
+      (window as unknown as { __switchFailure?: string }).__switchFailure =
+        "Switch failed";
+    });
+    await setUp(page).click();
+    await expect
+      .poll(async () => (await probe(page)).toasts)
+      .toEqual(["Switch failed"]);
+    await expect(setUp(page)).toBeEnabled();
+
+    await page.evaluate(() => {
+      delete (window as unknown as { __switchFailure?: string })
+        .__switchFailure;
+    });
+    await setUp(page).click();
+    await expect(page.getByText("Dashboard")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect((await probe(page)).switches).toBe(2);
     expect(errors).toEqual([]);
   } finally {
     await browser.close();

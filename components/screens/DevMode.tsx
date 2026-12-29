@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import * as Sentry from "@sentry/react";
 import Header from "@/components/GeneralHeader";
 import { useSettings } from "@/hooks/useSettings";
@@ -12,6 +12,10 @@ import {
   type Settings,
 } from "@/contexts/SettingsContext";
 import { withSettingsLock } from "@/lib/settings-storage";
+import useSwitchNetwork from "@/hooks/useSwitchNetwork";
+import { hasConfiguredZKasDaemon } from "@/lib/zkas/setup";
+import ZKasDaemonConsent from "@/components/zkas/ZKasDaemonConsent";
+import toast from "@/components/Toast";
 
 /**
  * Dev-only Sentry canary.
@@ -106,6 +110,8 @@ export default function DevMode() {
     ZKAS_EXPERIMENTAL_KEY,
     null,
   );
+  const { switchZKasNetwork } = useSwitchNetwork();
+  const [zkasConsentOpen, setZKasConsentOpen] = useState(false);
 
   const updateExperimental = async (enabled: boolean) => {
     await withSettingsLock(async () => {
@@ -123,9 +129,20 @@ export default function DevMode() {
     });
   };
   const experimentalOn = Boolean(settings?.preview && zkasEnabled !== false);
-  // TODO: not wired. "Set up ZKas" does nothing until this opens the consent
-  // sheet; do not release it like this.
-  const onSetUpZKas = () => {};
+  // Same rule as picking ZKas Mainnet in Settings → Network: consent to the
+  // hosted service on first use, switch straight away once a daemon is set.
+  const onSetUpZKas = async () => {
+    if (!hasConfiguredZKasDaemon(settings)) {
+      setZKasConsentOpen(true);
+      return;
+    }
+    try {
+      await switchZKasNetwork();
+      navigate("/dashboard");
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
 
   return (
     <div className="flex h-full flex-col gap-4 p-6">
@@ -172,12 +189,18 @@ export default function DevMode() {
         <button
           type="button"
           disabled={!experimentalOn || isSettingsLoading || isZKasGateLoading}
-          onClick={onSetUpZKas}
+          onClick={() => void onSetUpZKas()}
           className="rounded-full bg-icy-blue-400 px-4 py-3.5 text-[15px] font-semibold text-white disabled:bg-icy-blue-700/30 disabled:text-white/20"
         >
           Set up ZKas
         </button>
       </div>
+      {zkasConsentOpen && (
+        <ZKasDaemonConsent
+          onCancel={() => setZKasConsentOpen(false)}
+          onDone={() => navigate("/dashboard")}
+        />
+      )}
 
       {import.meta.env.DEV && (
         <div className="flex flex-col gap-2 rounded-xl border border-gray-700 bg-[#1E343D] p-5">
