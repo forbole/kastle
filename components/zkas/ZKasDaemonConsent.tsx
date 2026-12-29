@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { TermsSheet } from "@/components/swap-bridge/ui";
 import toast from "@/components/Toast";
 import { HostedDaemonConsentTerms } from "@/components/zkas/HostedDaemonTerms";
@@ -33,6 +34,7 @@ export default function ZKasDaemonConsent({
   onCancel: () => void;
   onDone: () => void;
 }) {
+  const navigate = useNavigate();
   const { connect } = useZKasDaemonSetup();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -141,7 +143,17 @@ export default function ZKasDaemonConsent({
           </p>
           <HostedDaemonConsentTerms />
           <p className="text-xs">
-            To use your own service, open Settings → ZKas daemon.
+            To use your own service, open{" "}
+            {/* Leaves without onCancel: from Experimental features that turns
+                ZKas off, which also hides this Settings page. */}
+            <button
+              type="button"
+              className="text-icy-blue-400 underline"
+              onClick={() => navigate("/zkas/settings")}
+            >
+              Settings → ZKas daemon
+            </button>
+            .
           </p>
         </div>
       )}
