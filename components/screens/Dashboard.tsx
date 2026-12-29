@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { SideMenu } from "@/components/side-menu/SideMenu.tsx";
 import {
@@ -66,6 +66,31 @@ export default function Dashboard() {
   const [selectedTab, setActiveTab] = useState<(typeof TABS)[number]>("Assets");
   // the UTXO tab goes away with UTXO mode
   const activeTab = tabs.includes(selectedTab) ? selectedTab : "Assets";
+
+  // The tab row fades out on a side where a tab is cut off: it scrolls.
+  const tabRowRef = useRef<HTMLDivElement>(null);
+  const [tabRowFade, setTabRowFade] = useState({ left: false, right: false });
+  useEffect(() => {
+    const row = tabRowRef.current;
+    const first = row?.firstElementChild;
+    const last = row?.lastElementChild;
+    if (!row || !first || !last) return;
+    // 0.9: a few pixels of a tab's own padding may be out of view
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const { target, intersectionRatio } of entries) {
+          const side = target === first ? "left" : "right";
+          const isCut = intersectionRatio < 0.9;
+          setTabRowFade((prev) => ({ ...prev, [side]: isCut }));
+        }
+      },
+      { root: row, threshold: 0.9 },
+    );
+    observer.observe(first);
+    observer.observe(last);
+    return () => observer.disconnect();
+  }, [isUtxoModeOn]);
+
   const segmenter = new Intl.Segmenter("en", { granularity: "grapheme" });
   const segments = Array.from(segmenter.segment(account?.name ?? ""));
   const shortAccountName =
@@ -395,7 +420,20 @@ export default function Dashboard() {
           <div className="flex w-full flex-col gap-2 text-lg">
             <div className="flex items-center font-semibold">
               {/* five tabs are wider than the popup: the row scrolls */}
-              <div className="no-scrollbar flex min-w-0 flex-1 overflow-x-auto">
+              <div
+                ref={tabRowRef}
+                className={twMerge(
+                  "no-scrollbar flex min-w-0 flex-1 overflow-x-auto",
+                  // a mask, so a faded tab can still be clicked
+                  tabRowFade.left &&
+                    "[mask-image:linear-gradient(to_right,transparent,black_44px)]",
+                  tabRowFade.right &&
+                    "[mask-image:linear-gradient(to_left,transparent,black_44px)]",
+                  tabRowFade.left &&
+                    tabRowFade.right &&
+                    "[mask-image:linear-gradient(to_right,transparent,black_44px,black_calc(100%-44px),transparent)]",
+                )}
+              >
                 {tabs.map((tab) => (
                   <span
                     key={tab}

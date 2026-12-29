@@ -223,6 +223,51 @@ test("UTXO mode turned on in the sheet: the intro shows the first time only", as
   await expect(page.getByText("UTXO mode is on")).toHaveCount(0);
 });
 
+test("the tab row fades out where a tab is cut off, and only there", async ({
+  page,
+}) => {
+  const errors = await open(page, { utxo: FRAGMENTED, isModeOn: true });
+  const utxoTab = tab(page, "UTXO");
+  const row = utxoTab.locator("..");
+  const gear = (await button(page, "Manage Assets").boundingBox())!;
+  const right = async () => {
+    const box = (await utxoTab.boundingBox())!;
+    return box.x + box.width;
+  };
+  // not scrolled: the last tab is cut off, the first one is not
+  await expect(row).toHaveCSS("mask-image", /^linear-gradient\(to left/);
+  expect(await right()).toBeGreaterThan(gear.x);
+
+  // in between: both are, and only this fade has a calc()
+  await row.evaluate((el) => el.scrollTo({ left: 15 }));
+  await expect(row).toHaveCSS("mask-image", /calc\(/);
+
+  // scrolled to the end: the other way round
+  await row.evaluate((el) => el.scrollTo({ left: el.scrollWidth }));
+  await expect(row).toHaveCSS(
+    "mask-image",
+    /^linear-gradient\(to right(?!.*calc\()/,
+  );
+  expect(await right()).toBeLessThanOrEqual(gear.x + 1);
+
+  // the faded part of a tab still takes the click
+  await row.evaluate((el) => el.scrollTo({ left: 0 }));
+  await expect(row).toHaveCSS("mask-image", /^linear-gradient\(to left/);
+  await page.mouse.click(gear.x - 6, gear.y + gear.height / 2);
+  await expect(utxoTab).toHaveClass(/text-cyan-500/);
+  await expect(row).not.toHaveCSS("mask-image", /to left|calc\(/);
+  expect(errors).toEqual([]);
+});
+
+test("four tabs fit: no fade", async ({ page }) => {
+  await open(page, { utxo: FRAGMENTED });
+  const row = tab(page, "Text").locator("..");
+  await expect(row).toBeVisible();
+  // the fade would be there by now
+  await page.waitForTimeout(300);
+  await expect(row).toHaveCSS("mask-image", "none");
+});
+
 test("the fifth tab scrolls into view and shows the count, the total and the way in", async ({
   page,
 }) => {
