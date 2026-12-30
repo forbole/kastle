@@ -5,7 +5,7 @@ Kastle can manage ZKas shielded accounts alongside its existing Kaspa wallets. T
 ## Choose a network and wallet
 
 1. Unlock Kastle, open **Settings → Experimental features**, and turn on **Experimental features**, then **ZKas Mainnet**. The **Try ZKas** sheet explains the network. Choose **Switch now**, or **Cancel** to leave ZKas off. On first use the toggle turns on once you accept the terms, or choose **Use my own service**.
-2. On first use, read and accept the hosted service terms, then choose **Continue** on **Allow Kastle to connect** and approve access to both hosts in the browser. Kastle shares the selected wallet's full viewing key, allowing the daemon to see its addresses, balance, and transaction history. The spending key remains inside Kastle. Custom origins and an optional private daemon credential are under **Settings → ZKas wallet service → Advanced settings**.
+2. On first use, read and accept the hosted service terms, then choose **Continue** on **Allow Kastle to connect** and approve access to both hosts in the browser. Kastle shares the selected wallet's full viewing key, allowing the daemon to see its addresses, balance, and transaction history. The spending key remains inside Kastle. Custom origins and an optional access token are under **Settings → ZKas wallet service → Advanced settings**.
 3. Kastle then selects **ZKas Mainnet · Experimental**. Open the wallet switcher and select a recovery-phrase account or imported ZKas spending-seed wallet.
 4. To return to Kaspa, select **Mainnet** or **Testnet T10** in the network picker. Turning off Experimental features returns the dashboard to Kaspa Mainnet and blocks ZKas requests.
 

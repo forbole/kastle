@@ -208,9 +208,11 @@ test("experimental setup, wallet creation, and imports wire daemon registration"
     path.join(root, "contexts/WalletManagerContext.tsx"),
     "utf8",
   );
-  // Experimental features never opens ZKas settings: its ZKas switch and
-  // Settings → Network both ask for consent in place.
-  expect(devMode).not.toContain('navigate("/zkas/settings")');
+  // Experimental features opens ZKas settings from one place only, "Use my
+  // own service" on the terms sheet. Its ZKas switch and Settings → Network
+  // both ask for consent in place.
+  expect(devMode.split('navigate("/zkas/settings")')).toHaveLength(2);
+  expect(devMode).toContain("onUseOwnService");
   expect(settingsPage).toContain("useZKasDaemonSetup");
   expect(setupHook).toContain("registerSelectedZKasWallet");
   expect(setupHook).toContain("switchZKasNetwork(daemonUrl");

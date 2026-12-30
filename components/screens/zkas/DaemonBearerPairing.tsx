@@ -71,13 +71,15 @@ export default function DaemonBearerPairing({
         const response = await sendMessage<{ records?: PairingRow[] } & Reply>(
           Method.ZKAS_DAEMON_BEARER_LIST,
         );
-        if (!latest()) return;
+        if (!latest()) return false;
         const isUnlocked = await unlocked();
-        if (!latest() || !isUnlocked) return;
+        if (!latest() || !isUnlocked) return false;
         if (response.error || !Array.isArray(response.records))
           throw new Error("Pairing list unavailable");
         setRows(response.records);
         setError("");
+        // True only when this call put its list on screen.
+        return true;
       } catch {
         if (latest()) {
           setRows(null);
@@ -265,10 +267,10 @@ export default function DaemonBearerPairing({
       onRefresh={() => {
         setRefreshed(false);
         setRefreshing(true);
-        void refresh().finally(() => {
+        void refresh().then((loaded) => {
           if (!mounted.current) return;
           setRefreshing(false);
-          setRefreshed(true);
+          setRefreshed(loaded === true);
         });
       }}
       onClear={(row) => void clear(row)}

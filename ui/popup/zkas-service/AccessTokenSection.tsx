@@ -112,7 +112,7 @@ export default function AccessTokenSection<T extends SavedToken>({
         <button
           type="button"
           aria-label="Refresh saved credentials"
-          disabled={!ready || busy || refreshing}
+          disabled={!ready || busy}
           onClick={onRefresh}
           className="-mr-3 h-9 shrink-0 rounded-full px-3 text-sm font-semibold text-icy-blue-400 hover:bg-white/5 disabled:opacity-40"
         >
