@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Method } from "../../../lib/service/methods";
 import { sendMessage } from "@/lib/utils";
 import { canonicalHistoryDaemonOrigin } from "../../../lib/zkas/history-config";
+// Relative on purpose: the settings specs stub every "@/" import of this screen.
+import AccessTokenSection from "../../../ui/popup/zkas-service/AccessTokenSection";
 
 type PairingRow = {
   origin: string;
@@ -28,6 +30,9 @@ export default function DaemonBearerPairing({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // Display only: what the Refresh button shows while and after it reloads.
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshed, setRefreshed] = useState(false);
 
   const eraseInput = useCallback(() => {
     if (input.current) input.current.value = "";
@@ -77,7 +82,7 @@ export default function DaemonBearerPairing({
         if (latest()) {
           setRows(null);
           setError(
-            "Could not load saved daemon credentials. Unlock and retry.",
+            "Could not load saved service credentials. Unlock and retry.",
           );
         }
       }
@@ -91,6 +96,7 @@ export default function DaemonBearerPairing({
     eraseInput();
     setBusy(false);
     setNotice("");
+    setRefreshed(false);
     setError("");
   }, [draftOrigin, eraseInput]);
 
@@ -161,7 +167,7 @@ export default function DaemonBearerPairing({
       if (!/^[0-9a-f]{64}$/.test(secret)) throw new Error("Invalid credential");
     } catch {
       setError(
-        "Enter an exact daemon origin and a 64-character lowercase token.",
+        "Enter an exact service origin and a 64-character lowercase token.",
       );
       return;
     }
@@ -193,7 +199,7 @@ export default function DaemonBearerPairing({
       if (result.error || result.present !== true)
         throw new Error("Pairing failed");
       setNotice(
-        "Credential saved for authenticated requests to this origin. Connect the wallet to validate the daemon and share its viewing key.",
+        "Credential saved for authenticated requests to this origin. Connect the wallet to validate the service and share its viewing key.",
       );
       await refresh(serial);
     } catch {
@@ -229,7 +235,7 @@ export default function DaemonBearerPairing({
         throw new Error("Pairing context changed");
       if (result.error || result.cleared !== true)
         throw new Error("Clear failed");
-      setNotice("Saved daemon credential cleared.");
+      setNotice("Saved service credential cleared.");
       await refresh(serial);
     } catch {
       if (current(serial, capturedDraft)) {
@@ -243,87 +249,29 @@ export default function DaemonBearerPairing({
   };
 
   return (
-    <section
-      aria-label="Daemon transport credential"
-      className="space-y-2 pt-4"
-    >
-      <h2 className="font-semibold">Daemon transport credential</h2>
-      <p className="text-xs text-daintree-400">
-        Custom daemon operators may require a private bearer token. Kastle uses
-        a saved token for authenticated requests to its exact origin. Saving it
-        alone does not validate or connect the daemon.
-      </p>
-      <label className="block text-sm" htmlFor="zkas-daemon-bearer">
-        Daemon bearer token
-      </label>
-      <input
-        id="zkas-daemon-bearer"
-        ref={input}
-        type="password"
-        autoComplete="off"
-        spellCheck={false}
-        onChange={(event) =>
-          setValidToken(/^[0-9a-f]{64}$/.test(event.currentTarget.value))
-        }
-        disabled={!ready || busy}
-        className="w-full rounded-lg border border-daintree-700 bg-daintree-800 p-3 text-white"
-      />
-      <button
-        type="button"
-        disabled={!ready || busy || !validToken}
-        onClick={() => void pair()}
-        className="rounded border border-daintree-700 px-3 py-2 text-sm disabled:opacity-40"
-      >
-        {busy ? "Saving…" : "Save credential for this origin"}
-      </button>
-      <button
-        type="button"
-        disabled={!ready || busy}
-        onClick={() => void refresh()}
-        className="ml-2 rounded border border-daintree-700 px-3 py-2 text-sm disabled:opacity-40"
-      >
-        Refresh saved credentials
-      </button>
-      {!ready && (
-        <p className="text-xs text-daintree-400">
-          Unlock Kastle to manage saved credentials.
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-red-400">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="text-xs text-daintree-300">
-          {notice}
-        </p>
-      )}
-      {rows?.length === 0 && (
-        <p className="text-xs text-daintree-400">
-          No saved daemon credentials.
-        </p>
-      )}
-      {rows?.map((row) => (
-        <div
-          key={row.revision}
-          className="space-y-1 rounded-lg bg-daintree-800 p-3 text-xs"
-        >
-          <p className="break-all">{row.origin}</p>
-          <p>
-            Source: {row.sourceStatus}. Saved for authenticated requests;
-            connection status is separate.
-          </p>
-          <button
-            type="button"
-            disabled={!ready || busy}
-            onClick={() => void clear(row)}
-            className="rounded border border-daintree-700 px-2 py-1 disabled:opacity-40"
-          >
-            Clear saved credential
-          </button>
-        </div>
-      ))}
-    </section>
+    <AccessTokenSection
+      inputRef={input}
+      onTokenChange={(token) => setValidToken(/^[0-9a-f]{64}$/.test(token))}
+      ready={ready}
+      busy={busy}
+      canSave={validToken}
+      error={error}
+      notice={notice}
+      tokens={rows}
+      onSave={() => void pair()}
+      refreshing={refreshing}
+      // Only when the list did load: a failed reload shows its error instead.
+      refreshed={refreshed && !error && rows !== null}
+      onRefresh={() => {
+        setRefreshed(false);
+        setRefreshing(true);
+        void refresh().finally(() => {
+          if (!mounted.current) return;
+          setRefreshing(false);
+          setRefreshed(true);
+        });
+      }}
+      onClear={(row) => void clear(row)}
+    />
   );
 }

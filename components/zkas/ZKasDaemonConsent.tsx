@@ -130,8 +130,11 @@ export default function ZKasDaemonConsent({
             className="divide-y divide-daintree-700 rounded-xl border border-daintree-700"
           >
             {[
-              [daemonHost, "Shows your balance and prepares payments"],
-              [indexHost, "Transaction history"],
+              [
+                daemonHost,
+                "Shows your balance and past transactions, prepares payments",
+              ],
+              [indexHost, "Used for message history access"],
             ].map(([host, purpose]) => (
               <li key={host} className="px-4 py-3">
                 <p className="break-all font-semibold text-white">{host}</p>

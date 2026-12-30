@@ -197,7 +197,7 @@ export default function Settings() {
 
         {settings && visibleNetworks.includes(ZKAS_MAINNET) && (
           <SettingItem
-            title="ZKas daemon"
+            title="ZKas wallet service"
             showChevron
             onClick={() => navigate("/zkas/settings")}
           />

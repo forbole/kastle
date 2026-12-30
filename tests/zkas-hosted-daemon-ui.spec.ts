@@ -291,13 +291,16 @@ test("ZKas settings defaults to the hosted daemon, states its terms, and saves a
       });
     });
     await open(page, script);
-    const hostedRadio = page.getByRole("radio", {
-      name: "Hosted by wallet.zkas.info (default)",
-    });
-    await expect(hostedRadio).toBeChecked();
     await expect(
-      page.getByText("Wallet daemon: https://wallet.zkas.info/daemon"),
+      page.getByRole("button", { name: /^Hosted by wallet\.zkas\.info/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByText("Wallet service: https://wallet.zkas.info/daemon"),
     ).toBeVisible();
+    // The terms sit folded under the hosted option: one press opens them.
+    const terms = page.getByRole("button", { name: "Hosted service terms" });
+    await expect(terms).toHaveAttribute("aria-expanded", "false");
+    await terms.click();
     await expect(
       page
         .getByRole("list", { name: "Hosted service terms" })
@@ -329,19 +332,25 @@ test("ZKas settings defaults to the hosted daemon, states its terms, and saves a
       ),
     ).toBeVisible();
 
-    // Self-hosted stays available and hides the hosted terms.
-    await page.getByRole("radio", { name: /Self-hosted daemon/ }).check();
+    // Your own service opens the Advanced settings sheet; closing it shows
+    // it selected without the hosted terms.
+    const ownService = page.getByRole("button", { name: /^Your own service/ });
+    await ownService.click();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(ownService).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText("Wallet service: Not set")).toBeVisible();
     await expect(
       page.getByRole("list", { name: "Hosted service terms" }),
     ).toHaveCount(0);
     await expect(page.getByText(/6 per minute/)).toHaveCount(0);
     await expect(page.getByText(/60 per minute/)).toHaveCount(0);
     await expect(page.getByText(/Over Tor/)).toHaveCount(0);
-    await expect(page.getByLabel("Daemon URL")).toHaveValue("");
+    await ownService.click();
+    await expect(page.getByLabel("Wallet service URL")).toHaveValue("");
 
     // A pasted trailing slash on the hosted base saves as the canonical base.
     await page
-      .getByLabel("Daemon URL")
+      .getByLabel("Wallet service URL")
       .fill("https://wallet.zkas.info/daemon/");
     await page
       .getByRole("button", { name: "Share viewing key and connect" })

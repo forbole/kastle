@@ -1,4 +1,5 @@
 import { Box, Check, Minus } from "lucide-react";
+import { twMerge } from "tailwind-merge";
 
 export interface NodeListItemProps {
   name: string;
@@ -8,6 +9,10 @@ export interface NodeListItemProps {
   selected?: boolean;
   /** Edit mode — shows a remove control (custom nodes only). */
   editMode?: boolean;
+  /** Pressing the row also opens another view: shows an arrow. */
+  opensView?: boolean;
+  /** Drawn as a card, like a settings row. The name wraps instead of being cut. */
+  card?: boolean;
   onSelect?: () => void;
   onRemove?: () => void;
 }
@@ -18,10 +23,23 @@ export default function NodeListItem({
   isDefault = false,
   selected = false,
   editMode = false,
+  opensView = false,
+  card = false,
   onSelect,
   onRemove,
 }: NodeListItemProps) {
   const canSelect = !editMode && !!onSelect;
+
+  const badge = isDefault && (
+    <span
+      className={twMerge(
+        "shrink-0 rounded-full bg-daintree-700 px-2 py-0.5 text-xs text-daintree-300",
+        card && "mt-1 self-start bg-white/10 text-white",
+      )}
+    >
+      Default
+    </span>
+  );
 
   return (
     <div
@@ -39,23 +57,47 @@ export default function NodeListItem({
       role={canSelect ? "button" : undefined}
       aria-pressed={canSelect ? selected : undefined}
       tabIndex={canSelect ? 0 : undefined}
-      className="flex w-full items-center gap-3 rounded-lg py-3.5"
+      className={twMerge(
+        "flex w-full items-center gap-3 rounded-lg py-3.5",
+        card && "rounded-xl border border-daintree-700 bg-white/10 px-4",
+        card && canSelect && "cursor-pointer hover:border-white",
+        card && !canSelect && "opacity-60",
+      )}
     >
-      <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-icy-blue-900">
-        <Box size={20} className="text-daintree-400" strokeWidth={2} />
+      <div
+        className={twMerge(
+          "flex size-10 shrink-0 items-center justify-center rounded-full bg-icy-blue-900",
+          card && "bg-daintree-700",
+        )}
+      >
+        <Box
+          size={20}
+          className={card ? "text-daintree-200" : "text-daintree-400"}
+          strokeWidth={2}
+        />
       </div>
-      <div className="flex flex-1 flex-col gap-0.5 text-left">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
         <div className="flex items-center gap-2">
-          <span className="truncate text-sm font-semibold text-white">
+          <span
+            className={twMerge(
+              "text-sm font-semibold text-white",
+              card ? "min-w-0 break-words" : "truncate",
+            )}
+          >
             {name}
           </span>
-          {isDefault && (
-            <span className="shrink-0 rounded-full bg-daintree-700 px-2 py-0.5 text-xs text-daintree-300">
-              Default
-            </span>
-          )}
+          {!card && badge}
         </div>
-        <span className="truncate text-xs text-daintree-400">{url}</span>
+        {/* On the lighter card fill, daintree-400 falls under 4.5:1. */}
+        <span
+          className={twMerge(
+            "truncate text-xs text-daintree-400",
+            card && "text-daintree-300",
+          )}
+        >
+          {url}
+        </span>
+        {card && badge}
       </div>
       {editMode ? (
         !isDefault && (
@@ -73,12 +115,29 @@ export default function NodeListItem({
             />
           </button>
         )
-      ) : selected ? (
-        <div className="flex size-4 shrink-0 items-center justify-center rounded-full bg-icy-blue-400">
-          <Check size={10} className="text-white" strokeWidth={3} />
-        </div>
       ) : (
-        <div className="size-4 shrink-0 rounded-full border border-daintree-700" />
+        <>
+          {selected ? (
+            <div className="flex size-4 shrink-0 items-center justify-center rounded-full bg-icy-blue-400">
+              <Check size={10} className="text-white" strokeWidth={3} />
+            </div>
+          ) : (
+            <div
+              className={twMerge(
+                "size-4 shrink-0 rounded-full border border-daintree-700",
+                card && "border-daintree-400",
+              )}
+            />
+          )}
+          {/* An option like the others, so it keeps its radio mark; the
+              arrow says it also opens a view. */}
+          {opensView && (
+            <i
+              aria-hidden="true"
+              className="hn hn-angle-right shrink-0 text-xl text-white"
+            />
+          )}
+        </>
       )}
     </div>
   );

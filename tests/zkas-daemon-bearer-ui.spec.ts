@@ -345,7 +345,7 @@ async function lifecycleFixture() {
       });
   });
   await page.goto("https://dummy-pairing.invalid/");
-  const input = page.getByLabel("Daemon bearer token");
+  const input = page.getByLabel("Service bearer token");
   await expect(input).toBeEnabled();
   return {
     page,
@@ -399,25 +399,25 @@ test("wallet settings offers daemon credential pairing without a selected ZKas a
     });
     await page.goto("http://127.0.0.1:19454/settings.html");
     await expect(
-      page.getByText("Wallet daemon: https://zkwd.mooncake.space"),
+      page.getByText("Wallet service: https://zkwd.mooncake.space"),
     ).toBeVisible();
     await expect(
       page.getByText("History index: https://matjam.mooncake.space"),
     ).toBeVisible();
-    await expect(page.getByLabel("Daemon URL")).toHaveCount(0);
-    await expect(page.getByLabel("Index origin")).toHaveCount(0);
+    await expect(page.getByLabel("Wallet service URL")).toHaveCount(0);
+    await expect(page.getByLabel("History index")).toHaveCount(0);
     await expect(
-      page.getByRole("region", { name: "Daemon transport credential" }),
+      page.getByRole("region", { name: "Access token" }),
     ).toHaveCount(0);
-    await page.getByRole("button", { name: "Advanced settings" }).click();
-    await expect(page.getByLabel("Daemon URL")).toHaveValue(
-      "https://zkwd.mooncake.space",
-    );
-    await expect(page.getByLabel("Index origin")).toHaveValue(
+    // "Your own service" opens the Advanced settings sheet. No own address
+    // was ever saved here, so the field starts empty.
+    await page.getByRole("button", { name: /^Your own service/ }).click();
+    await expect(page.getByLabel("Wallet service URL")).toHaveValue("");
+    await expect(page.getByLabel("History index")).toHaveValue(
       "https://matjam.mooncake.space",
     );
     await expect(
-      page.getByRole("region", { name: "Daemon transport credential" }),
+      page.getByRole("region", { name: "Access token" }),
     ).toBeVisible();
   } finally {
     await browser.close();
@@ -653,11 +653,11 @@ test("wallet-owned UI pairs and clears via the trusted encrypted dispatcher with
         });
     });
     await page.goto("http://127.0.0.1:19455/settings.html");
-    await page.getByRole("button", { name: "Advanced settings" }).click();
+    await page.getByRole("button", { name: /^Your own service/ }).click();
     const section = page.getByRole("region", {
-      name: "Daemon transport credential",
+      name: "Access token",
     });
-    const input = page.getByLabel("Daemon bearer token");
+    const input = page.getByLabel("Service bearer token");
     await expect(input).toBeEnabled();
     await expect(input).toHaveAttribute("type", "password");
     const pair = page.getByRole("button", {
@@ -666,7 +666,7 @@ test("wallet-owned UI pairs and clears via the trusted encrypted dispatcher with
     await input.fill(token);
     await pair.click();
     await expect(section).toContainText(
-      "Credential saved for authenticated requests to this origin. Connect the wallet to validate the daemon and share its viewing key.",
+      "Credential saved for authenticated requests to this origin. Connect the wallet to validate the service and share its viewing key.",
     );
     await expect(input).toHaveValue("");
     await expect(section).toContainText(`${origin}`);
@@ -714,7 +714,7 @@ test("wallet-owned UI pairs and clears via the trusted encrypted dispatcher with
     expect(replacement.revision).not.toBe(before.revision);
     await expect(section).toContainText(origin);
     await page.getByRole("button", { name: "Clear saved credential" }).click();
-    await expect(section).toContainText("No saved daemon credentials.");
+    await expect(section).toContainText("No saved service credentials.");
     permissionAllowed = false;
     await input.fill(token);
     await pair.click();
@@ -732,12 +732,14 @@ test("wallet-owned UI pairs and clears via the trusted encrypted dispatcher with
     await input.fill(token);
     await pair.click();
     await enteredPermission;
-    await page.getByLabel("Daemon URL").fill("https://different.example");
+    await page
+      .getByLabel("Wallet service URL")
+      .fill("https://different.example");
     releasePermission();
     await expect(input).toHaveValue("");
     await page.waitForTimeout(100);
     expect(await store.list(async () => undefined)).toEqual([]);
-    await page.getByLabel("Daemon URL").fill(origin);
+    await page.getByLabel("Wallet service URL").fill(origin);
     permissionEntered = undefined;
     let releaseLockPermission!: () => void;
     permissionHold = new Promise<void>((resolve) => {
@@ -866,12 +868,12 @@ test("a delayed list response cannot replace a newer same-draft refresh", async 
       .getByRole("button", { name: "Refresh saved credentials" })
       .click();
     const section = fixture.page.getByRole("region", {
-      name: "Daemon transport credential",
+      name: "Access token",
     });
-    await expect(section).toContainText("No saved daemon credentials.");
+    await expect(section).toContainText("No saved service credentials.");
     release();
     await fixture.page.waitForTimeout(100);
-    await expect(section).toContainText("No saved daemon credentials.");
+    await expect(section).toContainText("No saved service credentials.");
   } finally {
     await fixture.close();
   }

@@ -494,8 +494,8 @@ test("step 2 says what the browser will ask; Back keeps the box ticked and asks 
         .getByRole("list", { name: "Sites Kastle will reach" })
         .getByRole("listitem"),
     ).toHaveText([
-      "wallet.zkas.infoShows your balance and prepares payments",
-      "matjam.mooncake.spaceTransaction history",
+      "wallet.zkas.infoShows your balance and past transactions, prepares payments",
+      "matjam.mooncake.spaceUsed for message history access",
     ]);
     await expect(sheet(page)).toContainText(
       "Choose Allow in the browser window.",
@@ -1409,8 +1409,11 @@ test("the permission request runs before any await in the click path", () => {
   expect(save).toContain("setSaving(true)");
   // The slice ends at "await connect(": that await is the click's first.
   expect(save.replace(/\bawait\s*$/, "")).not.toMatch(/\bawait\b/);
-  // And the Save button hands its click to save() synchronously.
-  expect(settings).toContain("onClick={() => void save()}");
+  // And the Connect button hands its click to save() synchronously.
+  expect(settings).toContain("onConnect={() => void save()}");
+  expect(
+    code(readFileSync("ui/popup/zkas-service/ZKasServicePage.tsx", "utf8")),
+  ).toContain("onClick={onConnect}");
   expect(settings.match(/\bsave\(/g)).toHaveLength(1);
 });
 
@@ -1561,8 +1564,10 @@ async function expectAllInView(page: Page, label: string) {
           name: "Allow Kastle to connect",
         }),
         sheet(page).getByText(/^Your browser will ask .* two sites\.$/),
-        sheet(page).getByText("Shows your balance and prepares payments"),
-        sheet(page).getByText("Transaction history"),
+        sheet(page).getByText(
+          "Shows your balance and past transactions, prepares payments",
+        ),
+        sheet(page).getByText("Used for message history access"),
         sheet(page).getByText("If Kastle closes, open it again to finish."),
         sheet(page).getByRole("button", { name: "Back" }),
         confirmButton(page),

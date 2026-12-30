@@ -3,7 +3,7 @@ export default function HostedDaemonTerms() {
   return (
     <ul
       aria-label="Hosted service terms"
-      className="ml-6 list-disc space-y-1 text-xs text-daintree-300"
+      className="ml-4 list-disc space-y-2 text-sm text-daintree-300"
     >
       <li>
         wallet.zkas.info keeps this wallet’s viewing key until you remove the
