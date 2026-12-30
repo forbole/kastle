@@ -240,7 +240,7 @@ export default function DevMode() {
         <div className="divide-y divide-white/10 rounded-xl border border-gray-700 bg-[#1E343D] px-4">
           <FeatureToggle
             title="Experimental features"
-            description="Turn on to try ZKas."
+            description="Show features that are still being tested."
             checked={experimentalOn}
             onChange={(enabled) => void save(enabled, false)}
           />
