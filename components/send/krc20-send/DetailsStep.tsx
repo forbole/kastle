@@ -624,6 +624,10 @@ export const TokenSendDetails = ({
                 fontSize: "12px",
                 fontWeight: 600,
                 padding: "2px 8px",
+                // Any wider and it no longer fits above the icon, so the
+                // library moves it right, over the fee amount.
+                maxWidth: "200px",
+                textAlign: "center",
               }}
             />
           </button>
