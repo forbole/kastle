@@ -138,7 +138,7 @@ test("details use the shared token send layout: Send header, recipient, balance 
   await expect(page.getByText("Max 0.03 ZKAS", { exact: true })).toBeVisible();
   await expect(page.locator('[data-tooltip-id="fee-tooltip"]')).toHaveAttribute(
     "data-tooltip-content",
-    "ZKAS fees are handled automatically by Kastle.",
+    "Fee up to 0.03 ZKAS. The actual fee may be lower. If it exceeds this limit, the payment won’t be signed.",
   );
   await expect(next(page)).toBeDisabled();
   // The popup send has no memo and no editable fee.

@@ -34,9 +34,10 @@ const DECIMALS = 8;
 // The popup send approves this fee ceiling; the dApp send lets the site set one.
 const FEE_CEILING = "0.03";
 const FEE_CEILING_SOMPI = 3_000_000n;
-const FEE_INFO = "ZKAS fees are handled automatically by Kastle.";
-const CONFIRM_FEE_INFO =
+// One sentence on both steps: the fee shown is a ceiling, not a charge.
+const FEE_INFO =
   "Fee up to 0.03 ZKAS. The actual fee may be lower. If it exceeds this limit, the payment won’t be signed.";
+const CONFIRM_FEE_INFO = FEE_INFO;
 const ZKAS_ADDRESS = /^zkas:[a-z0-9]{1,115}$/;
 
 /**

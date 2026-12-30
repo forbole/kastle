@@ -617,17 +617,18 @@ export const TokenSendDetails = ({
               data-tooltip-id="fee-tooltip"
               data-tooltip-content={asset.feeInfo}
             ></i>
+            {/* Starts at the icon and runs right, above the row: centered on
+                an icon this close to the left edge it has no room, and the
+                library would move it to the right, over the fee amount. */}
             <Tooltip
               id="fee-tooltip"
+              place="top-start"
+              className="max-w-64"
               style={{
                 backgroundColor: "#374151",
                 fontSize: "12px",
                 fontWeight: 600,
                 padding: "2px 8px",
-                // Any wider and it no longer fits above the icon, so the
-                // library moves it right, over the fee amount.
-                maxWidth: "200px",
-                textAlign: "center",
               }}
             />
           </button>
