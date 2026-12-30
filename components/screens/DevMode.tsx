@@ -180,12 +180,14 @@ export default function DevMode() {
   const loading = isSettingsLoading || isZKasGateLoading;
   const experimentalOn = settings?.preview === true;
   // Experimental features used to turn ZKas on with no choice stored. Show that
-  // as on only once a daemon is set, which means the terms were accepted.
+  // as on only once a daemon is set. A stored choice wins: it is on after the
+  // terms are accepted, or after "Use my own service", which has no daemon yet.
   const zkasOn =
     experimentalOn && (zkasEnabled ?? hasConfiguredZKasDaemon(settings));
 
-  // Turning on only asks: it is saved once the terms are accepted, so leaving
-  // before that never shows ZKas on.
+  // Turning on only asks: it is saved once the terms are accepted or the
+  // person leaves for their own service, so backing out before that never
+  // shows ZKas on.
   const updateZKas = (enabled: boolean) => {
     if (enabled) setSwitchPromptOpen(true);
     else void save(true, false);
@@ -296,11 +298,14 @@ export default function DevMode() {
           onAccept={() => void save(true, true)}
           onCancel={cancelZKas}
           // ZKas has to be on for its settings page to open. Nothing is
-          // connected or shared yet: the page asks before it connects.
-          onUseOwnService={() => {
-            setZKasConsentOpen(false);
-            void save(true, true).then(() => navigate("/zkas/settings"));
-          }}
+          // connected or shared yet: the page asks before it connects. If
+          // the save fails, the sheet stays open.
+          onUseOwnService={() =>
+            void save(true, true).then(
+              () => navigate("/zkas/settings"),
+              () => undefined,
+            )
+          }
           onDone={() => navigate("/dashboard")}
         />
       )}

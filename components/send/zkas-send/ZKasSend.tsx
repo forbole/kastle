@@ -37,7 +37,6 @@ const FEE_CEILING_SOMPI = 3_000_000n;
 // One sentence on both steps: the fee shown is a ceiling, not a charge.
 const FEE_INFO =
   "Fee up to 0.03 ZKAS. The actual fee may be lower. If it exceeds this limit, the payment won’t be signed.";
-const CONFIRM_FEE_INFO = FEE_INFO;
 const ZKAS_ADDRESS = /^zkas:[a-z0-9]{1,115}$/;
 
 /**
@@ -249,7 +248,7 @@ export default function ZKasSend() {
             amountFiat={formatUsdAmount(amountCurrency, amountCurrencyCode)}
             fee={`Max ${FEE_CEILING} ${SYMBOL}`}
             feeFiat={formatUsdAmount(feesCurrency, feesCurrencyCode)}
-            feeTooltip={CONFIRM_FEE_INFO}
+            feeTooltip={FEE_INFO}
             isConfirming={isConfirming}
             lockWhileConfirming
             onNext={onConfirm}
