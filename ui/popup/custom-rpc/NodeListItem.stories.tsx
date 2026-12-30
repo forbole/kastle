@@ -53,3 +53,14 @@ export const EditModeDefault: Story = {
     editMode: true,
   },
 };
+
+export const Card: Story = {
+  args: {
+    name: "Hosted by wallet.example.org",
+    url: "https://wallet.example.org/daemon",
+    isDefault: true,
+    selected: true,
+    card: true,
+    onSelect: () => {},
+  },
+};

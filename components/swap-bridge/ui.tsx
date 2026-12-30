@@ -189,13 +189,16 @@ function Modal({
     const dialog = ref.current!;
     unmounting.current = false;
     dialog.showModal();
-    // showModal() focuses the first focusable child (a link, in the T&C gate).
-    if (focusDialog) dialog.focus();
     return () => {
       unmounting.current = true;
       dialog.close();
     };
-  }, [focusDialog]);
+  }, []);
+  // showModal() focuses the first focusable child (a link, in the T&C gate).
+  // A new label is a new step of the same sheet: bring focus back to it.
+  useLayoutEffect(() => {
+    if (focusDialog) ref.current!.focus();
+  }, [focusDialog, label]);
   return (
     <dialog
       ref={ref}
@@ -634,14 +637,14 @@ const TERMS_SHEET_LAYOUT = {
   },
   compact: {
     dialog:
-      "max-h-full rounded-t-2xl border border-daintree-700 bg-daintree-800 pb-2 drop-shadow-lg backdrop:bg-transparent",
-    header: "px-2 pb-1 pt-2",
-    divider: "py-1",
+      "max-h-full rounded-t-2xl border border-daintree-700 bg-daintree-800 pb-4 drop-shadow-lg backdrop:bg-transparent",
+    header: "px-2 pb-1 pt-4",
+    divider: "py-2",
     // Should a long error still crowd it, the overflow shows a scrollbar.
-    body: "thin-scrollbar min-h-0 overflow-y-auto px-4 pt-1",
+    body: "thin-scrollbar min-h-0 overflow-y-auto px-4 pt-2",
     agreement:
-      "flex items-center justify-between gap-2 px-4 pb-4 pt-2 text-sm text-white",
-    error: "flex items-center gap-2 px-4 pb-1 text-sm font-medium text-red-500",
+      "flex items-center justify-between gap-2 px-4 py-3 text-sm text-white",
+    error: "flex items-center gap-2 px-4 pb-2 text-sm font-medium text-red-500",
     actions: "flex items-center gap-3 px-4 pt-1",
     cancel:
       "rounded-lg px-5 py-3.5 text-[15px] font-semibold text-daintree-400",
@@ -652,6 +655,8 @@ const TERMS_SHEET_LAYOUT = {
  * The T&C sheet (Figma "Dropdown Menu/bottom sheet"): title, an optional
  * scrolling block, an agree checkbox, then Cancel / Confirm. Confirm stays
  * disabled until the box is checked; while busy, nothing can be pressed.
+ * A later step of the same sheet omits `agreement` (no checkbox row) and may
+ * pass `onBack`; the box stays ticked because the sheet stays mounted.
  */
 export function TermsSheet({
   title,
@@ -662,23 +667,34 @@ export function TermsSheet({
   busy,
   busyLabel,
   compact,
+  confirmLabel = "Confirm",
+  confirmDisabled,
+  cancelOnOutsideClick,
   onCancel,
+  onBack,
   onConfirm,
 }: {
   title: string;
-  /** The text beside the checkbox. */
-  agreement: ReactNode;
+  /** The text beside the checkbox. Omit for no checkbox. */
+  agreement?: ReactNode;
   /** The checkbox's accessible name. */
-  checkboxLabel: string;
+  checkboxLabel?: string;
   /** Scrolls above the checkbox row. */
   children?: ReactNode;
   error?: string;
   busy?: boolean;
-  /** Replaces "Confirm" while busy. */
+  /** Replaces the action's label while busy. */
   busyLabel?: string;
   /** Tighter spacing, for terms that must fit the popup unscrolled. */
   compact?: boolean;
+  confirmLabel?: string;
+  /** Keeps the action off for a reason other than the checkbox or busy. */
+  confirmDisabled?: boolean;
+  /** Clicking above the sheet is Cancel too. Not while busy. */
+  cancelOnOutsideClick?: boolean;
   onCancel: () => void;
+  /** When set, the left button reads "Back". Escape is still Cancel. */
+  onBack?: () => void;
   onConfirm: () => void;
 }) {
   const [checked, setChecked] = useState(false);
@@ -699,6 +715,7 @@ export function TermsSheet({
         dialog.showModal();
         dialog.focus();
       }}
+      onBackdropClick={cancelOnOutsideClick && !busy ? onCancel : undefined}
       focusDialog
       className={layout.dialog}
     >
@@ -709,25 +726,27 @@ export function TermsSheet({
         <div className="h-px w-full bg-daintree-700" />
       </div>
       {children && <div className={layout.body}>{children}</div>}
-      <div className={layout.agreement}>
-        <span>{agreement}</span>
-        <button
-          type="button"
-          role="checkbox"
-          aria-checked={checked}
-          aria-label={checkboxLabel}
-          disabled={busy}
-          onClick={() => setChecked(!checked)}
-          className={twMerge(
-            "flex size-4 flex-none items-center justify-center rounded border",
-            checked
-              ? "border-icy-blue-400 bg-icy-blue-400"
-              : "border-daintree-400",
-          )}
-        >
-          {checked && <Check size={14} className="text-white" />}
-        </button>
-      </div>
+      {agreement !== undefined && (
+        <div className={layout.agreement}>
+          <span>{agreement}</span>
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={checked}
+            aria-label={checkboxLabel}
+            disabled={busy}
+            onClick={() => setChecked(!checked)}
+            className={twMerge(
+              "flex size-4 flex-none items-center justify-center rounded border",
+              checked
+                ? "border-icy-blue-400 bg-icy-blue-400"
+                : "border-daintree-400",
+            )}
+          >
+            {checked && <Check size={14} className="text-white" />}
+          </button>
+        </div>
+      )}
       {error && (
         <p role="alert" className={layout.error}>
           <AlertCircle size={16} className="flex-none" />
@@ -739,17 +758,21 @@ export function TermsSheet({
           type="button"
           disabled={busy}
           className={layout.cancel}
-          onClick={onCancel}
+          onClick={onBack ?? onCancel}
         >
-          Cancel
+          {onBack ? "Back" : "Cancel"}
         </button>
         <button
+          // A new title is a new step: a held Enter must not carry over.
+          key={title}
           type="button"
-          disabled={!checked || busy}
+          disabled={
+            (agreement !== undefined && !checked) || busy || confirmDisabled
+          }
           onClick={onConfirm}
           className="flex-1 rounded-full bg-icy-blue-400 px-4 py-3.5 text-[15px] font-semibold text-white disabled:bg-icy-blue-700/30 disabled:text-white/20"
         >
-          {busy && busyLabel ? busyLabel : "Confirm"}
+          {busy && busyLabel ? busyLabel : confirmLabel}
         </button>
       </div>
     </Modal>

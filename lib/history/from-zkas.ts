@@ -13,16 +13,12 @@ type PendingSpend = NonNullable<ZKasHistory["pendingOutgoing"]>[number];
 
 export type ZKasHistoryEntry = {
   record: HistoryRecord;
-  /** Detail-sheet lines after TX ID. */
-  rows: { label: string; value: string }[];
+  /** Detail-sheet lines after TX ID: only what the shared rows do not say. */
+  rows: { label: string; value: string; isAddress?: boolean }[];
 };
 
 const NONE = { value: null, quality: "unavailable" } as const;
 
-// The sheet's TX ID line is shortened (with a copy button); this one is whole,
-// so the ID can be read without an explorer.
-const txidRow = (txid: string | null | undefined) =>
-  txid ? [{ label: "Transaction ID", value: txid }] : [];
 const SYMBOL = "ZKAS";
 const DECIMALS = 8;
 
@@ -73,7 +69,7 @@ export function fromZKasRow(row: Row, opts: Opts): ZKasHistoryEntry {
     row.feeKnown === false ||
     (row.feeKnown === undefined && row.feeSompiExact === "0")
   );
-  const rows: ZKasHistoryEntry["rows"] = [...txidRow(row.txid)];
+  const rows: ZKasHistoryEntry["rows"] = [];
   if (row.kind === "coinbase") rows.push({ label: "Type", value: "Coinbase" });
   if (sent && labels.amount !== "Amount")
     rows.push({ label: "Amount reported as", value: labels.amount });
@@ -84,7 +80,11 @@ export function fromZKasRow(row: Row, opts: Opts): ZKasHistoryEntry {
     });
   // A received row's recipient is this wallet's own address, not a sender.
   if (!sent && row.recipient)
-    rows.push({ label: labels.recipient, value: row.recipient });
+    rows.push({
+      label: labels.recipient,
+      value: row.recipient,
+      isAddress: true,
+    });
   if (labels.firstRecipientOnly)
     rows.push({
       label: "Note",
@@ -143,7 +143,6 @@ export function fromZKasPendingSpend(
       status: "pending",
     }),
     rows: [
-      ...txidRow(spend.txid),
       {
         label: "Note",
         value: "The input note value may differ from the payment amount.",
@@ -179,10 +178,7 @@ export function fromZKasPayment(
           : NONE,
       status: "pending",
     }),
-    rows: [
-      ...txidRow(payment.txid),
-      { label: "Payment", value: PAYMENT_STATE[payment.status] },
-    ],
+    rows: [{ label: "Payment", value: PAYMENT_STATE[payment.status] }],
   };
 }
 

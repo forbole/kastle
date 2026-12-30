@@ -619,6 +619,7 @@ test("Settings screen displays a disconnected saved grant and refreshes after re
       }
     });
     await page.goto("http://127.0.0.1:19453/settings.html");
+    await page.getByRole("button", { name: "Websites", exact: true }).click();
     await expect(
       page.getByRole("region", { name: "Message history access" }),
     ).toContainText("Source: stale · Website: disconnected");

@@ -7,6 +7,8 @@ export interface ButtonProps {
   size?: "md" | "lg";
   disabled?: boolean;
   loading?: boolean;
+  /** Shown beside the spinner while loading. Without it, the spinner stands alone. */
+  loadingText?: string;
   onClick?: () => void;
   type?: "button" | "submit";
 }
@@ -17,6 +19,7 @@ export default function Button({
   size = "md",
   disabled = false,
   loading = false,
+  loadingText,
   onClick,
   type = "button",
 }: ButtonProps) {
@@ -33,11 +36,15 @@ export default function Button({
       )}
     >
       {loading ? (
-        <span
-          role="status"
-          aria-label="loading"
-          className="inline-block size-5 animate-spin self-center rounded-full border-[3px] border-current border-t-icy-blue-200 text-icy-blue-600"
-        />
+        <>
+          <span
+            role={loadingText ? undefined : "status"}
+            aria-label={loadingText ? undefined : "loading"}
+            aria-hidden={loadingText ? true : undefined}
+            className="inline-block size-5 animate-spin self-center rounded-full border-[3px] border-current border-t-icy-blue-200 text-icy-blue-600"
+          />
+          {loadingText && <span className="ml-2">{loadingText}</span>}
+        </>
       ) : (
         children
       )}

@@ -48,10 +48,7 @@ test("a coinbase row is money in: receive / in, its amount, and a Coinbase type 
     counterparty: { value: null, quality: "unavailable" },
     fee: { value: null, quality: "unavailable" },
   });
-  expect(rows).toEqual([
-    { label: "Transaction ID", value: TX("c0") },
-    { label: "Type", value: "Coinbase" },
-  ]);
+  expect(rows).toEqual([{ label: "Type", value: "Coinbase" }]);
 });
 
 test("a received row is in, a sent row is out", () => {
@@ -88,14 +85,28 @@ test("the daemon's timestamp is already milliseconds: kept as is, never scaled",
   expect(payment?.record.time).toEqual({ value: NOV_12, quality: "exact" });
 });
 
-test("every entry with a transaction ID lists it whole in the sheet", () => {
+test("the shared TX ID row carries the ID: no entry repeats it", () => {
+  const received = fromZKasRow(
+    row({ kind: "received", recipient: "zkas:qown", daaScore: 7 }),
+    OPEN,
+  );
+  expect(received.record.txid).toBe(TX("aa"));
+  expect(received.rows).toEqual([
+    { label: "Received at", value: "zkas:qown", isAddress: true },
+    { label: "DAA score", value: "7" },
+  ]);
   expect(
     fromZKasPendingSpend(
       { txid: TX("cc"), amountSompi: 5, amountSompiExact: "5" },
       0,
       OPEN,
-    ).rows[0],
-  ).toEqual({ label: "Transaction ID", value: TX("cc") });
+    ).rows,
+  ).toEqual([
+    {
+      label: "Note",
+      value: "The input note value may differ from the payment amount.",
+    },
+  ]);
   expect(
     fromZKasPayment({
       id: "p1",
@@ -103,11 +114,7 @@ test("every entry with a transaction ID lists it whole in the sheet", () => {
       txid: TX("ab"),
       updatedAt: NOV_12,
     } as ZKasPaymentRecord)?.rows,
-  ).toEqual([
-    { label: "Transaction ID", value: TX("ab") },
-    { label: "Payment", value: "Unresolved" },
-  ]);
-  // Still preparing: no ID yet, so no line.
+  ).toEqual([{ label: "Payment", value: "Unresolved" }]);
   expect(
     fromZKasPayment({
       id: "p2",

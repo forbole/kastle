@@ -5,11 +5,33 @@ import { resolve } from "node:path";
 
 // DevMode's Experimental toggle under the real SettingsProvider,
 // useStorageState and settings lock. Only the WXT `storage` global (an
-// in-memory store with WXT's fallback/watch semantics) and the header are
-// stubbed.
+// in-memory store with WXT's fallback/watch semantics), the header, the bottom
+// sheet, the network switch and the consent sheet are stubbed
+// (see zkas-network-consent.spec.ts for the real consent).
 const mocks: Record<string, string> = {
+  "@/components/swap-bridge/ui": `
+    export function BottomSheet({title, open, onClose, children}) {
+      return open ? <div role="dialog" aria-label={title}>
+        <button onClick={onClose}>Dismiss</button>{children}</div> : null;
+    }`,
   "@/components/GeneralHeader":
     "export default function Header({title}){return <h1>{title}</h1>;}",
+  "@/hooks/useSwitchNetwork": `
+    export default function useSwitchNetwork() {
+      return {switchZKasNetwork: async () => {
+        window.__switches = (window.__switches ?? 0) + 1;
+        if (window.__switchFailure) throw new Error(window.__switchFailure);
+      }};
+    }`,
+  "@/components/zkas/ZKasDaemonConsent": `
+    export default function ZKasDaemonConsent({onAccept, onCancel, onDone}) {
+      return <div role="dialog" aria-label="Consent">
+        <button onClick={onAccept}>Accept</button>
+        <button onClick={onCancel}>Cancel</button>
+        <button onClick={onDone}>Finish</button></div>;
+    }`,
+  "@/components/Toast":
+    "export default {error: (message) => (window.__toasts ??= []).push(message)};",
 };
 
 const entry = `
@@ -75,6 +97,9 @@ test.beforeAll(async () => {
 
 type Store = Record<string, unknown>;
 
+const zkasToggle = (page: Page) =>
+  page.getByRole("checkbox", { name: "ZKas Mainnet" });
+
 async function openDevMode(page: Page, initial: Store) {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -121,9 +146,12 @@ async function openDevMode(page: Page, initial: Store) {
   });
   // https: navigator.locks needs a secure context.
   await page.goto("https://devmode.invalid/");
-  const toggle = page.getByRole("checkbox");
+  const toggle = page.getByRole("checkbox", { name: "Experimental features" });
   await expect(toggle).toBeEnabled();
   await expect(toggle).not.toBeChecked();
+  // ZKas shows before opting in, off and locked.
+  await expect(zkasToggle(page)).toBeDisabled();
+  await expect(zkasToggle(page)).not.toBeChecked();
   return { errors, toggle };
 }
 
@@ -146,13 +174,13 @@ test("a fresh install (no stored settings) can enable Experimental features", as
     const { errors, toggle } = await openDevMode(page, {});
     expect((await read(page)).store).toEqual({});
 
-    // Controlled input: it shows checked, with the hint, once the write lands.
-    // The screen stays put: ZKas Mainnet is picked in Settings → Network.
+    // Controlled input: it shows checked once the write lands. ZKas unlocks but
+    // stays off, and the screen stays put.
     await toggle.click();
     await expect(toggle).toBeChecked();
-    await expect(
-      page.getByText("ZKas Mainnet is available in Settings → Network."),
-    ).toBeVisible();
+    await expect(zkasToggle(page)).toBeEnabled();
+    await expect(zkasToggle(page)).not.toBeChecked();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByText("ZKas settings")).toHaveCount(0);
 
     const { store, rejections } = await read(page);
@@ -166,7 +194,7 @@ test("a fresh install (no stored settings) can enable Experimental features", as
       activeChain: "kaspa",
       isLegacyEvmAddressEnabled: false,
     });
-    expect(store["local:zkas-experimental-enabled"]).toBe(true);
+    expect(store["local:zkas-experimental-enabled"]).toBe(false);
     expect(rejections).toEqual([]);
     expect(errors).toEqual([]);
   } finally {
@@ -210,13 +238,13 @@ test("stored settings still win over a stale loaded snapshot", async () => {
       later,
     );
 
-    // Controlled input: it shows checked, with the hint, once the write lands.
-    // The screen stays put: ZKas Mainnet is picked in Settings → Network.
+    // Controlled input: it shows checked once the write lands. ZKas unlocks but
+    // stays off, and the screen stays put.
     await toggle.click();
     await expect(toggle).toBeChecked();
-    await expect(
-      page.getByText("ZKas Mainnet is available in Settings → Network."),
-    ).toBeVisible();
+    await expect(zkasToggle(page)).toBeEnabled();
+    await expect(zkasToggle(page)).not.toBeChecked();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByText("ZKas settings")).toHaveCount(0);
 
     const { store, rejections } = await read(page);
@@ -225,8 +253,217 @@ test("stored settings still win over a stale loaded snapshot", async () => {
       preview: true,
       activeChain: "kaspa",
     });
-    expect(store["local:zkas-experimental-enabled"]).toBe(true);
+    expect(store["local:zkas-experimental-enabled"]).toBe(false);
     expect(rejections).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+const prompt = (page: Page) => page.getByRole("dialog", { name: "Try ZKas" });
+const switchNow = (page: Page) =>
+  prompt(page).getByRole("button", { name: "Switch now" });
+const probe = (page: Page) =>
+  page.evaluate(() => {
+    const self = window as unknown as {
+      __switches?: number;
+      __toasts?: string[];
+    };
+    return { switches: self.__switches ?? 0, toasts: self.__toasts ?? [] };
+  });
+
+test("turning ZKas on asks to switch and leaves the network alone; backing out or either toggle turns it off", async () => {
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.KASTLE_TEST_CHROMIUM_EXECUTABLE,
+  });
+  try {
+    const page = await browser.newPage();
+    const { errors, toggle } = await openDevMode(page, {});
+    await toggle.click();
+    await zkasToggle(page).click();
+    await expect(prompt(page)).toBeVisible();
+    // Asking saves nothing: ZKas stays off and the wallet stays on Kaspa.
+    await expect(zkasToggle(page)).not.toBeChecked();
+    let { store } = await read(page);
+    expect(store["local:zkas-experimental-enabled"]).toBe(false);
+    expect(store["local:settings"]).toMatchObject({
+      preview: true,
+      activeChain: "kaspa",
+    });
+
+    // Cancel, or closing the sheet, leaves it off.
+    for (const name of ["Cancel", "Dismiss"]) {
+      if (name === "Dismiss") await zkasToggle(page).click();
+      await prompt(page).getByRole("button", { name }).click();
+      await expect(prompt(page)).toHaveCount(0);
+      await expect(zkasToggle(page)).not.toBeChecked();
+      await expect(toggle).toBeChecked();
+    }
+    ({ store } = await read(page));
+    expect(store["local:zkas-experimental-enabled"]).toBe(false);
+    expect(await probe(page)).toEqual({ switches: 0, toasts: [] });
+
+    // ZKas off alone keeps Experimental features on, and leaves ZKas Mainnet.
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          storage: { setItem: (k: string, v: unknown) => Promise<void> };
+        }
+      ).storage.setItem("local:zkas-experimental-enabled", true),
+    );
+    await expect(zkasToggle(page)).toBeChecked();
+    await page.evaluate(
+      (value) =>
+        (
+          window as unknown as { __poke: (k: string, v: unknown) => void }
+        ).__poke("local:settings", value),
+      { ...(store["local:settings"] as Store), activeChain: "zkas" },
+    );
+    await zkasToggle(page).click();
+    await expect(zkasToggle(page)).not.toBeChecked();
+    await expect(toggle).toBeChecked();
+    await expect(prompt(page)).toHaveCount(0);
+    ({ store } = await read(page));
+    expect(store["local:zkas-experimental-enabled"]).toBe(false);
+    expect(store["local:settings"]).toMatchObject({
+      preview: true,
+      activeChain: "kaspa",
+    });
+
+    // Experimental features off turns ZKas off and locks it.
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          storage: { setItem: (k: string, v: unknown) => Promise<void> };
+        }
+      ).storage.setItem("local:zkas-experimental-enabled", true),
+    );
+    await expect(zkasToggle(page)).toBeChecked();
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await expect(zkasToggle(page)).not.toBeChecked();
+    await expect(zkasToggle(page)).toBeDisabled();
+    ({ store } = await read(page));
+    expect(store["local:zkas-experimental-enabled"]).toBe(false);
+    expect(store["local:settings"]).toMatchObject({ preview: false });
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Experimental features already on with no ZKas choice stored shows ZKas on only with a daemon set", async () => {
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.KASTLE_TEST_CHROMIUM_EXECUTABLE,
+  });
+  try {
+    const stored = {
+      networkId: "mainnet",
+      currency: "USD",
+      lockTimeout: 5,
+      preview: false,
+      activeChain: "kaspa",
+    };
+    for (const daemon of [undefined, { mainnet: "https://daemon.example" }]) {
+      const page = await browser.newPage();
+      const { errors, toggle } = await openDevMode(page, {
+        "local:settings": stored,
+      });
+      // As an older version left it: Experimental on, no ZKas choice.
+      await page.evaluate(
+        (value) =>
+          (
+            window as unknown as {
+              storage: { setItem: (k: string, v: unknown) => Promise<void> };
+            }
+          ).storage.setItem("local:settings", value),
+        { ...stored, preview: true, zkasDaemonUrls: daemon },
+      );
+      await expect(toggle).toBeChecked();
+      if (daemon) await expect(zkasToggle(page)).toBeChecked();
+      else await expect(zkasToggle(page)).not.toBeChecked();
+      expect(errors).toEqual([]);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Switch now with no daemon opens the consent sheet; Cancel turns ZKas off, finishing goes to the dashboard", async () => {
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.KASTLE_TEST_CHROMIUM_EXECUTABLE,
+  });
+  try {
+    const page = await browser.newPage();
+    const { errors, toggle } = await openDevMode(page, {});
+    const consent = page.getByRole("dialog", { name: "Consent" });
+    await toggle.click();
+    await zkasToggle(page).click();
+    await switchNow(page).click();
+    await expect(consent).toBeVisible();
+    await expect(prompt(page)).toHaveCount(0);
+    // On only once the terms are accepted; Cancel after that turns it off.
+    await expect(zkasToggle(page)).not.toBeChecked();
+    await consent.getByRole("button", { name: "Accept" }).click();
+    await expect(zkasToggle(page)).toBeChecked();
+    await consent.getByRole("button", { name: "Cancel" }).click();
+    await expect(consent).toHaveCount(0);
+    await expect(zkasToggle(page)).not.toBeChecked();
+
+    await zkasToggle(page).click();
+    await switchNow(page).click();
+    await consent.getByRole("button", { name: "Finish" }).click();
+    await expect(page.getByText("Dashboard")).toBeVisible();
+    // The sheet does the switch itself.
+    expect(await probe(page)).toEqual({ switches: 0, toasts: [] });
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Switch now with a daemon already set switches with no consent; a failed switch stays and says so", async () => {
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.KASTLE_TEST_CHROMIUM_EXECUTABLE,
+  });
+  try {
+    const page = await browser.newPage();
+    const { errors, toggle } = await openDevMode(page, {
+      "local:settings": {
+        networkId: "mainnet",
+        currency: "USD",
+        lockTimeout: 5,
+        preview: false,
+        activeChain: "kaspa",
+        zkasDaemonUrls: { mainnet: "https://daemon.example" },
+      },
+    });
+    await toggle.click();
+    await zkasToggle(page).click();
+    await page.evaluate(() => {
+      (window as unknown as { __switchFailure?: string }).__switchFailure =
+        "Switch failed";
+    });
+    await switchNow(page).click();
+    await expect
+      .poll(async () => (await probe(page)).toasts)
+      .toEqual(["Network switch not finished. Please try again."]);
+    await expect(switchNow(page)).toBeEnabled();
+
+    await page.evaluate(() => {
+      delete (window as unknown as { __switchFailure?: string })
+        .__switchFailure;
+    });
+    await switchNow(page).click();
+    await expect(page.getByText("Dashboard")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect((await probe(page)).switches).toBe(2);
     expect(errors).toEqual([]);
   } finally {
     await browser.close();

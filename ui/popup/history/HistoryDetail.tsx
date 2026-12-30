@@ -22,6 +22,7 @@ import {
   historyNamesCounterparty,
   historyStatusLabel,
   historyTimeText,
+  shortAddress,
 } from "@/ui/popup/history/format";
 
 const FOCUSABLE =
@@ -44,7 +45,7 @@ function DetailRow({
   );
 }
 
-function CopyTxId({ txid }: { txid: string }) {
+function CopyValue({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -56,9 +57,9 @@ function CopyTxId({ txid }: { txid: string }) {
     <>
       <button
         type="button"
-        aria-label="Copy TX ID"
+        aria-label={`Copy ${label}`}
         onClick={() =>
-          navigator.clipboard.writeText(txid).then(() => setCopied(true))
+          navigator.clipboard.writeText(value).then(() => setCopied(true))
         }
         className="shrink-0 text-daintree-400 hover:text-white"
       >
@@ -69,7 +70,7 @@ function CopyTxId({ txid }: { txid: string }) {
         )}
       </button>
       <span role="status" className="sr-only">
-        {copied ? "TX ID copied" : ""}
+        {copied ? `${label} copied` : ""}
       </span>
     </>
   );
@@ -179,7 +180,7 @@ function LegacyDetail({
             <span className="truncate font-mono" title={record.txid}>
               {textEllipsis(record.txid)}
             </span>
-            <CopyTxId txid={record.txid} />
+            <CopyValue label="TX ID" value={record.txid} />
           </DetailRow>
         )}
       </div>
@@ -217,8 +218,12 @@ export interface HistoryDetailExtras {
    * status pill; the list passes them through from the row's extras.
    */
   hashSteps?: HistoryHashStep[];
-  /** More label / value lines after TX ID, for what only this source reports. */
-  rows?: { label: string; value: string }[];
+  /**
+   * More label / value lines after TX ID, for what only this source reports.
+   * An address is shortened like To / From, with the whole of it in a tooltip
+   * and a copy button.
+   */
+  rows?: { label: string; value: string; isAddress?: boolean }[];
 }
 
 const PILL: Record<
@@ -438,19 +443,26 @@ function DesignedDetail({
               <span className="truncate font-mono" title={record.txid}>
                 {textEllipsis(record.txid)}
               </span>
-              <CopyTxId txid={record.txid} />
+              <CopyValue label="TX ID" value={record.txid} />
             </div>
           </div>
         )}
-        {rows.map(({ label, value }, index) => (
+        {rows.map(({ label, value, isAddress }, index) => (
           <div
             key={`${index}-${label}`}
             className="flex items-start justify-between gap-4 text-sm"
           >
             <span className="shrink-0 text-daintree-400">{label}</span>
-            <span className="min-w-0 whitespace-pre-wrap break-words text-right text-white">
-              {value}
-            </span>
+            {isAddress ? (
+              <div className="flex min-w-0 items-center justify-end gap-2">
+                <AddressValue text={shortAddress(value)} full={value} />
+                <CopyValue label={`${label} address`} value={value} />
+              </div>
+            ) : (
+              <span className="min-w-0 whitespace-pre-wrap break-words text-right text-white">
+                {value}
+              </span>
+            )}
           </div>
         ))}
         {explorer && (

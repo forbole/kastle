@@ -167,6 +167,10 @@ test("experimental setup, wallet creation, and imports wire daemon registration"
     path.join(root, "components/screens/zkas/ZKasSettings.tsx"),
     "utf8",
   );
+  const servicePage = fs.readFileSync(
+    path.join(root, "ui/popup/zkas-service/ZKasServicePage.tsx"),
+    "utf8",
+  );
   // ZKas settings and the network-switch consent sheet share one connect step.
   const setupHook = fs.readFileSync(
     path.join(root, "hooks/useZKasDaemonSetup.ts"),
@@ -204,9 +208,11 @@ test("experimental setup, wallet creation, and imports wire daemon registration"
     path.join(root, "contexts/WalletManagerContext.tsx"),
     "utf8",
   );
-  // Enabling Experimental features no longer opens ZKas settings: ZKas
-  // Mainnet is picked in Settings → Network, which asks for consent.
-  expect(devMode).not.toContain('navigate("/zkas/settings")');
+  // Experimental features opens ZKas settings from one place only, "Use my
+  // own service" on the terms sheet. Its ZKas switch and Settings → Network
+  // both ask for consent in place.
+  expect(devMode.split('navigate("/zkas/settings")')).toHaveLength(2);
+  expect(devMode).toContain("onUseOwnService");
   expect(settingsPage).toContain("useZKasDaemonSetup");
   expect(setupHook).toContain("registerSelectedZKasWallet");
   expect(setupHook).toContain("switchZKasNetwork(daemonUrl");
@@ -231,7 +237,7 @@ test("experimental setup, wallet creation, and imports wire daemon registration"
     setupHook.indexOf("await registerSelectedZKasWallet("),
   );
   expect(settingsPage).toContain("if (failure) throw failure.cause");
-  expect(settingsPage).toMatch(/history and balance/i);
+  expect(servicePage).toMatch(/history\s+and\s+balance/i);
   expect(addWallet).toContain("getZKasDaemonBirthday");
   expect(addWallet).toContain("registerSelectedZKasWallet");
   expect(addWallet).toMatch(/registerSelectedZKasWallet\([\s\S]*birthday/);

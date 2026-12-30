@@ -34,8 +34,9 @@ const DECIMALS = 8;
 // The popup send approves this fee ceiling; the dApp send lets the site set one.
 const FEE_CEILING = "0.03";
 const FEE_CEILING_SOMPI = 3_000_000n;
+// One sentence on both steps: the fee shown is a ceiling, not a charge.
 const FEE_INFO =
-  "0.03 ZKAS is the fee ceiling, not a fixed charge. The signer refuses a payment whose actual fee is higher.";
+  "Fee up to 0.03 ZKAS. The actual fee may be lower. If it exceeds this limit, the payment won’t be signed.";
 const ZKAS_ADDRESS = /^zkas:[a-z0-9]{1,115}$/;
 
 /**

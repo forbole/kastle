@@ -562,21 +562,18 @@ test("ZKas history uses the shared rows and detail sheet", async ({ page }) => {
   await expect(sheet).toContainText("DAA score");
   await expect(sheet).toContainText("123456");
   await expect(sheet).toContainText("lunch");
-  // The whole transaction ID, wrapped inside the popup (the TX ID line above
-  // it is shortened).
-  const txid = sheet.getByText(TX_SENT, { exact: true });
-  await expect(txid).toBeVisible();
-  await expect(txid.locator("xpath=preceding-sibling::span[1]")).toHaveText(
-    "Transaction ID",
+  // The shared TX ID row says it once, with its copy button.
+  await expect(sheet.getByText("TX ID", { exact: true })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "Copy TX ID" })).toBeVisible();
+  await expect(sheet.getByText("Transaction ID", { exact: true })).toHaveCount(
+    0,
   );
-  const box = await txid.evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    return {
-      right: r.left >= 0 && r.right <= window.innerWidth,
-      overflow: el.scrollWidth - el.clientWidth,
-    };
-  });
-  expect(box).toEqual({ right: true, overflow: 0 });
+  await expect(
+    sheet.getByText("zkas:qrec…0000", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    sheet.getByRole("button", { name: "Copy Received at address" }),
+  ).toBeVisible();
   expect(errors).toEqual([]);
 });
 

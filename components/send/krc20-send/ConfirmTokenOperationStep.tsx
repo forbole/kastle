@@ -249,6 +249,9 @@ export const TokenConfirmView = ({
                       fontSize: "12px",
                       fontWeight: 600,
                       padding: "2px 8px",
+                      // Long text wraps inside the 375px popup.
+                      maxWidth: "calc(100vw - 32px)",
+                      textAlign: "center",
                     }}
                   />
                 </div>

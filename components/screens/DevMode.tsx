@@ -1,9 +1,10 @@
-import React from "react";
+import React, { useId, useState } from "react";
 import * as Sentry from "@sentry/react";
 import Header from "@/components/GeneralHeader";
 import { useSettings } from "@/hooks/useSettings";
 import { sentryScrubHooks } from "@/lib/sentry-scrub.ts";
 import { useNavigate } from "react-router-dom";
+import { twMerge } from "tailwind-merge";
 import { ZKAS_EXPERIMENTAL_KEY } from "@/lib/wallet-network";
 import useStorageState from "@/hooks/useStorageState";
 import {
@@ -12,6 +13,11 @@ import {
   type Settings,
 } from "@/contexts/SettingsContext";
 import { withSettingsLock } from "@/lib/settings-storage";
+import useSwitchNetwork from "@/hooks/useSwitchNetwork";
+import { hasConfiguredZKasDaemon } from "@/lib/zkas/setup";
+import ZKasDaemonConsent from "@/components/zkas/ZKasDaemonConsent";
+import { BottomSheet } from "@/components/swap-bridge/ui";
+import toast from "@/components/Toast";
 
 /**
  * Dev-only Sentry canary.
@@ -99,6 +105,48 @@ async function emitCanaryEnvelope(kind: "canary" | "control") {
   await Sentry.close(2000);
 }
 
+function FeatureToggle({
+  title,
+  description,
+  checked,
+  disabled = false,
+  onChange,
+}: {
+  title: string;
+  description: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  const descriptionId = useId();
+  return (
+    <label
+      className={twMerge(
+        "flex cursor-pointer items-center justify-between gap-4 py-4",
+        disabled && "cursor-default",
+      )}
+    >
+      <span
+        className={twMerge("flex flex-col gap-1", disabled && "opacity-50")}
+      >
+        <span className="text-base font-semibold">{title}</span>
+        <span id={descriptionId} className="text-sm text-daintree-300">
+          {description}
+        </span>
+      </span>
+      <input
+        aria-label={title}
+        aria-describedby={descriptionId}
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+        type="checkbox"
+        className="relative h-6 w-11 flex-none cursor-pointer rounded-full border-neutral-700 border-transparent bg-daintree-700 p-px text-transparent transition-colors duration-200 ease-in-out before:inline-block before:size-5 before:translate-x-0 before:transform before:rounded-full before:bg-white before:shadow before:ring-0 before:transition before:duration-200 before:ease-in-out checked:border-icy-blue-400 checked:bg-icy-blue-400 checked:bg-none checked:text-icy-blue-400 checked:before:translate-x-full checked:before:bg-white focus:ring-transparent focus:ring-offset-transparent focus:checked:border-transparent disabled:pointer-events-none disabled:opacity-50"
+      />
+    </label>
+  );
+}
+
 export default function DevMode() {
   const navigate = useNavigate();
   const [settings, , isSettingsLoading] = useSettings();
@@ -106,63 +154,160 @@ export default function DevMode() {
     ZKAS_EXPERIMENTAL_KEY,
     null,
   );
+  const { switchZKasNetwork } = useSwitchNetwork();
+  const [switchPromptOpen, setSwitchPromptOpen] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [zkasConsentOpen, setZKasConsentOpen] = useState(false);
 
-  const updateExperimental = async (enabled: boolean) => {
-    await withSettingsLock(async () => {
+  // Every change lands on Kaspa: turning ZKas on does not switch the network,
+  // and turning it off must leave it.
+  const save = (preview: boolean, zkas: boolean) =>
+    withSettingsLock(async () => {
       // A fresh install has no stored settings yet: the provider shows
       // initialSettings as a read fallback without writing them. This is
       // the fallback the provider hands updateSettingsLocked.
       const current =
         (await storage.getItem<Settings>(SETTINGS_KEY)) ?? initialSettings;
+      // First, so turning Experimental on never shows ZKas on for a moment.
+      await storage.setItem(ZKAS_EXPERIMENTAL_KEY, zkas);
       await storage.setItem(SETTINGS_KEY, {
         ...current,
-        preview: enabled,
+        preview,
         activeChain: "kaspa",
       });
-      await storage.setItem(ZKAS_EXPERIMENTAL_KEY, enabled);
     });
+
+  const loading = isSettingsLoading || isZKasGateLoading;
+  const experimentalOn = settings?.preview === true;
+  // Experimental features used to turn ZKas on with no choice stored. Show that
+  // as on only once a daemon is set. A stored choice wins: it is on after the
+  // terms are accepted, or after "Use my own service", which has no daemon yet.
+  const zkasOn =
+    experimentalOn && (zkasEnabled ?? hasConfiguredZKasDaemon(settings));
+
+  // Turning on only asks: it is saved once the terms are accepted or the
+  // person leaves for their own service, so backing out before that never
+  // shows ZKas on.
+  const updateZKas = (enabled: boolean) => {
+    if (enabled) setSwitchPromptOpen(true);
+    else void save(true, false);
   };
-  const experimentalOn = Boolean(settings?.preview && zkasEnabled !== false);
+
+  // Backing out of either sheet leaves ZKas off, unless the switch was already
+  // saved and only its address refresh failed.
+  const cancelZKas = () => {
+    setSwitchPromptOpen(false);
+    setZKasConsentOpen(false);
+    if (settings?.activeChain !== "zkas") void save(true, false);
+  };
+
+  // Same rule as picking ZKas Mainnet in Settings → Network: consent to the
+  // hosted service on first use, switch straight away once a daemon is set.
+  const switchNow = async () => {
+    if (!hasConfiguredZKasDaemon(settings)) {
+      setSwitchPromptOpen(false);
+      setZKasConsentOpen(true);
+      return;
+    }
+    setSwitching(true);
+    try {
+      // A daemon is set, so its terms were accepted before.
+      await save(true, true);
+      await switchZKasNetwork();
+      navigate("/dashboard");
+    } catch {
+      toast.error("Network switch not finished. Please try again.");
+      setSwitching(false);
+    }
+  };
 
   return (
     <div className="flex h-full flex-col gap-4 p-6">
       <Header
         title="Experimental features"
+        className="pb-0"
         onClose={() => navigate("/dashboard")}
       />
-      <div
-        className="flex flex-col gap-2 rounded-xl border border-[#7F1D1D] bg-[#381825] p-4 text-base"
+      <p
+        className="rounded-xl border border-[#7F1D1D] bg-[#381825] px-4 py-3 text-sm text-daintree-200"
         role="alert"
       >
-        <div className="flex items-center justify-between">
-          <span className="font-semibold text-daintree-200">
-            Experimental features will enable experimental features. Features
-            that may not be completed nor stable. Only activate if you know what
-            you are doing.
-          </span>
-        </div>
-      </div>
+        Experimental features will enable experimental features. Features that
+        may not be completed nor stable. Only activate if you know what you are
+        doing.
+      </p>
 
-      <div className="flex cursor-pointer items-center justify-between rounded-xl border border-gray-700 bg-[#1E343D] p-5">
-        <div className="flex items-center justify-start gap-4 text-base font-semibold">
-          <span className="font-semibold">Experimental features</span>
-        </div>
-        <div className="flex items-center text-base">
-          <input
+      {/* Waits for the saved choices, or the toggles would animate to them. */}
+      {!loading && (
+        <div className="divide-y divide-white/10 rounded-xl border border-gray-700 bg-[#1E343D] px-4">
+          <FeatureToggle
+            title="Experimental features"
+            description="Show features that are still being tested."
             checked={experimentalOn}
-            disabled={isSettingsLoading || isZKasGateLoading}
-            onChange={(e) => {
-              void updateExperimental(e.target.checked);
-            }}
-            type="checkbox"
-            className="relative h-6 w-11 cursor-pointer rounded-full border-neutral-700 border-transparent bg-daintree-700 p-px text-transparent transition-colors duration-200 ease-in-out before:inline-block before:size-5 before:translate-x-0 before:transform before:rounded-full before:bg-white before:shadow before:ring-0 before:transition before:duration-200 before:ease-in-out checked:border-icy-blue-400 checked:bg-icy-blue-400 checked:bg-none checked:text-icy-blue-400 checked:before:translate-x-full checked:before:bg-white focus:ring-transparent focus:ring-offset-transparent focus:checked:border-transparent disabled:pointer-events-none disabled:opacity-50"
+            onChange={(enabled) => void save(enabled, false)}
+          />
+          <FeatureToggle
+            title="ZKas Mainnet"
+            description="ZKAS is a separate coin from KAS and has real value."
+            checked={zkasOn}
+            disabled={!experimentalOn}
+            onChange={updateZKas}
           />
         </div>
-      </div>
-      {experimentalOn && (
-        <p role="status" className="text-sm text-daintree-200">
-          ZKas Mainnet is available in Settings → Network.
-        </p>
+      )}
+
+      <BottomSheet
+        title="Try ZKas"
+        open={switchPromptOpen}
+        onClose={() => {
+          if (!switching) cancelZKas();
+        }}
+      >
+        <div className="flex flex-col gap-3 px-1 pb-4 text-sm text-daintree-200">
+          <p>
+            ZKas is a separate network from Kaspa. It has its own coin, ZKAS,
+            and is made for more private payments.
+          </p>
+          <p>
+            To use it, switch your wallet to ZKas Mainnet. Send and Receive on
+            your home screen will then use ZKAS. Your KAS is still there, listed
+            below ZKAS. You can switch back to Mainnet in Settings anytime.
+          </p>
+        </div>
+        <div className="flex items-center gap-3 px-1">
+          <button
+            type="button"
+            disabled={switching}
+            className="rounded-lg px-5 py-3.5 text-[15px] font-semibold text-daintree-400 disabled:opacity-50"
+            onClick={cancelZKas}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={switching}
+            className="flex-1 rounded-full bg-icy-blue-400 px-4 py-3.5 text-[15px] font-semibold text-white disabled:bg-icy-blue-700/30 disabled:text-white/20"
+            onClick={() => void switchNow()}
+          >
+            Switch now
+          </button>
+        </div>
+      </BottomSheet>
+      {zkasConsentOpen && (
+        <ZKasDaemonConsent
+          onAccept={() => void save(true, true)}
+          onCancel={cancelZKas}
+          // ZKas has to be on for its settings page to open. Nothing is
+          // connected or shared yet: the page asks before it connects. If
+          // the save fails, the sheet stays open.
+          onUseOwnService={() =>
+            void save(true, true).then(
+              () => navigate("/zkas/settings"),
+              () => undefined,
+            )
+          }
+          onDone={() => navigate("/dashboard")}
+        />
       )}
 
       {import.meta.env.DEV && (

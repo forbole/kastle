@@ -90,7 +90,7 @@ export function historyCounterpartyName(record: HistoryRecord): string | null {
 }
 
 const KEY_PREFIX = /^(presence|p2pkh):/;
-const ADDRESS_PREFIX = /^(0x|kaspa:|kaspatest:|kaspadev:|kaspasim:)/i;
+const ADDRESS_PREFIX = /^(0x|kaspa:|kaspatest:|kaspadev:|kaspasim:|zkas:)/i;
 
 /**
  * "0x1f51…9497" / "kaspa:qr3x…k7x2": a known prefix kept, then the first

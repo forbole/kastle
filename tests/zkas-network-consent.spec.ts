@@ -199,11 +199,10 @@ const WALLET_SETTINGS = {
 };
 
 const TERMS = [
-  "wallet.zkas.info keeps this wallet’s viewing key until you remove the wallet from Kastle.",
-  "The service can see this wallet’s balance and history, but it cannot spend: the spending key never leaves Kastle.",
-  "Service logs are kept for 5 days and contain no IP address, wallet address, amount or memo.",
-  "Removing the wallet from Kastle deletes its viewing key from wallet.zkas.info.",
-  "Wallet registrations and removals count against a limit of 6 per minute per IP address, shared by every wallet on that connection and by anyone else behind the same address. Over Tor the limit is 60 per minute, shared by all Tor users.",
+  "What the service can seeThis wallet’s balance and history.",
+  "Can the service spend your money?No. The key that pays (your spending key) never leaves Kastle.",
+  "How long the viewing key is keptUntil you remove the wallet from Kastle. Removing it deletes the viewing key from wallet.zkas.info.",
+  "Service logsKept for 5 days. No IP address, wallet address, amount or memo in them.",
 ];
 
 async function open(
@@ -367,11 +366,21 @@ async function pickNetwork(page: Page, name: string) {
 const ZKAS = "ZKas Mainnet · Experimental";
 const PENDING = "local:zkas-pending-connect";
 const sheet = (page: Page) =>
-  page.getByRole("dialog", { name: "ZKas Terms & Conditions" });
+  page.getByRole("dialog", {
+    name: /^(ZKas Terms & Conditions|Allow Kastle to connect)$/,
+  });
 const agree = (page: Page) =>
   page.getByRole("checkbox", { name: "Agree to the ZKas terms" });
 const confirmButton = (page: Page) =>
-  sheet(page).getByRole("button", { name: "Confirm" });
+  sheet(page).getByRole("button", { name: "Continue" });
+// Tick the box and Continue to step 2, where the next Continue connects.
+async function toStep2(page: Page) {
+  await agree(page).click();
+  await confirmButton(page).click();
+  await expect(
+    sheet(page).getByRole("heading", { name: "Allow Kastle to connect" }),
+  ).toBeVisible();
+}
 
 async function launch() {
   return chromium.launch({
@@ -401,11 +410,12 @@ test("picking ZKas with no daemon opens the terms sheet and changes nothing", as
         .getByRole("listitem"),
     ).toHaveText(TERMS);
     await expect(sheet(page)).toContainText(
-      "Kastle shares each ZKas wallet’s viewing key with the wallet service at wallet.zkas.info. Your spending key stays in Kastle.",
+      "Kastle shares each ZKas wallet’s viewing key with wallet.zkas.info.",
     );
-    await expect(sheet(page)).toContainText(
-      "Your browser will ask to let Kastle reach wallet.zkas.info and matjam.mooncake.space (transaction history); if that closes Kastle, reopen it to finish. To use your own service, cancel and open Settings → ZKas daemon.",
-    );
+    await expect(
+      sheet(page).getByRole("button", { name: "Use my own service" }),
+    ).toBeVisible();
+    await expect(sheet(page)).not.toContainText("Your browser will ask");
     await expect(sheet(page)).toContainText(
       "I have read and agree to these terms.",
     );
@@ -448,6 +458,12 @@ test("Cancel and Escape close the sheet without saving; ZKas asks again", async 
     await page.keyboard.press("Escape");
     await expect(sheet(page)).toHaveCount(0);
 
+    // Clicking above the sheet is Cancel, on step 2 as well.
+    await pickNetwork(page, ZKAS);
+    await toStep2(page);
+    await page.mouse.click(10, 5);
+    await expect(sheet(page)).toHaveCount(0);
+
     await pickNetwork(page, ZKAS);
     await expect(sheet(page)).toBeVisible();
 
@@ -462,13 +478,76 @@ test("Cancel and Escape close the sheet without saving; ZKas asks again", async 
   }
 });
 
-test("Confirm asks for both hosts, registers, saves the hosted sources and switches; later switches skip the sheet", async () => {
+test("step 2 says what the browser will ask; Back keeps the box ticked and asks for nothing", async () => {
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    const errors = await open(page);
+    await pickNetwork(page, ZKAS);
+    await toStep2(page);
+
+    await expect(sheet(page)).toContainText(
+      "Your browser will ask to let Kastle connect to these two sites.",
+    );
+    await expect(
+      sheet(page)
+        .getByRole("list", { name: "Sites Kastle will reach" })
+        .getByRole("listitem"),
+    ).toHaveText([
+      "wallet.zkas.infoShows your balance and past transactions, prepares payments",
+      "matjam.mooncake.spaceUsed for message history access",
+    ]);
+    await expect(sheet(page)).toContainText(
+      "Choose Allow in the browser window.",
+    );
+    await expect(sheet(page)).toContainText(
+      "If Kastle closes, open it again to finish.",
+    );
+    await expect(agree(page)).toHaveCount(0);
+    await expect(confirmButton(page)).toBeEnabled();
+
+    await sheet(page).getByRole("button", { name: "Back" }).click();
+    await expect(agree(page)).toHaveAttribute("aria-checked", "true");
+    await expect(confirmButton(page)).toBeEnabled();
+    const after = await state(page);
+    expect(after.permissions).toEqual([]);
+    expect(after.calls).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a double-click on step 1's Continue stops at step 2 and asks for nothing", async () => {
   const browser = await launch();
   try {
     const page = await browser.newPage();
     const errors = await open(page);
     await pickNetwork(page, ZKAS);
     await agree(page).click();
+    await confirmButton(page).dblclick();
+    await expect(
+      sheet(page).getByRole("heading", {
+        name: "Allow Kastle to connect",
+      }),
+    ).toBeVisible();
+    await expect(confirmButton(page)).toBeEnabled();
+    const after = await state(page);
+    expect(after.permissions).toEqual([]);
+    expect(after.calls).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Continue on step 2 asks for both hosts, registers, saves the hosted sources and switches; later switches skip the sheet", async () => {
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    const errors = await open(page);
+    await pickNetwork(page, ZKAS);
+    await toStep2(page);
     await expect(confirmButton(page)).toBeEnabled();
     await confirmButton(page).click();
 
@@ -546,7 +625,7 @@ test("a self-hosted daemon already set switches with no sheet and keeps its URL"
   }
 });
 
-test("a denied permission keeps the sheet open, saves nothing, and Confirm retries", async () => {
+test("a denied permission keeps the sheet open, saves nothing, and Continue retries", async () => {
   const browser = await launch();
   try {
     const page = await browser.newPage();
@@ -556,11 +635,11 @@ test("a denied permission keeps the sheet open, saves nothing, and Confirm retri
     ).toBeVisible();
     const before = await state(page);
     await pickNetwork(page, ZKAS);
-    await agree(page).click();
+    await toStep2(page);
     await confirmButton(page).click();
 
     await expect(sheet(page).getByRole("alert")).toHaveText(
-      "Kastle needs browser permission to reach the ZKas wallet service. Nothing was changed — press Confirm to try again.",
+      "Kastle needs browser permission to connect. Press Continue to try again.",
     );
     await expect(sheet(page)).toBeVisible();
     const denied = await state(page);
@@ -585,7 +664,7 @@ test("a denied permission keeps the sheet open, saves nothing, and Confirm retri
   }
 });
 
-test("a daemon that does not answer keeps the sheet open, saves nothing, and Confirm retries", async () => {
+test("a daemon that does not answer keeps the sheet open, saves nothing, and Continue retries", async () => {
   const browser = await launch();
   try {
     const page = await browser.newPage();
@@ -595,11 +674,11 @@ test("a daemon that does not answer keeps the sheet open, saves nothing, and Con
     ).toBeVisible();
     const before = await state(page);
     await pickNetwork(page, ZKAS);
-    await agree(page).click();
+    await toStep2(page);
     await confirmButton(page).click();
 
     await expect(sheet(page).getByRole("alert")).toHaveText(
-      "Couldn't connect to the ZKas wallet service: ZKas daemon returned HTTP 503. Nothing was saved.",
+      "ZKas wallet service not connected: ZKas daemon returned HTTP 503. Nothing was saved.",
     );
     const failed = await state(page);
     expect(failed.store).toEqual(before.store);
@@ -630,7 +709,7 @@ test("a rate-limited registration still saves and switches, then says to wait", 
       registerFailure: { status: 429, retryAfterSeconds: 7 },
     });
     await pickNetwork(page, ZKAS);
-    await agree(page).click();
+    await toStep2(page);
     await confirmButton(page).click();
 
     await expect(page.getByText("Dashboard")).toBeVisible();
@@ -652,13 +731,13 @@ test("a rate-limited registration still saves and switches, then says to wait", 
   }
 });
 
-test("with no ZKas account (Ledger) Confirm skips registration but saves and switches", async () => {
+test("with no ZKas account (Ledger) Continue skips registration but saves and switches", async () => {
   const browser = await launch();
   try {
     const page = await browser.newPage();
     const errors = await open(page, { account: null });
     await pickNetwork(page, ZKAS);
-    await agree(page).click();
+    await toStep2(page);
     await confirmButton(page).click();
 
     await expect(page.getByText("Dashboard")).toBeVisible();
@@ -711,7 +790,7 @@ const countCloses = (page: Page) =>
 const closes = (page: Page) =>
   page.evaluate(() => (window as unknown as { __closes: number }).__closes);
 
-test("while connecting, Cancel, Escape and the checkbox do nothing; afterwards they work again", async () => {
+test("while connecting, Back and Escape do nothing; afterwards they work again", async () => {
   const browser = await launch();
   try {
     const page = await browser.newPage();
@@ -721,7 +800,7 @@ test("while connecting, Cancel, Escape and the checkbox do nothing; afterwards t
     ).toBeVisible();
     const before = await state(page);
     await pickNetwork(page, ZKAS);
-    await agree(page).click();
+    await toStep2(page);
     await holdConnect(page);
     await confirmButton(page).click();
 
@@ -729,9 +808,8 @@ test("while connecting, Cancel, Escape and the checkbox do nothing; afterwards t
       name: "Connecting…",
     });
     await expect(connecting).toBeDisabled();
-    const cancel = sheet(page).getByRole("button", { name: "Cancel" });
-    await expect(cancel).toBeDisabled();
-    await expect(agree(page)).toBeDisabled();
+    const back = sheet(page).getByRole("button", { name: "Back" });
+    await expect(back).toBeDisabled();
     await page.keyboard.press("Escape");
     await settle(page);
     await expect(sheet(page)).toBeVisible();
@@ -745,8 +823,7 @@ test("while connecting, Cancel, Escape and the checkbox do nothing; afterwards t
     await releaseConnect(page);
     await expect(sheet(page).getByRole("alert")).toBeVisible();
     await expect(confirmButton(page)).toBeEnabled();
-    await expect(cancel).toBeEnabled();
-    await expect(agree(page)).toBeEnabled();
+    await expect(back).toBeEnabled();
     await page.keyboard.press("Escape");
     await expect(sheet(page)).toHaveCount(0);
     const after = await state(page);
@@ -763,7 +840,7 @@ test("while connecting, Cancel, Escape and the checkbox do nothing; afterwards t
 // page.evaluate may run between the presses, since that grants an activation.
 async function pressEscapeTwiceWhileConnecting(page: Page) {
   await pickNetwork(page, ZKAS);
-  await agree(page).click();
+  await toStep2(page);
   await holdConnect(page);
   await countCloses(page);
   await confirmButton(page).click();
@@ -777,9 +854,8 @@ async function pressEscapeTwiceWhileConnecting(page: Page) {
   await expect(sheet(page)).toHaveJSProperty("open", true);
   await expect(connecting).toBeDisabled();
   await expect(
-    sheet(page).getByRole("button", { name: "Cancel" }),
+    sheet(page).getByRole("button", { name: "Back" }),
   ).toBeDisabled();
-  await expect(agree(page)).toBeDisabled();
 }
 
 test("Escape twice while connecting keeps the sheet open; a failed connect shows its alert there", async () => {
@@ -795,7 +871,7 @@ test("Escape twice while connecting keeps the sheet open; a failed connect shows
 
     await releaseConnect(page);
     await expect(sheet(page).getByRole("alert")).toHaveText(
-      "Couldn't connect to the ZKas wallet service: ZKas daemon returned HTTP 503. Nothing was saved.",
+      "ZKas wallet service not connected: ZKas daemon returned HTTP 503. Nothing was saved.",
     );
     await expect(sheet(page).getByRole("alert")).toBeVisible();
     await expect(sheet(page)).toHaveJSProperty("open", true);
@@ -863,7 +939,7 @@ test("Escape twice while connecting keeps the sheet open; a successful connect s
   }
 });
 
-test("an account change seen inside the lock keeps the sheet open, saves nothing, and Confirm retries", async () => {
+test("an account change seen inside the lock keeps the sheet open, saves nothing, and Continue retries", async () => {
   const browser = await launch();
   try {
     const page = await browser.newPage();
@@ -887,11 +963,11 @@ test("an account change seen inside the lock keeps the sheet open, saves nothing
       };
     });
     await pickNetwork(page, ZKAS);
-    await agree(page).click();
+    await toStep2(page);
     await confirmButton(page).click();
 
     await expect(sheet(page).getByRole("alert")).toHaveText(
-      "Couldn't connect to the ZKas wallet service: Selected ZKas account changed. Review and retry. Nothing was saved.",
+      "ZKas wallet service not connected: Selected ZKas account changed. Review and retry. Nothing was saved.",
     );
     await expect(sheet(page)).toBeVisible();
     const failed = await state(page);
@@ -903,7 +979,7 @@ test("an account change seen inside the lock keeps the sheet open, saves nothing
     ]);
     expect(failed.toasts).toEqual([]);
 
-    // The other window picks the first account again; Confirm retries.
+    // The other window picks the first account again; Continue retries.
     await page.evaluate(() => {
       const self = window as unknown as {
         __setRaw: (key: string, value: unknown) => void;
@@ -934,7 +1010,7 @@ test("an account change seen inside the lock keeps the sheet open, saves nothing
 
 const TESTNET = { ...SETTINGS, networkId: "testnet-10" };
 
-test("from Testnet, Confirm sets up the hosted service, switches to ZKas Mainnet and refreshes the Kaspa addresses for Mainnet", async () => {
+test("from Testnet, Continue sets up the hosted service, switches to ZKas Mainnet and refreshes the Kaspa addresses for Mainnet", async () => {
   const browser = await launch();
   try {
     const page = await browser.newPage();
@@ -943,7 +1019,7 @@ test("from Testnet, Confirm sets up the hosted service, switches to ZKas Mainnet
       page.getByRole("button", { name: "Network Testnet T10" }),
     ).toBeVisible();
     await pickNetwork(page, ZKAS);
-    await agree(page).click();
+    await toStep2(page);
     await confirmButton(page).click();
 
     await expect(page.getByText("Dashboard")).toBeVisible();
@@ -981,7 +1057,7 @@ test("a failed Kaspa address refresh after the switch says so and still closes t
       refreshFailure: "Couldn't load Kaspa addresses",
     });
     await pickNetwork(page, ZKAS);
-    await agree(page).click();
+    await toStep2(page);
     await confirmButton(page).click();
 
     await expect(page.getByText("Dashboard")).toBeVisible();
@@ -1001,12 +1077,12 @@ test("a failed Kaspa address refresh after the switch says so and still closes t
 });
 
 // Chrome closes the popup to show its permission prompt, which ends the
-// click that asked. Confirm, wait for the pending record, then "close": the
+// click that asked. Continue, wait for the pending record, then "close": the
 // returned store is what the next popup opens with.
 async function confirmThenClose(page: Page, pick = true) {
   if (pick) {
     await pickNetwork(page, ZKAS);
-    await agree(page).click();
+    await toStep2(page);
     await confirmButton(page).click();
   }
   await expect
@@ -1023,7 +1099,7 @@ async function confirmThenClose(page: Page, pick = true) {
   return closing.store;
 }
 
-test("Chrome: Confirm, the prompt closes the popup, Allow, reopen: the dashboard finishes ZKas and the sheet never shows again", async () => {
+test("Chrome: Continue, the prompt closes the popup, Allow, reopen: the dashboard finishes ZKas and the sheet never shows again", async () => {
   const browser = await launch();
   try {
     const first = await browser.newPage();
@@ -1306,7 +1382,9 @@ test("the permission request runs before any await in the click path", () => {
   expect(confirm.length).toBeGreaterThan(0);
   expect(confirm).not.toMatch(/\bawait\b/);
   // The sheet hands its click to confirm() synchronously.
-  expect(code(consent)).toContain("onConfirm={() => void confirm()}");
+  expect(code(consent)).toContain(
+    "onConfirm={asking ? () => void confirm() : accept}",
+  );
 
   // The shared sheet's Confirm calls onConfirm itself, not a wrapper.
   const ui = code(readFileSync("components/swap-bridge/ui.tsx", "utf8"));
@@ -1331,8 +1409,11 @@ test("the permission request runs before any await in the click path", () => {
   expect(save).toContain("setSaving(true)");
   // The slice ends at "await connect(": that await is the click's first.
   expect(save.replace(/\bawait\s*$/, "")).not.toMatch(/\bawait\b/);
-  // And the Save button hands its click to save() synchronously.
-  expect(settings).toContain("onClick={() => void save()}");
+  // And the Connect button hands its click to save() synchronously.
+  expect(settings).toContain("onConnect={() => void save()}");
+  expect(
+    code(readFileSync("ui/popup/zkas-service/ZKasServicePage.tsx", "utf8")),
+  ).toContain("onClick={onConnect}");
   expect(settings.match(/\bsave\(/g)).toHaveLength(1);
 });
 
@@ -1442,7 +1523,9 @@ async function measure(page: Page) {
   });
   return sheet(page).evaluate((dialog) => {
     // The block that scrolls: the nearest overflow-y:auto above the terms.
-    let block = dialog.querySelector('[aria-label="Hosted service terms"]');
+    let block = dialog.querySelector(
+      '[aria-label="Hosted service terms"], [aria-label="Sites Kastle will reach"]',
+    );
     while (block && getComputedStyle(block).overflowY !== "auto")
       block = block.parentElement;
     const box = dialog.getBoundingClientRect();
@@ -1474,20 +1557,33 @@ async function expectAllInView(page: Page, label: string) {
   expect(fit.scrollHeight).toBeLessThanOrEqual(fit.clientHeight);
   // …with room for a line more on another platform.
   expect(fit.room).toBeGreaterThanOrEqual(SPARE);
-  const parts = [
-    sheet(page).getByRole("heading", { name: "ZKas Terms & Conditions" }),
-    sheet(page).getByText(/^ZKas is a shielded network\./),
-    ...TERMS.map((term) =>
-      sheet(page).getByRole("listitem").filter({ hasText: term }),
-    ),
-    sheet(page).getByText(
-      /^Your browser will ask .* Settings → ZKas daemon\.$/,
-    ),
-    sheet(page).getByText("I have read and agree to these terms."),
-    agree(page),
-    sheet(page).getByRole("button", { name: "Cancel" }),
-    confirmButton(page),
-  ];
+  const onStep2 = (await agree(page).count()) === 0;
+  const parts = onStep2
+    ? [
+        sheet(page).getByRole("heading", {
+          name: "Allow Kastle to connect",
+        }),
+        sheet(page).getByText(/^Your browser will ask .* two sites\.$/),
+        sheet(page).getByText(
+          "Shows your balance and past transactions, prepares payments",
+        ),
+        sheet(page).getByText("Used for message history access"),
+        sheet(page).getByText("If Kastle closes, open it again to finish."),
+        sheet(page).getByRole("button", { name: "Back" }),
+        confirmButton(page),
+      ]
+    : [
+        sheet(page).getByRole("heading", { name: "ZKas Terms & Conditions" }),
+        sheet(page).getByText(/^ZKas is a privacy \(shielded\) network\./),
+        ...TERMS.map((term) =>
+          sheet(page).getByRole("listitem").filter({ hasText: term }),
+        ),
+        sheet(page).getByRole("button", { name: "Use my own service" }),
+        sheet(page).getByText("I have read and agree to these terms."),
+        agree(page),
+        sheet(page).getByRole("button", { name: "Cancel" }),
+        confirmButton(page),
+      ];
   // Fully on screen and not clipped by the scrolling block.
   for (const part of parts) await expect(part).toBeInViewport({ ratio: 1 });
 }
@@ -1507,7 +1603,8 @@ test("at the popup's 375 × 600 the whole ZKas consent shows, with and without a
     await expect(sheet(page)).toBeVisible();
     await expectAllInView(page, "open");
 
-    await agree(page).click();
+    await toStep2(page);
+    await expectAllInView(page, "step-2");
     await confirmButton(page).click();
     await expect(sheet(page).getByRole("alert")).toContainText(
       "Kastle needs browser permission",
@@ -1518,7 +1615,7 @@ test("at the popup's 375 × 600 the whole ZKas consent shows, with and without a
     // A failed connect's alert too.
     await confirmButton(page).click();
     await expect(sheet(page).getByRole("alert")).toContainText(
-      "Couldn't connect to the ZKas wallet service",
+      "ZKas wallet service not connected",
     );
     await expectAllInView(page, "daemon-down");
     await expect(sheet(page).getByRole("alert")).toBeInViewport({ ratio: 1 });
@@ -1530,7 +1627,7 @@ test("at the popup's 375 × 600 the whole ZKas consent shows, with and without a
       }, failure);
       await confirmButton(page).click();
       await expect(sheet(page).getByRole("alert")).toHaveText(
-        `Couldn't connect to the ZKas wallet service: ${failure.replace(/\.$/, "")}. Nothing was saved.`,
+        `ZKas wallet service not connected: ${failure.replace(/\.$/, "")}. Nothing was saved.`,
       );
       await expectAllInView(page, failure);
       await expect(sheet(page).getByRole("alert")).toBeInViewport({

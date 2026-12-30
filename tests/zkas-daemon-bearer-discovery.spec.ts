@@ -190,13 +190,19 @@ test("pairing is reached from Settings only and return flags cannot bypass gates
       );
     await navigate("/zkas/settings");
     // Since the streamlined setup (662b9ed), the credential form sits behind
-    // the Advanced settings disclosure: closed on arrival, one click to open.
+    // the Advanced settings sheet: not shown on arrival, "Your own service"
+    // opens it.
     await expect(
-      page.getByRole("region", { name: "Daemon transport credential" }),
+      page.getByRole("region", { name: "Access token" }),
     ).toHaveCount(0);
-    await page.getByRole("button", { name: "Advanced settings" }).click();
+    await page.getByRole("button", { name: /^Your own service/ }).click();
     await expect(
-      page.getByRole("region", { name: "Daemon transport credential" }),
+      page.getByRole("region", { name: "Access token" }),
+    ).toBeVisible();
+    // The sheet's backdrop closes Advanced settings; then Back leaves the page.
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "ZKas wallet service" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Back" }).click();
     await expect(page.getByText("Settings page")).toBeVisible();
