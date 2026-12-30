@@ -29,11 +29,14 @@ const reason = (cause: unknown) =>
 export default function ZKasDaemonConsent({
   onAccept,
   onCancel,
+  onUseOwnService,
   onDone,
 }: {
   /** The terms were accepted; connecting is still to come. */
   onAccept?: () => void;
   onCancel: () => void;
+  /** Leaves for the service settings without accepting the hosted terms. */
+  onUseOwnService?: () => void;
   onDone: () => void;
 }) {
   const { connect } = useZKasDaemonSetup();
@@ -128,7 +131,7 @@ export default function ZKasDaemonConsent({
           >
             {[
               [daemonHost, "Shows your balance and prepares payments"],
-              [indexHost, "Shows your past transactions"],
+              [indexHost, "Transaction history"],
             ].map(([host, purpose]) => (
               <li key={host} className="px-4 py-3">
                 <p className="break-all font-semibold text-white">{host}</p>
@@ -149,9 +152,18 @@ export default function ZKasDaemonConsent({
             {daemonHost}.
           </p>
           <HostedDaemonConsentTerms />
-          <p className="text-xs">
-            You can change to your own service later in Settings → ZKas daemon.
-          </p>
+          {/* Before anything is shared: leaves this sheet for the service
+              settings, where another service can be set. */}
+          {onUseOwnService && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onUseOwnService}
+              className="-my-1 -ml-3 h-9 self-start rounded-full px-3 text-sm font-semibold text-icy-blue-400 hover:bg-white/5 disabled:opacity-40"
+            >
+              Use my own service
+            </button>
+          )}
         </div>
       )}
     </TermsSheet>

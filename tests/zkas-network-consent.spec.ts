@@ -412,9 +412,9 @@ test("picking ZKas with no daemon opens the terms sheet and changes nothing", as
     await expect(sheet(page)).toContainText(
       "Kastle shares each ZKas wallet’s viewing key with wallet.zkas.info.",
     );
-    await expect(sheet(page)).toContainText(
-      "You can change to your own service later in Settings → ZKas daemon.",
-    );
+    await expect(
+      sheet(page).getByRole("button", { name: "Use my own service" }),
+    ).toBeVisible();
     await expect(sheet(page)).not.toContainText("Your browser will ask");
     await expect(sheet(page)).toContainText(
       "I have read and agree to these terms.",
@@ -495,7 +495,7 @@ test("step 2 says what the browser will ask; Back keeps the box ticked and asks 
         .getByRole("listitem"),
     ).toHaveText([
       "wallet.zkas.infoShows your balance and prepares payments",
-      "matjam.mooncake.spaceShows your past transactions",
+      "matjam.mooncake.spaceTransaction history",
     ]);
     await expect(sheet(page)).toContainText(
       "Choose Allow in the browser window.",
@@ -1562,7 +1562,7 @@ async function expectAllInView(page: Page, label: string) {
         }),
         sheet(page).getByText(/^Your browser will ask .* two sites\.$/),
         sheet(page).getByText("Shows your balance and prepares payments"),
-        sheet(page).getByText("Shows your past transactions"),
+        sheet(page).getByText("Transaction history"),
         sheet(page).getByText("If Kastle closes, open it again to finish."),
         sheet(page).getByRole("button", { name: "Back" }),
         confirmButton(page),
@@ -1573,7 +1573,7 @@ async function expectAllInView(page: Page, label: string) {
         ...TERMS.map((term) =>
           sheet(page).getByRole("listitem").filter({ hasText: term }),
         ),
-        sheet(page).getByText(/Settings → ZKas daemon\.$/),
+        sheet(page).getByRole("button", { name: "Use my own service" }),
         sheet(page).getByText("I have read and agree to these terms."),
         agree(page),
         sheet(page).getByRole("button", { name: "Cancel" }),

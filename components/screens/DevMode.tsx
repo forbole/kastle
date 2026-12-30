@@ -295,6 +295,12 @@ export default function DevMode() {
         <ZKasDaemonConsent
           onAccept={() => void save(true, true)}
           onCancel={cancelZKas}
+          // ZKas has to be on for its settings page to open. Nothing is
+          // connected or shared yet: the page asks before it connects.
+          onUseOwnService={() => {
+            setZKasConsentOpen(false);
+            void save(true, true).then(() => navigate("/zkas/settings"));
+          }}
           onDone={() => navigate("/dashboard")}
         />
       )}

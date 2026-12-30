@@ -265,6 +265,10 @@ export default function Settings() {
         {zkasConsentOpen && (
           <ZKasDaemonConsent
             onCancel={() => setZKasConsentOpen(false)}
+            onUseOwnService={() => {
+              setZKasConsentOpen(false);
+              navigate("/zkas/settings");
+            }}
             onDone={() => navigate("/dashboard")}
           />
         )}
