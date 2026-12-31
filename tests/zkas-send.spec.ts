@@ -76,6 +76,10 @@ const confirm = (page: Page) => page.getByRole("button", { name: "Confirm" });
 const hash = (page: Page) => page.evaluate(() => location.hash);
 const sends = (page: Page) => page.evaluate(() => window.__zkasSend.sends);
 const explorer = (page: Page) => page.getByText("View in explorer");
+const openSend = (page: Page) =>
+  page.getByRole("button", { name: "Open Send" });
+const viewHistory = (page: Page) =>
+  page.getByRole("button", { name: "View history" });
 const amountError = (page: Page) => page.locator("span.text-red-500");
 
 // The element lies inside the 375 px popup and does not overflow its own box.
@@ -358,8 +362,55 @@ test("a rejected payment shows the shared failure page with its reason and no ex
   await expect(
     page.getByText("The daemon rejected the payment: fee above the ceiling."),
   ).toBeVisible();
+  await expect(openSend(page)).toHaveCount(0);
+  await expect(viewHistory(page)).toHaveCount(0);
   await expect(explorer(page)).toHaveCount(0);
   expect(await hash(page)).toBe(HASH);
+  expect(errors).toEqual([]);
+});
+
+test("a send refused for its window says nothing was sent and offers Open Send, View history and Close", async ({
+  page,
+}) => {
+  const errors = await openDetails(page, "send=window");
+  // The harness page is not an extension page: record the opened tab instead.
+  await page.evaluate(() => {
+    const opened: string[] = [];
+    Object.assign(window, {
+      openedTabs: opened,
+      browser: {
+        runtime: { getURL: (p: string) => `https://popup.example${p}` },
+        tabs: { create: ({ url }: { url: string }) => opened.push(url) },
+      },
+    });
+  });
+  await fill(page, RECIPIENT, "1");
+  await next(page).click();
+  await confirm(page).click();
+  await expect(page.getByText("Sorry, Your Majesty.")).toBeVisible();
+  await expect(
+    page.getByText("Payment not sent. Open Send from your ZKAS wallet.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(page.getByText(/again|retry|uncertain/i)).toHaveCount(0);
+  await expect(explorer(page)).toHaveCount(0);
+  const close = page.getByRole("button", { name: "Close" });
+  for (const action of [openSend(page), viewHistory(page), close]) {
+    await expect(action).toBeInViewport({ ratio: 1 });
+    await fitsPopup(page, action);
+  }
+  // A new page on the send route, with no query for the background to refuse.
+  await openSend(page).click();
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { openedTabs: string[] }).openedTabs,
+    ),
+  ).toEqual(["https://popup.example/popup.html#/zkas/send"]);
+  expect(await sends(page)).toHaveLength(1);
+  // The ZKAS asset page, which opens on History.
+  await viewHistory(page).click();
+  await expect.poll(() => hash(page)).toBe("#/zkas-asset");
   expect(errors).toEqual([]);
 });
 
@@ -377,6 +428,8 @@ test("an uncertain outcome says so and names the possible transaction", async ({
     ),
   ).toBeVisible();
   await expect(explorer(page)).toHaveCount(0);
+  await expect(page.getByText(/Payment not sent/)).toHaveCount(0);
+  await expect(openSend(page)).toHaveCount(0);
   expect(await hash(page)).toBe(HASH);
   // The 64-hex ID wraps inside the 375 px popup instead of being clipped.
   const reason = page.getByText(/Possible transaction ID:/);
@@ -416,4 +469,6 @@ test("an uncertain outcome without a transaction id still warns", async ({
     ),
   ).toBeVisible();
   await expect(explorer(page)).toHaveCount(0);
+  await expect(page.getByText(/Payment not sent/)).toHaveCount(0);
+  await expect(openSend(page)).toHaveCount(0);
 });

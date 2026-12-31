@@ -19,6 +19,7 @@ import { privateDaemonPayment } from "./zkas-daemon-transport";
 import { assertCurrentConnected, pendingForPopup } from "./zkas-dapp";
 import { ExtensionService, type Message } from "../extension-service";
 import { Method } from "../methods";
+import { ZKAS_SEND_WINDOW_REJECTED } from "../zkas-sender";
 
 const accountSchema = z
   .object({
@@ -123,6 +124,9 @@ class PaymentDeadline {
   }
 }
 
+// The hash is not checked: the popup's routes are same-document navigations, and
+// Chromium keeps the URL the document loaded with in `sender.url`, so it cannot
+// be relied on to carry the route. An approval window always has a query.
 function ordinaryPopup(sender: chrome.runtime.MessageSender): boolean {
   if (!sender.url) return false;
   try {
@@ -131,8 +135,7 @@ function ordinaryPopup(sender: chrome.runtime.MessageSender): boolean {
     return (
       actual.origin === popup.origin &&
       actual.pathname === popup.pathname &&
-      actual.search === "" &&
-      actual.hash === "#/zkas/send"
+      actual.search === ""
     );
   } catch {
     return false;
@@ -287,8 +290,8 @@ export async function zkasPaymentSendOrdinary(
   sendResponse: (value: unknown) => void,
   sender: chrome.runtime.MessageSender,
 ): Promise<void> {
-  if (!ordinaryPopup(sender))
-    throw new Error("ZKas payment requires the ordinary send window");
+  // Before any payment or journal write: the reply tells the user nothing was sent.
+  if (!ordinaryPopup(sender)) throw new Error(ZKAS_SEND_WINDOW_REJECTED);
   const request = ordinarySchema.parse(message);
   const deadline = new PaymentDeadline();
   try {
