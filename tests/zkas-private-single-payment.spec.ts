@@ -209,6 +209,13 @@ const ordinarySender = {
   id: "example",
   url: "chrome-extension://example/popup.html#/zkas/send",
 } as chrome.runtime.MessageSender;
+const ordinaryRequest = {
+  method: "ZKAS_PAYMENT_SEND_ORDINARY",
+  to: "zkas:recipient",
+  amountSompi: "1",
+  maxFeeSompi: "2",
+  expectedAccount: account,
+};
 const websiteSender = {
   id: "example",
   url: "chrome-extension://example/popup.html?approvalId=11111111-1111-4111-8111-111111111111#/zkas-send",
@@ -285,6 +292,70 @@ test("ordinary approved payment stays in background and exposes only actual resu
     flow.cleanup();
   }
 });
+
+// The hash routes are same-document navigations: Chromium's sender.url keeps the
+// URL the popup loaded with, whatever screen the user is on.
+for (const [name, url] of [
+  ["no hash", "chrome-extension://example/popup.html"],
+  [
+    "the hash it loaded with",
+    "chrome-extension://example/popup.html#/dashboard",
+  ],
+]) {
+  test(`ordinary payment is accepted from the popup URL with ${name}`, async () => {
+    const flow = await fixture();
+    try {
+      await flow.pair();
+      expect(
+        await invoke(flow.module.zkasPaymentSendOrdinary, ordinaryRequest, {
+          ...ordinarySender,
+          url,
+        }),
+      ).toEqual({ status: "submitted", txid, daemonReportedFeeSompi: "1" });
+    } finally {
+      flow.cleanup();
+    }
+  });
+}
+
+// Another extension's page is refused earlier, by isTrustedZKasSender.
+for (const [name, url] of [
+  [
+    "the popup with a query",
+    "chrome-extension://example/popup.html?approvalId=wrong",
+  ],
+  [
+    "the popup with a query and the send hash",
+    "chrome-extension://example/popup.html?approvalId=wrong#/zkas/send",
+  ],
+  [
+    "another extension page",
+    "chrome-extension://example/other.html#/zkas/send",
+  ],
+  ["a website", "https://merchant.example/popup.html#/zkas/send"],
+  ["no URL", undefined],
+]) {
+  test(`ordinary payment from ${name} is refused before any payment exists`, async () => {
+    const flow = await fixture();
+    try {
+      await flow.pair();
+      const stored = structuredClone([...flow.values]);
+      await expect(
+        invoke(flow.module.zkasPaymentSendOrdinary, ordinaryRequest, {
+          ...ordinarySender,
+          url,
+        }),
+      ).rejects.toThrow(
+        /^Payment not sent\. Open Send from your ZKAS wallet\.$/,
+      );
+      // No daemon request, no journal write.
+      expect(flow.calls).toEqual([]);
+      expect([...flow.values]).toEqual(stored);
+    } finally {
+      flow.cleanup();
+    }
+  });
+}
 
 test("maximum escaped memo fits fixed prepare body and oversized memo stops before proof", async () => {
   const flow = await fixture();

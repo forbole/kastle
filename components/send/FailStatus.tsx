@@ -21,6 +21,8 @@ interface FailProps {
   report?: DiagnosticReport | null;
   // The reason carries an unbroken token (a 64-hex txid): let it wrap anywhere.
   wrapReason?: boolean;
+  // Ways out of this failure besides Close.
+  actions?: { label: string; onClick: () => void }[];
 }
 
 export const FailStatus = ({
@@ -29,6 +31,7 @@ export const FailStatus = ({
   report,
   explorerTxLink: explorerOverride,
   wrapReason = false,
+  actions = [],
 }: FailProps) => {
   const navigate = useNavigate();
   const { watch } = useFormContext<KasSendForm | TokenOperationFormData>();
@@ -112,6 +115,18 @@ export const FailStatus = ({
               <i className="hn hn-external-link text-icy-blue-400"></i>
             </button>
           )}
+          {actions.map(({ label, onClick }) => (
+            <button
+              key={label}
+              type="button"
+              onClick={onClick}
+              className="flex min-h-[44px] items-center"
+            >
+              <span className="text-sm font-semibold text-icy-blue-400">
+                {label}
+              </span>
+            </button>
+          ))}
           {report && (
             <ClipboardCopy
               textToCopy={JSON.stringify(report)}

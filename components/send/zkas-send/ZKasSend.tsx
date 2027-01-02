@@ -21,7 +21,8 @@ import {
   sendZKasPayment,
   type PublicZKasAccount,
 } from "@/lib/zkas/popup-client";
-import { formatUsdAmount } from "@/lib/utils.ts";
+import { ZKAS_SEND_WINDOW_REJECTED } from "@/lib/service/zkas-sender";
+import { formatUsdAmount, openFullPage } from "@/lib/utils.ts";
 import useWalletManager from "@/hooks/wallet/useWalletManager";
 import { useSettings } from "@/hooks/useSettings";
 import useCurrencyValue from "@/hooks/useCurrencyValue.ts";
@@ -41,7 +42,7 @@ const ZKAS_ADDRESS = /^zkas:[a-z0-9]{1,115}$/;
 /**
  * ZKAS send on the shared token send screens (as KCC-20): details, confirm,
  * then the shared status pages. The steps live in state, so the popup's hash
- * stays #/zkas/send throughout (the background checks it).
+ * stays #/zkas/send throughout.
  */
 export default function ZKasSend() {
   const navigate = useNavigate();
@@ -127,6 +128,12 @@ export default function ZKasSend() {
 
   const onClose = () => navigate("/dashboard");
   const goBack = () => navigate(-1);
+  // Refused before a payment existed: only then is it safe to open Send again.
+  // Open Send needs a new page, because this document's URL is what was refused.
+  const windowRejectedActions = [
+    { label: "Open Send", onClick: () => openFullPage("/zkas/send") },
+    { label: "View history", onClick: () => navigate("/zkas-asset") },
+  ];
   // ZKAS is pegged 1:1 to KAS: fiat at the KAS price, as Kcc20Send does.
   const { price } = useZKasPrice();
   const { amount: amountCurrency, code: amountCurrencyCode } = useCurrencyValue(
@@ -268,7 +275,16 @@ export default function ZKasSend() {
           />
         )}
         {step === "fail" && (
-          <FailStatus reason={failReason} explorerTxLink={null} wrapReason />
+          <FailStatus
+            reason={failReason}
+            explorerTxLink={null}
+            wrapReason
+            actions={
+              failReason === ZKAS_SEND_WINDOW_REJECTED
+                ? windowRejectedActions
+                : undefined
+            }
+          />
         )}
       </FormProvider>
     </div>
